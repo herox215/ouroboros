@@ -218,11 +218,7 @@ CREATE TABLE IF NOT EXISTS history_sessions(
  id TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0,
  deleted INTEGER NOT NULL DEFAULT 0, modified INTEGER NOT NULL DEFAULT 0,
  size INTEGER NOT NULL DEFAULT 0, title TEXT, effort TEXT, model TEXT, directory TEXT,
- goon INTEGER NOT NULL DEFAULT 0, answering INTEGER NOT NULL DEFAULT 0, agent TEXT
-);
-CREATE TABLE IF NOT EXISTS history_restarts(
- session_id TEXT PRIMARY KEY REFERENCES history_sessions(id),
- process_id TEXT NOT NULL, presentation_id TEXT NOT NULL, binary TEXT NOT NULL
+ answering INTEGER NOT NULL DEFAULT 0, agent TEXT
 );
 CREATE TABLE IF NOT EXISTS history_tasks(
  session_id TEXT NOT NULL REFERENCES history_sessions(id),
@@ -295,7 +291,7 @@ func (a *Archive) importLegacy(tx *sql.Tx) error {
 		for _, e := range entries {
 			ext := filepath.Ext(e.Name())
 			name := strings.TrimSuffix(e.Name(), ext)
-			if !named.MatchString(name) || (ext != suffix && ext != titleSuffix && ext != effortSuffix && ext != modelSuffix && ext != directorySuffix && ext != goOnSuffix) {
+			if !named.MatchString(name) || (ext != suffix && ext != titleSuffix && ext != effortSuffix && ext != modelSuffix && ext != directorySuffix) {
 				continue
 			}
 			path := filepath.Join(a.dir, p.Name(), e.Name())
@@ -339,11 +335,7 @@ func (a *Archive) importLegacy(tx *sql.Tx) error {
 					return err
 				}
 				column := metadataColumn(ext)
-				var value any = string(b)
-				if ext == goOnSuffix {
-					value = 1
-				}
-				if _, err = tx.Exec("UPDATE history_sessions SET "+column+"=? WHERE id=?", value, id); err != nil {
+				if _, err = tx.Exec("UPDATE history_sessions SET "+column+"=? WHERE id=?", string(b), id); err != nil {
 					return err
 				}
 			}
@@ -366,8 +358,6 @@ func metadataColumn(kind string) string {
 		return "model"
 	case directorySuffix:
 		return "directory"
-	case goOnSuffix:
-		return "goon"
 	case agentSuffix:
 		return "agent"
 	}
@@ -375,19 +365,12 @@ func metadataColumn(kind string) string {
 }
 
 func (a *Archive) setBeside(id, kind, text string) error {
-	if _, err := a.path(id); err != nil {
-		return err
-	}
 	db, err := a.database()
 	if err != nil {
 		return err
 	}
-	var value any = text
-	if kind == goOnSuffix {
-		value = 1
-	}
 	column := metadataColumn(kind)
-	_, err = db.Exec("INSERT INTO history_sessions(id,"+column+") VALUES(?,?) ON CONFLICT(id) DO UPDATE SET deleted=0,"+column+"=excluded."+column, id, value)
+	_, err = db.Exec("INSERT INTO history_sessions(id,"+column+") VALUES(?,?) ON CONFLICT(id) DO UPDATE SET deleted=0,"+column+"=excluded."+column, id, text)
 	return err
 }
 

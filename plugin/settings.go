@@ -48,9 +48,6 @@ type Settings struct {
 	// are the ones this build has.
 	ContextProvider  string
 	ContextProviders []string
-	// Improves says that the agent builds into ouro what a task needs and
-	// ouro lacks, instead of proposing it, see config.SelfImprove.
-	Improves bool
 	// ThreadWindow is how long the thread hands messages to a session, as
 	// the configuration has it, or the default where it says nothing of it.
 	ThreadWindow string
@@ -148,7 +145,6 @@ const (
 	SetToolSettings                       // For, Name, Value: a JSON object, "" for none
 	SetProtected                          // Value: one path a line; On resets to the default
 	SetDescription                        // Value, "" for the default
-	SetImproves                           // On: build, off: propose
 	SetPeerList                           // Peer, On: a list of its own, as the one for peers; off: none
 	SetThreadWindow                       // Value: a duration like "3h"
 	SetPeerToolMax                        // Value: a number from 1 to config.MaxPeerToolMax
@@ -233,7 +229,6 @@ func (o *Owner) Settings(tools []Tool, providers []ContextProvider) (Settings, e
 		Name: cfg.Name, Access: access.Label(), About: access.About, Model: cfg.Model, ID: cfg.ID(),
 		Description: cfg.About(), DescriptionDefault: cfg.Description == "",
 		ContextProvider: cfg.ContextProvider,
-		Improves:        cfg.Improves(),
 		ThreadWindow:    threadWindow(cfg),
 		PeerToolMax:     cfg.PeerRounds(),
 		PluginsKept:     o.plugins.kept, Protected: cfg.Protected(),
@@ -403,7 +398,7 @@ func (o *Owner) Change(s Setting, tools []Tool, providers []ContextProvider) (st
 
 // String names a change for the log: what it changes, not to what.
 func (s Setting) String() string {
-	what := [...]string{"the name", "the context provider", "the plugin", "all tools", "the tool", "the settings of the tool", "the protected paths", "the description", "the changes of ouro", "the own list of tools", "the window of the thread", "the tool rounds for a peer", "the page of the thread", "the user of the page", "the port of the page"}[s.Kind]
+	what := [...]string{"the name", "the context provider", "the plugin", "all tools", "the tool", "the settings of the tool", "the protected paths", "the description", "the own list of tools", "the window of the thread", "the tool rounds for a peer", "the page of the thread", "the user of the page", "the port of the page"}[s.Kind]
 	if s.Name != "" {
 		what += " " + s.Name
 	}
@@ -435,12 +430,6 @@ func (o *Owner) change(c *config.Config, s Setting, all []agent.Tool, providers 
 			return "", fmt.Errorf("this build has no context provider %q", s.Value)
 		}
 		c.ContextProvider = s.Value
-		return holdsNow, nil
-	case SetImproves:
-		c.SelfImprove = config.SelfImprovePropose
-		if s.On {
-			c.SelfImprove = "" // the default
-		}
 		return holdsNow, nil
 	case SetPlugin:
 		return holdsRestart, o.switchPlugin(c, s.Name, s.On)

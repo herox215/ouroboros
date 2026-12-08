@@ -438,7 +438,7 @@ func TestRelease(t *testing.T) {
 		t.Fatal("a Service without a node stops nothing")
 	}
 	stops := make(chan struct{}, 8)
-	s.Attach(func() { stops <- struct{}{} }, nil)
+	s.Attach(func() { stops <- struct{}{} })
 	_, live, _ := s.Watch(ctx, "s1")
 	s.Ask(ctx, "s1", "hi")
 	if s.Releases() || len(stops) != 0 {
@@ -481,60 +481,6 @@ func awaitStop(t *testing.T, stopped <-chan struct{}) {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the node should stop")
-	}
-}
-
-// A tool that asks for a new build makes the node take its own place once
-// no answer is on its way; until then it takes no message. Without a node
-// that can, nobody starts anew.
-func TestRestart(t *testing.T) {
-	gate := make(chan struct{})
-	a := &fakeAgent{run: func(ctx context.Context, text string, _ func(assistant.Step), _ func(string)) (string, error) {
-		if text == "rebuild" {
-			return "built", nil
-		}
-		if text == "build" {
-			return "", errors.New(map[bool]string{true: "asked", false: "nobody"}[AskRestart(ctx, "/new/ouro")])
-		}
-		<-gate
-		return "slow", nil
-	}}
-	s := service(t, a)
-	ctx := context.Background()
-	_, live, _ := s.Watch(ctx, "s1")
-	s.Ask(ctx, "s1", "build")
-	if got := until(t, live, Failed); got[len(got)-1].Text != "nobody" {
-		t.Fatalf("without a node that starts anew: %+v", got)
-	}
-
-	replaced := make(chan string, 8)
-	s.Attach(nil, func(exe string) { replaced <- exe })
-	_, other, _ := s.Watch(ctx, "s2")
-	s.Ask(ctx, "s2", "wait") // keeps the node until it is given
-	until(t, other, Message)
-	s.Ask(ctx, "s1", "build")
-	got := until(t, live, Restart)
-	if kinds(got) != "message failed restart" || got[1].Text != "asked" || got[2].Text != "/new/ouro" {
-		t.Fatalf("events %+v", got)
-	}
-	if len(replaced) != 0 {
-		t.Fatal("the answer on its way keeps the node")
-	}
-	if err := s.Ask(ctx, "s1", "more"); !errors.Is(err, ErrRestarting) {
-		t.Fatalf("a message while ouro starts anew: %v", err)
-	}
-	if s.Releases() {
-		t.Fatal("a node that starts anew is not stopped")
-	}
-	close(gate)
-	until(t, other, Answer)
-	select {
-	case exe := <-replaced:
-		if exe != "/new/ouro" {
-			t.Fatalf("replaced by %q", exe)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the node should be replaced")
 	}
 }
 
@@ -599,17 +545,6 @@ func TestContents(t *testing.T) {
 	a.contents, a.inspect, a.failed = assistant.Contents{Messages: []openai.Message{{Role: "user", Content: "hi"}}}, nil, errors.New("not set up")
 	if got, err := s.Contents(context.Background(), "s1"); err != a.failed || !slices.Equal(got, []Line{{"user", "hi"}}) {
 		t.Fatalf("got %q, %v", got, err)
-	}
-}
-
-// A tool asks for a new build only of a node that can take its own place.
-func TestAskRestart(t *testing.T) {
-	if AskRestart(context.Background(), "/new/ouro") {
-		t.Fatal("nobody starts anew here")
-	}
-	var asked string
-	if !AskRestart(WithRestart(context.Background(), func(exe string) { asked = exe }), "/new/ouro") || asked != "/new/ouro" {
-		t.Fatalf("asked %q", asked)
 	}
 }
 
@@ -796,100 +731,6 @@ func TestSteer(t *testing.T) {
 	}
 	if _, err := s.Unsteer(ctx, ""); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unsteer: %v", err)
-	}
-}
-
-// What waits when ouro is to start anew is not answered by the build that
-// goes: the node takes no message until then.
-func TestQueueIsLostWhenRestarting(t *testing.T) {
-	gate := make(chan struct{})
-	a := &fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
-		AskRestart(ctx, "/new/ouro")
-		<-gate
-		return "built", nil
-	}}
-	s := service(t, a)
-	replaced := make(chan string, 8)
-	s.Attach(nil, func(exe string) { replaced <- exe })
-	ctx := context.Background()
-	_, live, _ := s.Watch(ctx, "s1")
-	s.Ask(ctx, "s1", "build")
-	s.Steer(ctx, "s1", "late")
-	close(gate)
-	if got := until(t, live, Restart); kinds(got) != "message queued answer restart" {
-		t.Fatalf("events %+v", got)
-	}
-	if exe := <-replaced; exe != "/new/ouro" {
-		t.Fatalf("replaced by %q", exe)
-	}
-	if past, _, _ := s.Watch(ctx, "s1"); kinds(past) != "message queued answer restart" {
-		t.Fatalf("past %+v", past)
-	}
-}
-
-// What the review of an answer proposes comes after the end of the answer,
-// also when it is in before.
-func TestSuggestionAfterTheAnswer(t *testing.T) {
-	later := make(chan struct{})
-	s := New(&fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
-		suggest := assistant.Reviewer(ctx)
-		suggest("early")
-		go func() {
-			<-later
-			suggest("late")
-		}()
-		return "pong", nil
-	}})
-	defer s.Close()
-	ctx := context.Background()
-	_, live, _ := s.Watch(ctx, "s1")
-	s.Ask(ctx, "s1", "hi")
-	got := until(t, live, Suggestion)
-	if kinds(got) != "message answer suggestion" || got[2].Text != "early" {
-		t.Fatalf("events %+v", got)
-	}
-	close(later)
-	if got := until(t, live, Suggestion); kinds(got) != "suggestion" || got[0].Text != "late" {
-		t.Fatalf("events %+v", got)
-	}
-}
-
-// In cyberpsycho mode the review hands on the change taken: no suggestion
-// waits, the session makes it with the next answer, also when the review
-// is in only after the answer ended, and that answer is not the owner's.
-func TestTakenChangeIsTheNextAnswer(t *testing.T) {
-	later := make(chan struct{})
-	task := assistant.SuggestedTask("add grep.", nil)
-	var mu sync.Mutex
-	var asked []string
-	s := New(&fakeAgent{run: func(ctx context.Context, text string, _ func(assistant.Step), _ func(string)) (string, error) {
-		mu.Lock()
-		asked = append(asked, text)
-		first := len(asked) == 1
-		mu.Unlock()
-		if first {
-			suggest := assistant.Reviewer(ctx)
-			go func() {
-				<-later
-				suggest(task)
-			}()
-		}
-		return "pong", nil
-	}})
-	defer s.Close()
-	ctx := context.Background()
-	_, live, _ := s.Watch(ctx, "s1")
-	s.Ask(ctx, "s1", "hi")
-	until(t, live, Answer)
-	close(later)
-	got := until(t, live, Answer)
-	if kinds(got) != "message answer" || got[0].Text != task {
-		t.Fatalf("events %+v", got)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(asked) != 2 || asked[1] != task {
-		t.Fatalf("asked %q", asked)
 	}
 }
 

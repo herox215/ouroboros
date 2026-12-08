@@ -17,9 +17,6 @@ func TestSQLMetadataOnlyDelete(t *testing.T) {
 	if err := a.SetDirectory("owner/draft", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.GoOn("owner/draft"); err != nil {
-		t.Fatal(err)
-	}
 	if err := a.Delete("owner/draft"); !errors.Is(err, ErrNotArchived) {
 		t.Fatalf("metadata-only delete: %v", err)
 	}
@@ -28,9 +25,6 @@ func TestSQLMetadataOnlyDelete(t *testing.T) {
 	}
 	if _, ok, err := a.Directory("owner/draft"); err != nil || ok {
 		t.Fatalf("directory: %v %v", ok, err)
-	}
-	if ids, err := a.GoingOn(); err != nil || len(ids) != 0 {
-		t.Fatalf("goon: %v %v", ids, err)
 	}
 }
 

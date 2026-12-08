@@ -22,7 +22,6 @@ type answered struct {
 	at      time.Time
 	signals []Signal
 	trail   []string // the lines of the log of it, see record
-	task    bool     // it was to a suggestion the owner took, see SuggestedTask
 	// memories are those its prompt had, as the review is told them.
 	memories []string
 }
@@ -48,7 +47,7 @@ func (a *Assistant) followed(chat, text string, now time.Time) (answered, Signal
 	a.reviewing.Unlock()
 	text = strings.Join(strings.Fields(text), " ")
 	after := now.Sub(last.at)
-	if !ok || last.task || text == "" || utf8.RuneCountInString(text) > followUpRunes || after > followUpTime {
+	if !ok || text == "" || utf8.RuneCountInString(text) > followUpRunes || after > followUpTime {
 		return answered{}, Signal{}, false
 	}
 	return last, Signal{SignalFollowUp, fmt.Sprintf("the owner wrote next, %s later: %q", roughly(after), text)}, true

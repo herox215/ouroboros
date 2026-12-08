@@ -114,15 +114,4 @@ func TestProfilesInOneUI(t *testing.T) {
 	if err := ui.Run(context.Background(), []string{"--profile", "Luna", "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	// So is the one a UI went on from.
-	t.Setenv(tuiplugin.ResumeEnv, `{"profile":"`+lunaID.ID()+`","session":"s1","was_running":true}`)
-	tuiplugin.Use(t, func(m *tui.Model) error {
-		if m.Profile() != lunaID.ID() || m.Current() != "s1" {
-			t.Errorf("the UI goes on with %q in %q", m.Current(), m.Profile())
-		}
-		return nil
-	})
-	if err := ui.Run(context.Background(), nil); err != nil {
-		t.Fatal(err)
-	}
 }

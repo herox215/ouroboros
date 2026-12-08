@@ -37,15 +37,6 @@ Hand independent tasks to helper agents and bring their results back into one an
 
 Connect local JSON, folder-per-lane Markdown, Gitea, GitHub, and GitLab boards in one place — with per-agent forge accounts, proactive `@mention` listening, optional trigger rules, and isolated Git worktrees per ticket. See [docs/boards.md](docs/boards.md).
 
-### An agent that can rebuild itself
-
-Let Ouro modify, test and rebuild its own source, with your permission.
-
-While a new build is waiting to take over, replies to pending questions are still
-accepted, including through gateways. After one minute, unfinished answers are
-cancelled so the restart can proceed. Unanswered agent questions are saved for
-the conversation to ask again after the restart; a restart never grants approval.
-
 ### Your rules for access
 
 Configure tools separately for yourself and other nodes, with protected paths and per-peer
@@ -71,7 +62,6 @@ ouro start               # node in the background
 ouro list                # who is on the network
 ouro ask <ID|name> "hi"  # write to another node
 ouro gui                 # native window
-ouro update              # build and install the newest main
 ```
 
 ## Docs

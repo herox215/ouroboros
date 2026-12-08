@@ -83,8 +83,6 @@ var (
 // where it is clicked.
 func (m *Model) dialogView() (string, []hit) {
 	switch m.screen {
-	case screenSuggestions:
-		return m.suggestionRequests.view(m)
 	case screenHelp:
 		return m.helpView()
 	case screenKeys:

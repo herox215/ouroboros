@@ -85,9 +85,6 @@ if [ -d "$REPO_ROOT/skills" ]; then
 	cp -R "$REPO_ROOT/skills/." "$skills/"
 fi
 
-# "ouro update" builds into a staging directory and installs the binary itself.
-[ -z "${OURO_UPDATE:-}" ] || exit 0
-
 echo
 echo "Done. Installed into ${PREFIX:-$HOME/.local}/bin/ouro"
 case ":$PATH:" in

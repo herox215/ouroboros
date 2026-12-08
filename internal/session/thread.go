@@ -552,11 +552,8 @@ func (s *Service) hand(ctx context.Context, id, text string, pictures []chat.Ima
 	p := s.node
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case s.closed:
+	if s.closed {
 		return "", "", ErrStopped
-	case p.successor != "" && (s.sessions[id] == nil || s.sessions[id].asked == nil):
-		return "", "", ErrRestarting
 	}
 	if err := may(); err != nil {
 		return "", "", err
@@ -630,7 +627,7 @@ func (s *Service) remembered(se *session, e Event, forThread bool) {
 // s.mu and the process lock are held.
 func (s *Service) notify(report queued) {
 	thread := s.get(ThreadID)
-	if thread.cancel != nil || s.closed || s.node.successor != "" {
+	if thread.cancel != nil || s.closed {
 		thread.queue = append(thread.queue, report)
 		return
 	}

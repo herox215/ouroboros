@@ -239,9 +239,8 @@ func TestDelegateShown(t *testing.T) {
 func TestOwnerDelegates(t *testing.T) {
 	cfg, b := directNode(t)
 	tools := b.Tools
-	rebuild := agent.NewTool(ToolRebuild, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	b.Tools = func() []agent.Tool {
-		return append(append(tools(), PeerTools(nil, func() string { return "" })...), rebuild)
+		return append(tools(), PeerTools(nil, func() string { return "" })...)
 	}
 	var archived []string
 	b.AnswerHooks = func() []agent.AnswerHook {
@@ -305,7 +304,7 @@ func TestOwnerDelegates(t *testing.T) {
 	}
 	// A task for the tools that are not for a helper is refused.
 	cfg.Tools = nil
-	for _, name := range []string{toolAskPeer, ToolRebuild, ToolUserQuestion, ToolDelegate} {
+	for _, name := range []string{toolAskPeer, ToolUserQuestion, ToolDelegate} {
 		source := request(task{Task: "a", Tools: []string{name}})
 		got, err := a.Ask(ctx, "chat", source, nil)
 		if got := result(t, got, err); !strings.Contains(got, fmt.Sprintf(`delegate: task 1: a helper has no tool %q (there are: who, note)`, name)) {

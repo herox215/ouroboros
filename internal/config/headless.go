@@ -13,10 +13,10 @@ const (
 
 // HeadlessPluginsOff returns the plugins disabled by default when a headless
 // container node is bootstrapped for the first time: desktop integration,
-// screen control, self-update and the local desktop browser. The web UI
-// (plugin "gui"), task board, scheduler, memory and MCP stay active.
+// screen control and the local desktop browser. The web UI (plugin "gui"),
+// task board, scheduler, memory and MCP stay active.
 func HeadlessPluginsOff() []string {
-	return []string{"browser", "computer", "desktop", "update"}
+	return []string{"browser", "computer", "desktop"}
 }
 
 // WebSetup reports whether the node is ready to serve its login-protected web

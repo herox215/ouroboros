@@ -9,8 +9,7 @@ RUN go mod download
 
 COPY . .
 
-ARG OURO_REPO=""
-RUN make build-headless BIN=/out/ouro OURO_REPO="${OURO_REPO}" OURO_SOURCE=""
+RUN make build-headless BIN=/out/ouro
 
 FROM debian:bookworm-slim
 

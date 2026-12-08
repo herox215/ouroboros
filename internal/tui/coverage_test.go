@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,19 +14,8 @@ import (
 	"ouroboros/plugin"
 )
 
-type changesBackend struct {
-	*fakeBackend
-	changes []string
-	err     error
-}
-
-func (b *changesBackend) Changes() ([]string, error) {
-	return b.changes, b.err
-}
-
-// TestModeCommandsDialogAndClicks covers /yolo and /cyberpsycho argument
-// validation, toggling cyberpsycho on and off, opening /mode, navigating and
-// clicking choices in the mode dialog, and cyberpsycho title glitch frames.
+// TestModeCommandsDialogAndClicks covers /yolo argument validation,
+// opening /mode, and navigating and clicking choices in the mode dialog.
 func TestModeCommandsDialogAndClicks(t *testing.T) {
 	m, b := newModel(t)
 
@@ -35,46 +23,26 @@ func TestModeCommandsDialogAndClicks(t *testing.T) {
 		t.Fatalf("yolo args: cmd %v, notice %q (err=%v)", cmd, m.notice, m.noticeErr)
 	}
 
-	deliver(m, run(m, "/cyberpsycho"))
-	if !slices.Equal(b.modes, []string{"cyberpsycho"}) {
-		t.Fatalf("modes after on: %v", b.modes)
-	}
-	b.status.Cyberpsycho = true
-	m.Update(m.refreshStatus())
-
-	deliver(m, run(m, "/cyberpsycho"))
-	if !slices.Equal(b.modes, []string{"cyberpsycho", "off"}) || m.notice != "cyberpsycho mode off" {
-		t.Fatalf("modes after off: %v, notice %q", b.modes, m.notice)
-	}
-
-	b.status.Cyberpsycho = true
+	b.status.Yolo = true
 	m.Update(m.refreshStatus())
 	run(m, "/mode ")
-	if m.screen != screenMode || m.mode.at != 2 {
+	if m.screen != screenMode || m.mode.at != 1 {
 		t.Fatalf("screen %v, at %d", m.screen, m.mode.at)
 	}
 	if hint := ansi.Strip(m.footerHint()); !strings.Contains(hint, "←→ choose · enter set · esc back") {
 		t.Fatalf("footerHint: %q", hint)
 	}
-	for _, tick := range []int{1, 3} {
-		m.ticks = tick
-		v, _ := m.mode.view(m)
-		plain := ansi.Strip(v)
-		if !strings.Contains(plain, "DE") {
-			t.Fatalf("tick %d lacks glitched title:\n%s", tick, plain)
-		}
-	}
 
 	press(m, "left")
-	if m.mode.at != 1 {
+	if m.mode.at != 0 {
 		t.Fatalf("after left: %d", m.mode.at)
 	}
 	press(m, "right")
-	if m.mode.at != 2 {
+	if m.mode.at != 1 {
 		t.Fatalf("after right: %d", m.mode.at)
 	}
 	press(m, "z")
-	if m.screen != screenMode || m.mode.at != 2 {
+	if m.screen != screenMode || m.mode.at != 1 {
 		t.Fatalf("unhandled key changed mode dialog: screen %v, at %d", m.screen, m.mode.at)
 	}
 	press(m, "esc")
@@ -89,41 +57,6 @@ func TestModeCommandsDialogAndClicks(t *testing.T) {
 	deliver(m, cmd)
 	if m.screen != screenChat || b.modes[len(b.modes)-1] != "yolo" {
 		t.Fatalf("click mode: screen %v, modes %v", m.screen, b.modes)
-	}
-}
-
-// TestShowChangesCommand covers /changes across front ends without Changes()
-// and with errors, clean trees, short lists, and truncated lists.
-func TestShowChangesCommand(t *testing.T) {
-	m, b := newModel(t)
-	deliver(m, run(m, "/changes"))
-	if m.notice != "this front end cannot read the changes of the source" {
-		t.Fatalf("without Changes(): %q", m.notice)
-	}
-
-	cb := &changesBackend{fakeBackend: b, err: errors.New("git status failed")}
-	m.backend = cb
-	deliver(m, run(m, "/changes"))
-	if !m.noticeErr || m.notice != "git status failed" {
-		t.Fatalf("error case: %q (err=%v)", m.notice, m.noticeErr)
-	}
-
-	cb.err = nil
-	deliver(m, run(m, "/changes"))
-	if m.notice != "the working tree is clean" {
-		t.Fatalf("clean case: %q", m.notice)
-	}
-
-	cb.changes = []string{"M a.go", "M b.go"}
-	deliver(m, run(m, "/changes"))
-	if m.notice != "not committed: M a.go · M b.go" {
-		t.Fatalf("two changes: %q", m.notice)
-	}
-
-	cb.changes = []string{"M a.go", "M b.go", "M c.go", "M d.go"}
-	deliver(m, run(m, "/changes"))
-	if m.notice != "not committed: M a.go · M b.go · M c.go · and 1 more" {
-		t.Fatalf("four changes: %q", m.notice)
 	}
 }
 
@@ -360,24 +293,5 @@ func TestSettingsWebSectionHostNameAndThreadOnlyTool(t *testing.T) {
 	do(m)
 	if b.webPassword != "" || !strings.Contains(m.notice, "is served to nobody") {
 		t.Fatalf("clear web password: %q, notice %q", b.webPassword, m.notice)
-	}
-}
-
-// TestViewCyberMarkHeaderAndHealthColor covers cyberpsycho header rendering,
-// narrow cyberMark formatting, and healthColor before any health run.
-func TestViewCyberMarkHeaderAndHealthColor(t *testing.T) {
-	m, _ := newModel(t)
-	m.status.Cyberpsycho = true
-	m.width = 80
-	head := ansi.Strip(m.headerView())
-	if !strings.Contains(head, "CYBERPSYCHO MODE") {
-		t.Fatalf("headerView lacks cyber mark: %q", head)
-	}
-	if mark := ansi.Strip(m.cyberMark()); strings.Contains(mark, "changes stay local") {
-		t.Fatalf("narrow cyberMark should omit suffix: %q", mark)
-	}
-	m.status.Health = nil
-	if got := m.healthColor(); got != muted {
-		t.Fatalf("nil health color: %v, want %v", got, muted)
 	}
 }

@@ -241,21 +241,6 @@ func TestChange(t *testing.T) {
 		t.Error("no provider")
 	}
 
-	// The changes of ouro the agent builds, or proposes; building is the
-	// default, which the configuration does not write.
-	if s := (plugin.Setting{Kind: plugin.SetImproves}).String(); s != "the changes of ouro" {
-		t.Errorf("logged as %q", s)
-	}
-	if change(plugin.Setting{Kind: plugin.SetImproves}); read().SelfImprove != config.SelfImprovePropose {
-		t.Errorf("proposing: %q", read().SelfImprove)
-	}
-	if s, _ := o.Settings(nil, nil); s.Improves {
-		t.Error("the settings say the agent builds")
-	}
-	if holds := change(plugin.Setting{Kind: plugin.SetImproves, On: true}); read().SelfImprove != "" || !strings.Contains(holds, "next message") {
-		t.Errorf("building: %q, %q", read().SelfImprove, holds)
-	}
-
 	if holds := change(plugin.Setting{Kind: plugin.SetPlugin, Name: "free"}); !slices.Equal(read().PluginsOff(), []string{"free"}) || !strings.Contains(holds, "once ouro starts anew") {
 		t.Errorf("plugin off: %v, %q", read().PluginsOff(), holds)
 	}

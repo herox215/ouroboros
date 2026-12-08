@@ -7,8 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"ouroboros/plugin"
 )
 
 // The history is as wide as its column leaves it, at most as wide as it
@@ -35,29 +33,9 @@ func TestAnswerIsWrappedToTheHistory(t *testing.T) {
 	}
 }
 
-// Legacy contacts do not create a banner, header badge or approval list.
-func TestLegacyContactsDoNotCreatePendingUI(t *testing.T) {
-	m, b := newModel(t)
-	before, height := view(m), m.history.Height()
-	b.trust = Contacts{
-		Incoming:  []plugin.Request{{PublicKey: "peer", Name: "legacy peer", Proposed: true}},
-		Outgoing:  []plugin.Request{{PublicKey: "out", Name: "legacy outgoing"}},
-		Proposals: []plugin.Proposal{{ID: "p1", Field: "legacy field"}},
-	}
-	m.Update(m.loadContacts())
-	if m.pendingRows() != 0 || m.history.Height() != height || view(m) != before {
-		t.Fatalf("legacy contacts changed the chat UI:\n%s", view(m))
-	}
-	run(m, "/suggestions")
-	v := view(m)
-	if !strings.Contains(v, "No suggestions.") || strings.Contains(v, "legacy") || strings.Contains(v, "[accept]") || press(m, "enter") != nil || press(m, "a") != nil {
-		t.Fatalf("legacy contacts entered suggestions:\n%s", v)
-	}
-}
-
-func TestPendingCommandIsAbsent(t *testing.T) {
+func TestRemovedCommandsAreAbsent(t *testing.T) {
 	m, _ := newModel(t)
-	for _, name := range []string{"pending", "approvals"} {
+	for _, name := range []string{"pending", "approvals", "suggestions", "cyberpsycho", "changes"} {
 		if len(m.matching("/"+name)) != 0 {
 			t.Fatalf("/%s is offered", name)
 		}
@@ -67,18 +45,8 @@ func TestPendingCommandIsAbsent(t *testing.T) {
 		}
 	}
 	run(m, "/help")
-	if v := view(m); strings.Contains(v, "/pending") || strings.Contains(v, "/approvals") || !strings.Contains(v, "/suggestions") {
+	if v := view(m); strings.Contains(v, "/pending") || strings.Contains(v, "/approvals") || strings.Contains(v, "/suggestions") || strings.Contains(v, "/cyberpsycho") || strings.Contains(v, "/changes") {
 		t.Fatalf("obsolete help:\n%s", v)
-	}
-}
-
-// A key of ten characters is short enough to be shown whole.
-func TestShortKey(t *testing.T) {
-	if got := shortKey("0123456789"); got != "0123456789" {
-		t.Fatalf("ten: %q", got)
-	}
-	if got := shortKey("0123456789a"); got != "0123456789…" {
-		t.Fatalf("eleven: %q", got)
 	}
 }
 
@@ -232,51 +200,6 @@ func TestThreadInSettlesLetterByLetter(t *testing.T) {
 
 // The requests list what waits: Accept all and the head of the suggested
 // changes only when there is something for them, and each suggestion with
-// its text wrapped below it and what was measured, if anything was.
-func TestPendingScreenSuggestions(t *testing.T) {
-	m, b := newModel(t)
-	run(m, "/suggestions")
-	if v := view(m); strings.Contains(v, "Accept all") || strings.Contains(v, "Changes of ouro") {
-		t.Fatalf("nothing waits:\n%s", v)
-	}
-	long := strings.Repeat("make the chat faster ", 12)
-	b.trust = Contacts{
-		Incoming:    []plugin.Request{{PublicKey: "peer", Name: "luna"}},
-		Proposals:   []plugin.Proposal{{ID: "p1", Field: "name"}},
-		Suggestions: []plugin.Suggestion{{ID: "s1", Text: long}, {ID: "s2", Text: "the second", Signals: []string{"42 seconds"}}},
-	}
-	m.Update(m.loadContacts())
-	press(m, "down")
-	v := view(m)
-	if strings.Count(v, "measured:") != 1 || !strings.Contains(v, "measured: 42 seconds") || !strings.Contains(v, "Changes of ouro the reviews of answers suggest") {
-		t.Fatalf("the suggestions:\n%s", v)
-	}
-	lines := strings.Split(v, "\n")
-	marked := lineWith(lines, "› suggestion")
-	if marked < 0 || !strings.Contains(lines[marked+1], "the second") {
-		t.Fatalf("the second suggestion is not the one selected:\n%s", v)
-	}
-	w, _ := m.dialogSize()
-	x := (m.width - w) / 2
-	for _, l := range lines {
-		if inner := strings.TrimPrefix(ansi.Cut(l, x, x+w), "│ "); strings.Contains(inner, "faster") && !strings.HasPrefix(inner, "    ") {
-			t.Errorf("a line of the suggestion is not indented: %q", l)
-		}
-	}
-}
-
-// What a review suggests is wrapped to the width of the chat.
-func TestSuggestionEntryFitsTheChat(t *testing.T) {
-	m, _ := newModel(t)
-	m.chat.add(entry{suggestion: true, text: strings.Repeat("make the chat faster ", 20)})
-	m.renderHistory(true)
-	for _, l := range strings.Split(ansi.Strip(m.history.GetContent()), "\n") {
-		if w := ansi.StringWidth(l); w > m.history.Width() {
-			t.Errorf("a line of %d cells in a chat of %d: %q", w, m.history.Width(), l)
-		}
-	}
-}
-
 // The line below the composer says how to stop an answer on its way; with
 // the list of the jobs it says how to hide it, after what else it says.
 func TestFooterHints(t *testing.T) {
@@ -298,40 +221,11 @@ func TestFooterHints(t *testing.T) {
 	}
 }
 
-// With more suggestions than a low dialog shows, the list scrolls to the
-// selected one, and keeps the title in view.
-func TestPendingScreenScrollsToSelection(t *testing.T) {
-	m, b := newModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{
-		{ID: "s1", Text: "first suggestion"},
-		{ID: "s2", Text: "second suggestion"},
-		{ID: "s3", Text: "third suggestion"},
-		{ID: "s4", Text: "fourth suggestion"},
-	}}
-	m.Update(m.loadContacts())
-	run(m, "/suggestions")
-	for range 3 {
-		press(m, "down")
-	}
-	v := view(m)
-	if !strings.Contains(v, "Suggestions") || !strings.Contains(v, "fourth suggestion") || strings.Contains(v, "first suggestion") {
-		t.Fatalf("the selected suggestion is not in view:\n%s", v)
-	}
-}
-
-// The line below the footer takes its row from the body: header and footer
-// leave the rest of the window to the chat, one row less while something
-// waits for a decision.
-func TestPendingLineTakesARowOfTheBody(t *testing.T) {
-	m, b := newModel(t)
+// Header and footer leave the rest of the window to the body.
+func TestBodyHeight(t *testing.T) {
+	m, _ := newModel(t)
 	if got := m.bodyHeight(); got != m.height-2 {
 		t.Fatalf("the body of %d rows of %d", got, m.height)
-	}
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: "a change"}}}
-	m.Update(m.loadContacts())
-	if m.pendingRows() != 1 || m.bodyHeight() != m.height-3 {
-		t.Fatalf("%d rows wait, the body is %d of %d", m.pendingRows(), m.bodyHeight(), m.height)
 	}
 }
 
@@ -348,25 +242,6 @@ func TestResizingKeepsAScrolledHistoryInPlace(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	if got := m.history.YOffset(); got != at || m.history.AtBottom() {
 		t.Fatalf("the history went from %d to %d", at, got)
-	}
-}
-
-// What a suggestion says is wrapped to the chat, not to the dialog: the
-// dialog cuts nothing of it off.
-func TestSuggestionTextIsNotCutByTheDialog(t *testing.T) {
-	m, b := newModel(t)
-	text := strings.Repeat("make the chat faster ", 20)
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: text}}}
-	m.Update(m.loadContacts())
-	run(m, "/suggestions")
-	v := view(m)
-	if got, want := strings.Count(v, "faster"), strings.Count(text, "faster"); got != want {
-		t.Fatalf("%d of the %d words are shown:\n%s", got, want, v)
-	}
-	for _, l := range strings.Split(v, "\n") {
-		if strings.Contains(l, "faster") && strings.HasSuffix(strings.TrimSpace(l), "…") {
-			t.Fatalf("a line of the suggestion is cut: %q", l)
-		}
 	}
 }
 

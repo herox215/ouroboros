@@ -13,7 +13,12 @@ import (
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/history"
+	"ouroboros/internal/presentation"
 )
+
+// processInstance is initialized once per executable image. All
+// Services/profiles in this image share it.
+var processInstance = presentation.NewID()
 
 // The node archives every answer of its agents (see history.Archive): of the
 // owner and of every peer. A Service that has the archive goes on with the
@@ -41,16 +46,6 @@ func (s *Service) Archive(a *history.Archive, log func(format string, args ...an
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.archive = &archive{Archive: a, log: log, peer: peer}
-	completed, err := a.CompleteRestarts(processInstance)
-	if err != nil {
-		log("completed restarts cannot be kept: %v", err)
-		return
-	}
-	for id, r := range completed {
-		if se := s.sessions[strings.TrimPrefix(id, "owner/")]; se != nil {
-			s.emit(se, Event{Kind: Restarted, At: r.Time.Local(), PresentationID: r.PresentationID, Text: r.Content})
-		}
-	}
 }
 
 // ForgetPeers tells s how the agent that answers the peers forgets one of
@@ -63,11 +58,6 @@ func (s *Service) ForgetPeers(forget func(contextID string)) {
 	}
 }
 
-// goOnText is the head of what a session that goes on by itself in a new
-// build is told, in place of a message of the owner; resumeNote adds where it
-// is and what it was asked, see GoOn.
-const goOnText = "[Not from the owner: ouro runs the build you asked for now. Go on with what you were doing.]"
-
 // interruptedText is the head of what a session is told whose answer was on
 // its way when the node went away, and which goes on with it now: unlike an
 // answer that ended before ouro started anew, this one stopped in the middle,
@@ -78,10 +68,10 @@ const interruptedText = "[Not from the owner: this answer was stopped in the mid
 // ellipsis that marks a cut included.
 const maxTaskNote = 1000
 
-// restartNote reports whether text is a note GoOn gives a session that goes on
-// by itself, or an answer that stopped in the middle.
+// restartNote reports whether text is a note GoOn gives a session whose
+// answer stopped in the middle.
 func restartNote(text string) bool {
-	return strings.HasPrefix(text, goOnText) || strings.HasPrefix(text, interruptedText)
+	return strings.HasPrefix(text, interruptedText)
 }
 
 // resumeNote names the chat of the session id, as the archive lists it, and
@@ -192,26 +182,20 @@ func (s *Service) clearTasks(id string) {
 	s.emit(s.get(id), Event{Kind: Tasks})
 }
 
-// GoOn lets the sessions of the owner go on that asked to once ouro started
-// anew from the build they asked for, see AskGoOn, and those whose answer the
-// previous image could not finish, see history.BeginAnswer: a session that
-// asked is told goOnText, an interrupted one interruptedText, and either which
-// chat it is and what it was asked first, see resumeNote, each once. The tasks
-// that ran when the node went away are told to their session, and named,
-// whether or not it goes on also: they are gone, and their work is lost. The
-// reports of tasks that ended before the agent took them are told as the
-// reports they are, each once, whether or not the session goes on also. A
-// node calls it when it starts.
+// GoOn lets the sessions of the owner go on whose answer the previous image
+// could not finish, see history.BeginAnswer: an interrupted session is told
+// interruptedText and which chat it is and what it was asked first, see
+// resumeNote, each once. The tasks that ran when the node went away are told
+// to their session, and named, whether or not it goes on also: they are gone,
+// and their work is lost. The reports of tasks that ended before the agent
+// took them are told as the reports they are, each once, whether or not the
+// session goes on also. A node calls it when it starts.
 func (s *Service) GoOn() {
 	s.mu.Lock()
 	a := s.archive
 	s.mu.Unlock()
 	if a == nil {
 		return
-	}
-	ids, err := a.GoingOn()
-	if err != nil {
-		a.log("which sessions go on by themselves cannot be read: %v", err)
 	}
 	interrupted, err := a.Interrupted()
 	if err != nil {
@@ -230,22 +214,11 @@ func (s *Service) GoOn() {
 		tasks   []history.Task
 		reports []history.Task
 	}
-	notes := make(map[string]*note, len(ids)+len(interrupted)+len(lost)+len(reports))
+	notes := make(map[string]*note, len(interrupted)+len(lost)+len(reports))
 	var order []string
-	add := func(id, head string) {
-		if _, ok := notes[id]; ok {
-			return
-		}
-		notes[id] = &note{head: head}
-		order = append(order, id)
-	}
-	for _, id := range ids {
-		add(id, goOnText)
-	}
-	// An answer that asked to go on carries its own note of what was pending;
-	// one that was only interrupted is told that it stopped in the middle.
 	for _, id := range interrupted {
-		add(id, interruptedText+a.archiveEnd(id, s.now()))
+		notes[id] = &note{head: interruptedText + a.archiveEnd(id, s.now())}
+		order = append(order, id)
 	}
 	for id, tasks := range lost {
 		if n, ok := notes[id]; ok {
@@ -436,8 +409,6 @@ func replay(records []history.Record) ([]Event, []chat.Message) {
 				pictureAnswer = r.Answer
 			}
 			pictures = append(pictures, Event{Kind: Picture, At: at, Text: r.Content, Context: size, Cache: cache})
-		case history.Restarted:
-			events = append(events, Event{Kind: Restarted, PresentationID: id, At: at, Text: r.Content, Context: size, Cache: cache})
 		case history.ModelChanged:
 			// Another model answers from here on: what came before is not
 			// resumed, and it is not shown again.

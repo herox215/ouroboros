@@ -131,9 +131,6 @@ func TestCreate(t *testing.T) {
 // Everything a node keeps is below its home.
 func TestFiles(t *testing.T) {
 	d := Dir(t.TempDir())
-	if got := d.UpdateDir(); got != filepath.Join(string(d), "update") {
-		t.Errorf("update dir %q", got)
-	}
 	if got := d.History(); got != filepath.Join(string(d), "history") {
 		t.Errorf("history dir %q", got)
 	}
@@ -172,15 +169,6 @@ func TestFiles(t *testing.T) {
 	}
 	if got := d.Skills(); got != filepath.Join(string(d), "skills") {
 		t.Errorf("skills %q", got)
-	}
-	if _, _, err := d.Suggestions().Add("rename it", nil, "s1"); err != nil {
-		t.Errorf("a suggestion should be kept: %v", err)
-	}
-	if list, _ := d.Suggestions().List(); len(list) != 1 || list[0].Text != "rename it" {
-		t.Errorf("suggestions %+v", list)
-	}
-	if _, err := os.Stat(filepath.Join(string(d), "suggestions.json")); err != nil {
-		t.Errorf("suggestions: %v", err)
 	}
 	if _, err := d.Proposals().Add(config.Config{Name: "alpha"}, "name", []byte(`"beta"`), "why"); err != nil {
 		t.Errorf("a proposal should be kept: %v", err)
@@ -395,15 +383,8 @@ func TestYolo(t *testing.T) {
 	if d.Debug() {
 		t.Fatal("the yolo mode turned the debug mode on")
 	}
-	// The modes exclude each other: setting one leaves the other.
-	if err := d.SetCyberpsycho(true); err != nil || !d.Cyberpsycho() || d.Yolo() {
-		t.Fatalf("cyberpsycho over yolo: %v, cyber %v, yolo %v", err, d.Cyberpsycho(), d.Yolo())
-	}
-	if err := d.SetYolo(true); err != nil || !d.Yolo() || d.Cyberpsycho() {
-		t.Fatalf("yolo over cyberpsycho: %v, yolo %v, cyber %v", err, d.Yolo(), d.Cyberpsycho())
-	}
-	if err := d.SetYolo(false); err != nil || d.Yolo() || d.Cyberpsycho() {
-		t.Fatalf("yolo off: %v, yolo %v, cyber %v", err, d.Yolo(), d.Cyberpsycho())
+	if err := d.SetYolo(false); err != nil || d.Yolo() {
+		t.Fatalf("yolo off: %v, yolo %v", err, d.Yolo())
 	}
 }
 
@@ -420,26 +401,8 @@ func TestModes(t *testing.T) {
 	if err := d.SetYolo(false); err != nil {
 		t.Fatalf("SetYolo(false) while off: %v", err)
 	}
-	if err := d.SetCyberpsycho(false); err != nil {
-		t.Fatalf("SetCyberpsycho(false) while off: %v", err)
-	}
-	if err := d.SetCyberpsycho(true); err != nil || !d.Cyberpsycho() {
-		t.Fatalf("SetCyberpsycho(true): %v", err)
-	}
-	if err := d.SetCyberpsycho(false); err != nil || d.Cyberpsycho() {
-		t.Fatalf("SetCyberpsycho(false): %v", err)
-	}
 
-	// Legacy flag files are respected when no mode file exists.
-	if err := os.WriteFile(filepath.Join(string(d), "cyberpsycho"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := d.Mode(); got != ModeCyberpsycho {
-		t.Fatalf("legacy cyberpsycho = %q", got)
-	}
-	if err := os.Remove(filepath.Join(string(d), "cyberpsycho")); err != nil {
-		t.Fatal(err)
-	}
+	// Legacy flag file is respected when no mode file exists.
 	if err := os.WriteFile(filepath.Join(string(d), "yolo"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

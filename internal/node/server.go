@@ -64,22 +64,7 @@ type Server struct {
 	// each answers with, see home.Dir.Profiles. Of them, Home, Responder,
 	// Methods, Channels, OnStop and Local are used.
 	Profiles []Server
-	// Successor returns the binary that takes the place of the node once it
-	// stopped, "" if none does: then Run hands on its PID file and its socket
-	// and returns a *Succession. It is asked once the node stopped. May be
-	// nil.
-	Successor func() string
 }
-
-// Succession is what Run ends with when a new build takes the place of the
-// node: the process runs Exe in its place, with its arguments and Env added
-// to its environment. Env names what the new node takes over.
-type Succession struct {
-	Exe string
-	Env []string
-}
-
-func (s *Succession) Error() string { return "the node is handed over to " + s.Exe }
 
 // headerTime is how long a connection may take for its handshake and the
 // header of a request before the node closes it: one that sends nothing
@@ -204,16 +189,10 @@ func (s Server) Run(ctx context.Context) error {
 	localSrv := &http.Server{Handler: localHandler, ErrorLog: logger, BaseContext: func(net.Listener) context.Context { return localCtx }}
 	go localSrv.Serve(local)
 
-	var successor *Succession // once the node stopped
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
-		if s.Successor != nil {
-			if exe := s.Successor(); exe != "" {
-				successor = handOver(exe, local, logger)
-			}
-		}
 		// A channel is no request that the shutdown waits for: the ones peers
 		// opened are closed here, and no further one is opened. That goes
 		// along with the shutdown, so that stopping takes no longer for it.
@@ -255,21 +234,9 @@ func (s Server) Run(ctx context.Context) error {
 		return err
 	}
 	<-stopped
-	if successor == nil {
-		lease.Release()
-		logger.Print("stopped")
-		return nil
-	}
-	// The PID file stays locked across the exec: no other node starts in
-	// between.
-	env, err := bequeath(lease)
-	if err != nil {
-		lease.Release()
-		return fmt.Errorf("the node cannot be handed over: %w", err)
-	}
-	successor.Env = append(successor.Env, env)
-	logger.Printf("stopped, handing over to %s", successor.Exe)
-	return successor
+	lease.Release()
+	logger.Print("stopped")
+	return nil
 }
 
 // agent is a profile the node runs: who it is, what it answers peers and
@@ -319,25 +286,6 @@ func (s Server) agent(logger *log.Logger, version string) (*agent, error) {
 // ProfileHeader is the header of a request on the socket of the node that
 // names the profile it is for by its ID: the first one without it.
 const ProfileHeader = "Ouro-Profile"
-
-// bequeath hands the PID file of a lease on; tests replace it to get in the
-// way.
-var bequeath = (*daemon.Lease).Bequeath
-
-// handOver prepares the succession of the node by exe: the socket local
-// stays open for it, and front ends that connect meanwhile wait in it until
-// the new node answers. A socket that cannot be handed on is let go: the
-// new node opens it anew.
-func handOver(exe string, local *net.UnixListener, logger *log.Logger) *Succession {
-	succession := &Succession{Exe: exe}
-	fd, err := bequeathSocket(local)
-	if err != nil {
-		logger.Printf("the socket is not handed over, the new node opens it anew: %v", err)
-		return succession
-	}
-	succession.Env = append(succession.Env, fmt.Sprintf("%s=%d", socketEnv, fd))
-	return succession
-}
 
 // current returns what reads the configuration of the node as it is now.
 // One that cannot be read or is not complete does not rename a node that

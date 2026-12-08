@@ -3,23 +3,19 @@ package session
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"ouroboros/internal/chat"
 	"ouroboros/internal/history"
 )
 
 // Peer runs answer, an answer of the agent to a peer, as an answer of the
-// node: the node is neither stopped nor replaced while it is on its way, and
-// a tool of it may ask for a new build of ouro, like one of a peer the owner
-// listed rebuild for. The node takes it once no answer is on its way, and
-// the peer goes on with its conversation there, see Recall. The jobs of the
+// node: the node is not stopped while it is on its way. The jobs of the
 // answer, in the conversation contextID of the peer of ctx, are among Jobs.
 func (s *Service) Peer(ctx context.Context, contextID string, answer func(context.Context) (string, error)) (string, error) {
 	s.mu.Lock()
 	p := s.node
 	p.mu.Lock()
-	closed, replaceable := s.closed, p.replace != nil
+	closed := s.closed
 	if !closed {
 		p.answering++
 	}
@@ -27,15 +23,6 @@ func (s *Service) Peer(ctx context.Context, contextID string, answer func(contex
 	s.mu.Unlock()
 	if closed {
 		return "", ErrStopped
-	}
-	var mu sync.Mutex
-	var successor string
-	if replaceable {
-		ctx = WithRestart(ctx, func(exe string) {
-			mu.Lock()
-			defer mu.Unlock()
-			successor = exe
-		})
 	}
 	ctx, forget := s.peerJobs(ctx, contextID)
 	reply, err := answer(ctx)
@@ -45,11 +32,6 @@ func (s *Service) Peer(ctx context.Context, contextID string, answer func(contex
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.answering--
-	mu.Lock()
-	if successor != "" && p.successor == "" { // the first build asked for is the one
-		p.successor = successor
-	}
-	mu.Unlock()
 	p.settle()
 	return reply, err
 }

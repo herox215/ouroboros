@@ -166,8 +166,7 @@ type instances interface {
 
 // noticeRestart compares the image the node of the profile runs with the one
 // the window saw before, and tells the page that ouro started anew once it
-// changed: a rebuild in another session, ouro update or a peer make the node
-// go over into a new build, and no restart event of the thread told the page.
+// changed out of band.
 // A service that cannot tell, or a node that does not answer, tells nothing.
 func (w *Window) noticeRestart(ctx context.Context) {
 	tells, ok := w.profile.sessions.(instances)
@@ -265,7 +264,7 @@ func historyEntry(e plugin.SessionEvent) bool {
 	switch e.Kind {
 	case plugin.SessionThought, plugin.SessionTitle, plugin.SessionWorking,
 		plugin.SessionDirectory, plugin.SessionEffort, plugin.SessionTasks,
-		plugin.SessionQueued, plugin.SessionUnqueued, plugin.SessionRestart:
+		plugin.SessionQueued, plugin.SessionUnqueued:
 		return false
 	}
 	return true
@@ -411,11 +410,7 @@ func (w *Window) stream(gen int, ctx context.Context, live <-chan plugin.Session
 				w.end(gen)
 				return
 			}
-			switch e.Kind {
-			case plugin.SessionThought:
-				continue
-			case plugin.SessionRestart:
-				w.restart()
+			if e.Kind == plugin.SessionThought {
 				continue
 			}
 			batch = append(batch, w.event(e))

@@ -29,9 +29,9 @@ func opened(store *memory.Store) func() (*memory.Store, error) {
 
 // Only lines that start with REMEMBER:, a topic, a bar, a key and a memory
 // are remembered, at most maxLessons of them, and none longer than
-// maxLearned; a CHANGE beside them is proposed all the same.
+// maxLearned.
 func TestLessons(t *testing.T) {
-	reply := "CHANGE: Add\n  grep.\n" +
+	reply := "Noise before.\n" +
 		"- **REMEMBER:** ouro | build: ouro is built with make build.\n" +
 		"REMEMBER: no bar x: y\n" +
 		"REMEMBER:  | x: no topic\n" +
@@ -47,28 +47,21 @@ func TestLessons(t *testing.T) {
 	if got := lessons(reply); !slices.Equal(got, want) {
 		t.Errorf("lessons:\n%+v\nwant\n%+v", got, want)
 	}
-	if got := proposed(reply); got != "Add grep." {
-		t.Errorf("proposed %q", got)
-	}
 	if got := lessons("NONE"); got != nil {
 		t.Errorf("NONE remembers %+v", got)
 	}
 }
 
 // What a review remembers is kept at once, in the topic it names, and the
-// session is told; a CHANGE beside it is suggested as before. The review is
-// told the topics.
+// session is told. The review is told the topics.
 func TestReviewRemembers(t *testing.T) {
 	store := memories(t)
-	llm := &reviewLLM{failing: failedTools, reply: "CHANGE: Let read say which files are near.\n" +
-		"REMEMBER: ouro | build: ouro is built with make build.\n" +
+	llm := &reviewLLM{failing: failedTools, reply: "REMEMBER: ouro | build: ouro is built with make build.\n" +
 		"REMEMBER: core | style: short answers."}
 	a, log := recorded(t, ownerConfig(), llm)
 	a.builder = a.builder.WithMemories(opened(store))
 	got := make(chan Remembered, 2)
-	suggested := make(chan string, 1)
 	ctx := WithRemembered(context.Background(), func(r Remembered) { got <- r })
-	ctx = WithReview(ctx, func(text string) { suggested <- text })
 	if _, err := a.Ask(ctx, "c", "go", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -80,9 +73,6 @@ func TestReviewRemembers(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("remembered %+v:\n%s", kept, strings.Join(log.take(), "\n"))
 		}
-	}
-	if <-suggested != "Let read say which files are near." {
-		t.Error("the change is not suggested beside")
 	}
 	if m := kept[0].Memory; m.Topic != "ouro" || m.Key != "build" || m.Source != "c" || kept[0].Was.ID != "" {
 		t.Errorf("ouro memory: %+v", kept[0])

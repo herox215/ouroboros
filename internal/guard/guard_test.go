@@ -106,7 +106,6 @@ const (
 	ruleState  = "it is in the directory of this node, where the node keeps its state: no tool changes it"
 	ruleRoot   = "the root of the file system and the home directory are never deleted"
 
-	ruleToolchain     = "it is part of the Go that rebuild builds ouroboros with, which no tool changes"
 	ruleProtectedBase = "it is inside a managed base repository checkout, which no tool modifies directly"
 	ruleSSH           = `~/.ssh is in "protected" of the configuration, which no tool touches`
 )
@@ -492,34 +491,6 @@ func TestSourceOfOuro(t *testing.T) {
 	}
 }
 
-// The Go that builds ouro is not changed, nor is a go put where rebuild
-// would look for it: rebuild runs it with network.
-func TestToolchain(t *testing.T) {
-	w := newWorld(t)
-	w.file(w.home+"/go/bin/go", "the go")
-	w.link(w.home+"/go/bin/go", w.home+"/bin/go")
-	w.guard.Toolchain = func() []string {
-		return []string{w.home + "/bin/go", w.home + "/path/go", w.home + "/go"}
-	}
-	a := Access{Tool: "write"}
-	for _, op := range []Op{Write, Delete} {
-		w.refused(a, op, "~/go/bin/go", ruleToolchain)
-		w.refused(a, op, "~/go/src/new.go", ruleToolchain)
-		w.refused(a, op, "~/bin/go", ruleToolchain) // the link, and where it leads
-		w.refused(a, op, "~/path/go", ruleToolchain)
-		w.allowed(a, op, "~/path/gopher", w.home+"/path/gopher")
-	}
-	w.allowed(a, Read, "~/bin/go", w.home+"/go/bin/go")
-
-	// A path of Go that leads nowhere, as one below a file in PATH, is
-	// passed over: nothing can be written there.
-	w.link(w.home+"/loop", w.home+"/loop")
-	w.guard.Toolchain = func() []string { return []string{w.home + "/loop/go", w.home + "/notes.md/go", w.home + "/go"} }
-	w.file(w.home+"/notes.md", "a file")
-	w.refused(a, Write, "~/go/bin/go", ruleToolchain)
-	w.allowed(a, Write, "~/other", w.home+"/other")
-}
-
 func TestProtectedBases(t *testing.T) {
 	w := newWorld(t)
 	base := w.home + "/repos/app/repo"
@@ -564,7 +535,6 @@ func TestRefusalNamesTheRule(t *testing.T) {
 // "allow" says.
 func TestBox(t *testing.T) {
 	w := newWorld(t)
-	w.guard.Toolchain = func() []string { return []string{w.home + "/go", w.home + "/bin/go"} }
 	p, err := w.guard.Box(Access{Tool: "bash", Deny: []string{"~/share"}}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -576,7 +546,7 @@ func TestBox(t *testing.T) {
 	if !slices.Equal(p.Hidden, hidden) {
 		t.Errorf("hidden: %q", p.Hidden)
 	}
-	readOnly := []string{w.node, w.home + "/go", w.home + "/bin/go"}
+	readOnly := []string{w.node}
 	if !slices.Equal(p.ReadOnly, readOnly) {
 		t.Errorf("read only: %q", p.ReadOnly)
 	}
@@ -601,10 +571,6 @@ func TestBox(t *testing.T) {
 	}
 	if p, err := w.guard.Box(Access{Tool: "bash", Peer: true}, false); err != nil || len(p.Writable) != 0 {
 		t.Errorf("for a peer: %+v, %v", p, err)
-	}
-	w.guard.Toolchain = nil
-	if p, err := w.guard.Box(Access{Tool: "bash"}, false); err != nil || !slices.Equal(p.ReadOnly, []string{w.node}) {
-		t.Errorf("without toolchain: %+v, %v", p, err)
 	}
 
 	// Rules that cannot be read run nothing.

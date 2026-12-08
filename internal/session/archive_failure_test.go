@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -91,41 +90,15 @@ func TestArchiveCannotKeep(t *testing.T) {
 	s.mu.Lock()
 	se := s.get("s1")
 	s.keepTasks(se, &task{n: 1, title: "review"})
-	p := s.node
-	p.mu.Lock()
-	p.successor = "/new/ouro"
-	s.deliver(se, p, &task{n: 2, title: "review"}, "two findings", nil, 0)
-	p.successor = ""
-	p.mu.Unlock()
 	s.keepTaskReport(se, &task{n: 3, title: "review", since: time.Now()}, "found it", time.Second)
 	s.reportTaken(se, 3)
 	s.mu.Unlock()
 	for _, want := range []string{
 		"the model of the session s1 cannot be kept",
 		"the tasks of the session s1 cannot be kept",
-		"the report of task 2 of the session s1 cannot be kept: no note",
 		"the report of task 3 of the session s1 cannot be kept",
 		"the report of task 3 of the session s1 cannot be marked as told",
 	} {
-		if !l.has(want) {
-			t.Errorf("not logged: %q in %q", want, l.lines)
-		}
-	}
-}
-
-// A question parked at the end of an answer that can be neither noted nor
-// marked to go on is logged.
-func TestParkedQuestionNotKept(t *testing.T) {
-	var s *Service
-	s, _, l := archived(t, &fakeAgent{note: errors.New("no note"), run: func(context.Context, string, func(assistant.Step), func(string)) (string, error) {
-		s.mu.Lock()
-		s.sessions["s1"].parked = json.RawMessage(`{"question":"Allow?"}`)
-		s.mu.Unlock()
-		return "parked", nil
-	}}, fileArchive(t), time.Now())
-	asked(t, s, "s1", "hi")
-	s.answers.Wait()
-	for _, want := range []string{"the pending question of session s1 cannot be kept: no note", "the pending question of session s1 cannot be resumed"} {
 		if !l.has(want) {
 			t.Errorf("not logged: %q in %q", want, l.lines)
 		}

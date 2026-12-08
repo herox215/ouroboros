@@ -877,23 +877,3 @@ func TestEmptyTaglineSelectionStaysDuringAnimation(t *testing.T) {
 		t.Fatal("selected tagline not shown")
 	}
 }
-
-func TestResumeWaitsForHistoryBeforeEmptyArtwork(t *testing.T) {
-	m, _ := newModel(t)
-	m.status.Configured = true
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
-	m.Resume("resumed")
-	m.syncNameAnimation()
-	if m.nameAnimation.active || strings.TrimSpace(m.history.GetContent()) != "" {
-		t.Fatal("artwork shown before resumed history arrived")
-	}
-	m.watched(watchedMsg{id: "resumed", err: fmt.Errorf("retry")})
-	if m.resuming != m.chat {
-		t.Fatal("failed load released artwork")
-	}
-	m.watched(watchedMsg{id: "resumed"})
-	m.syncNameAnimation()
-	if m.resuming != nil || !m.nameAnimation.active {
-		t.Fatal("a truly empty resumed chat should show artwork after loading")
-	}
-}

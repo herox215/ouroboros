@@ -40,15 +40,15 @@ func TestInitialDirectoryAndNewConversation(t *testing.T) {
 	}
 	// Init schedules Watch among the other startup commands; only execute it.
 	batch := m.Init()().(tea.BatchMsg)
-	msg := batch[3]().(watchedMsg)
+	msg := batch[2]().(watchedMsg)
 	m.watched(msg)
-	id := m.Current()
+	id := m.chat.contextID
 	if msg.err != nil || !slices.Equal(b.calls, []string{"set:" + id, "watch:" + id}) {
 		t.Fatalf("startup: %+v, %v", msg, b.calls)
 	}
 	m.chat.directory = "/tmp/changed"
 	cmd := run(m, "/new")
-	if m.Current() == id || m.chat.directory != "/tmp/project" {
+	if m.chat.contextID == id || m.chat.directory != "/tmp/project" {
 		t.Fatal("/new did not use the start path")
 	}
 	msg = cmd().(watchedMsg)
@@ -63,25 +63,16 @@ func TestInitialDirectoryDoesNotOverwriteExisting(t *testing.T) {
 	b := &initialDirectoryBackend{Backend: original, path: "/tmp/existing"}
 	m.backend = b
 	m.SetInitialDirectory("/tmp/start")
-	m.Resume("resumed")
-	if m.chat.fresh || m.chat.directory != "" {
-		t.Fatal("Resume retained new-conversation state")
-	}
-	// A start path set later is not the path of the session resumed either.
-	m.SetInitialDirectory("/tmp/later")
-	if m.chat.directory != "" {
-		t.Fatalf("the resumed session took the start path: %q", m.chat.directory)
-	}
-	msg := m.watch(m.chat)().(watchedMsg)
-	m.watched(msg)
-	if !slices.Equal(b.calls, []string{"watch:resumed"}) || m.chat.directory != "/tmp/existing" {
-		t.Fatalf("Resume: %v, %q", b.calls, m.chat.directory)
-	}
 	m.sessionsLoaded(sessionsMsg{list: []plugin.SessionInfo{{ID: "listed", Title: "existing"}}})
-	msg = m.switchTo(m.chats["listed"])().(watchedMsg)
+	msg := m.switchTo(m.chats["listed"])().(watchedMsg)
 	m.watched(msg)
-	if !slices.Equal(b.calls, []string{"watch:resumed", "watch:listed"}) {
-		t.Fatalf("selected: %v", b.calls)
+	if !slices.Equal(b.calls, []string{"watch:listed"}) || m.chat.directory != "/tmp/existing" {
+		t.Fatalf("selected: %v, %q", b.calls, m.chat.directory)
+	}
+	// A start path set later does not overwrite a loaded session's directory.
+	m.SetInitialDirectory("/tmp/later")
+	if m.chat.directory != "/tmp/existing" {
+		t.Fatalf("the existing session took the start path: %q", m.chat.directory)
 	}
 }
 
@@ -98,7 +89,7 @@ func TestInitialDirectoryWatchRetries(t *testing.T) {
 			}
 			m.backend = b
 			m.SetInitialDirectory("/tmp/start")
-			id := m.Current()
+			id := m.chat.contextID
 			msg := m.watch(m.chat)().(watchedMsg)
 			if !errors.Is(msg.err, failure) {
 				t.Fatalf("failure: %+v", msg)
@@ -126,7 +117,6 @@ func TestInitialDirectoryForAllProfiles(t *testing.T) {
 	second, _ := newModel(t)
 	m := WithProfiles([]*Model{first, second}, 0)
 	m.SetInitialDirectory("/tmp/start")
-	first.Resume("existing")
 	for _, model := range []*Model{first, second} {
 		if model.initialDirectory != "/tmp/start" {
 			t.Fatal("profile has no start path")

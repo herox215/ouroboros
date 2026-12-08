@@ -64,13 +64,20 @@ func TestResumeNote(t *testing.T) {
 	if got := s.archive.resumeNote("owner/long"); !strings.HasSuffix(got, "\n\nWhat the owner wrote last:\nnow fix the tests"+tail) {
 		t.Errorf("without the last message of the owner: %q", got)
 	}
+	if err := arch.Append(history.Who{Session: "only-note"}, []openai.Message{{Role: "user", Content: "[Task 1, which you delegated, ended.]"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.archive.lastOwner("owner/only-note"); got != "" {
+		t.Errorf("task note treated as owner message: %q", got)
+	}
+	if got := s.archive.lastOwner("owner/missing"); got != "" {
+		t.Errorf("missing session returned %q", got)
+	}
 
-	// Both restart notes stay recognizable with what resumeNote adds.
+	// The restart note stays recognizable with what resumeNote adds.
 	note := s.archive.resumeNote("owner/whole")
-	for _, head := range []string{goOnText, interruptedText} {
-		if !restartNote(head) || !restartNote(head+note) {
-			t.Errorf("restart note %q is not recognized with %q", head, note)
-		}
+	if !restartNote(interruptedText) || !restartNote(interruptedText+note) {
+		t.Errorf("restart note %q is not recognized with %q", interruptedText, note)
 	}
 	if restartNote("a message of the owner") {
 		t.Error("a message of the owner is a restart note")

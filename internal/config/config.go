@@ -3,7 +3,6 @@ package config
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,10 +87,6 @@ type Config struct {
 	// Tools says which tools the agent may use, by who it is talking to, and
 	// how far they go. Without it the owner gets every tool and peers get none.
 	Tools *Tools `json:"tools,omitempty"`
-	// SelfImprove says what the agent of the owner does where ouro lacks what
-	// a task needs, if it may build ouro: SelfImproveBuild, the default, or
-	// SelfImprovePropose. Only the owner sets it: no proposal does.
-	SelfImprove string `json:"self_improve,omitempty"`
 	// Plugins says which plugins of the build are turned off.
 	Plugins *Plugins `json:"plugins,omitempty"`
 	// MCP are the MCP servers the agents may use, and their tools with them:
@@ -104,28 +99,6 @@ type Config struct {
 	// platform sandbox, SandboxContainer when an enclosing container isolates
 	// the node from the host.
 	Sandbox string `json:"sandbox,omitempty"`
-}
-
-// What SelfImprove says.
-const (
-	// SelfImproveBuild lets the agent build into ouro what a task needs and
-	// ouro lacks, when that is the better way than a workaround.
-	SelfImproveBuild = "build"
-	// SelfImprovePropose lets it propose that change and no more: it changes
-	// ouro only when the owner asks.
-	SelfImprovePropose = "propose"
-)
-
-// Improves says whether the agent of the owner builds into ouro what a task
-// needs and ouro lacks, see SelfImprove.
-func (c Config) Improves() bool { return c.SelfImprove != SelfImprovePropose }
-
-// ValidSelfImprove reports a value of self_improve that is none of its own.
-func ValidSelfImprove(value string) error {
-	if value != "" && value != SelfImproveBuild && value != SelfImprovePropose {
-		return fmt.Errorf("self_improve is %q or %q, not %q", SelfImproveBuild, SelfImprovePropose, value)
-	}
-	return nil
 }
 
 // Plugins are the plugins of the build the owner turned off, by name. They
@@ -155,7 +128,7 @@ type Tools struct {
 	A2A []Entry `json:"a2a"`
 	// Peers are lists of tools of single peers, by the ID of the node of
 	// each: the list of a peer here applies to it in place of A2A. Only such
-	// a list gives a peer a trusted tool, like bash or rebuild.
+	// a list gives a peer a trusted tool, like bash.
 	Peers map[string][]Entry `json:"peers,omitempty"`
 	// Protected are paths no tool for files touches, for anybody. Missing (a
 	// configuration from before there were such tools) stands for
@@ -254,7 +227,7 @@ func DefaultProtected() []string {
 
 // DefaultAsk are the calls the agent of the owner asks about unless the owner
 // says otherwise: what deletes for good, what reaches beyond the machine or
-// changes the system, what reads keys, ouro building itself anew, changing the model, and typing
+// changes the system, what reads keys, changing the model, and typing
 // into the pages of the browser, where forms are sent and people sign in.
 func DefaultAsk() []Rule {
 	return []Rule{
@@ -264,7 +237,6 @@ func DefaultAsk() []Rule {
 		{Tool: "bash", Match: `\b(systemctl|crontab|dd|mkfs)\b`},
 		{Tool: "bash", Match: `~/\.(ssh|gnupg|aws)|\.env\b`},
 		{Tool: "delete", Match: `.*`},
-		{Tool: "rebuild", Match: `.*`},
 		{Tool: "command", Match: `"command":"change_model"`},
 		{Tool: "browser", Match: `"action":"type"`},
 	}
@@ -747,8 +719,6 @@ func (c Config) Public(provider string) json.RawMessage {
 		Model       string `json:"model"`
 		Provider    string `json:"provider"`
 		Tools       Tools  `json:"tools"`
-		SelfImprove string `json:"self_improve"`
-	}{c.ID(), c.Name, c.About(), c.Model, provider, tools,
-		cmp.Or(c.SelfImprove, SelfImproveBuild)}, "", "  ")
+	}{c.ID(), c.Name, c.About(), c.Model, provider, tools}, "", "  ")
 	return b
 }

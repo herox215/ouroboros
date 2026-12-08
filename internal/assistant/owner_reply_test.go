@@ -30,7 +30,7 @@ func TestOwnerReplySourceIsNotAnswer(t *testing.T) {
 					t.Fatalf("model reply: %s, %v", result, err)
 				}
 				var kept []config.Call
-				tool, runs := gated(t, ToolRebuild, config.Config{}, &kept)
+				tool, runs := gated(t, "delete", config.Config{}, &kept)
 				_, err = tool.Run(ctx, json.RawMessage(`{}`))
 				allowed := text == AllowOnce || text == AllowAlways
 				if allowed != (err == nil) || allowed != (*runs == 1) {
@@ -51,7 +51,7 @@ func TestImageReplyCannotApprovePermission(t *testing.T) {
 	for _, text := range []string{"", AllowOnce, AllowAlways, "new topic: look at this"} {
 		t.Run(text, func(t *testing.T) {
 			var kept []config.Call
-			tool, runs := gated(t, ToolRebuild, config.Config{}, &kept)
+			tool, runs := gated(t, "delete", config.Config{}, &kept)
 			asked := 0
 			ctx := agent.WithOwnerReply(t.Context(), func(context.Context, json.RawMessage) (agent.OwnerReply, error) {
 				asked++
@@ -80,7 +80,7 @@ func TestPermissionTopicChangeReturnsToAgent(t *testing.T) {
 	llm := &askingLLM{phrased: `{"question":"Allow?","once":"Yes","always":"Always","not":"No"}`, decided: "MESSAGE: Ignore this follow-up"}
 	runs := 0
 	b := Builder{LLM: func(string) (agent.LLM, error) { return llm, nil }}
-	tool := b.permitted(config.Config{}, []agent.Tool{{Name: ToolRebuild, Run: func(context.Context, json.RawMessage) (string, error) { runs++; return "done", nil }}}, false)[0]
+	tool := b.permitted(config.Config{}, []agent.Tool{{Name: "delete", Run: func(context.Context, json.RawMessage) (string, error) { runs++; return "done", nil }}}, false)[0]
 	var asked []Question
 	_, err := tool.Run(answering("Tell me about cats", &asked), json.RawMessage(`{}`))
 	if err == nil || runs != 0 || len(asked) != 1 || !strings.Contains(err.Error(), "Tell me about cats") {
@@ -91,7 +91,7 @@ func TestPermissionTopicChangeReturnsToAgent(t *testing.T) {
 // Attachments are no leave for a call either, whatever comes with them.
 func TestAttachmentReplyCannotApprovePermission(t *testing.T) {
 	var kept []config.Call
-	tool, runs := gated(t, ToolRebuild, config.Config{}, &kept)
+	tool, runs := gated(t, "delete", config.Config{}, &kept)
 	ctx := agent.WithOwnerReply(t.Context(), func(context.Context, json.RawMessage) (agent.OwnerReply, error) {
 		return agent.OwnerReply{Text: AllowOnce, HasAttachments: true}, nil
 	})

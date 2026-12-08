@@ -68,16 +68,10 @@ func TestAddProfile(t *testing.T) {
 	if luna.Services() != filepath.Join(string(luna), "services.json") {
 		t.Fatalf("the services of the profile are in %s", luna.Services())
 	}
-	if _, _, err := luna.Suggestions().Add("rename it", nil, "s1"); err != nil {
-		t.Fatal(err)
-	}
-	if list, err := root.Suggestions().List(); err != nil || len(list) != 0 {
-		t.Fatalf("the suggestions are shared: %+v, %v", list, err)
-	}
 	if _, err := luna.Credentials().Get(LegacyAccess); err != nil {
 		t.Fatalf("the accesses are not shared: %v", err)
 	}
-	if luna.History() == root.History() || luna.UpdateDir() == root.UpdateDir() {
+	if luna.History() == root.History() {
 		t.Fatal("the state is shared")
 	}
 	if data, err := luna.Contacts().Snapshot(); err != nil || len(data.Incoming)+len(data.Outgoing)+len(data.Trusted) != 0 {
@@ -330,7 +324,7 @@ func TestWorkspacesAndSecrets(t *testing.T) {
 		t.Fatalf("secrets of the first one %v", got)
 	}
 	want := append(slices.Clone(shared), luna.Browser(), luna.Gateways(), filepath.Join(string(root), "contacts.json"), filepath.Join(string(root), "proposals.json"),
-		filepath.Join(string(root), "failures.json"), root.History(), root.UpdateDir(), root.Browser(), root.Gateways(), filepath.Join(workspaces, terraID.ID()))
+		filepath.Join(string(root), "failures.json"), root.History(), root.Browser(), root.Gateways(), filepath.Join(workspaces, terraID.ID()))
 	want = append(want, config.Files(string(luna))...)
 	if got := luna.Secrets(); !slices.Equal(got, want) {
 		t.Fatalf("secrets of another one\n%v\nwant\n%v", got, want)

@@ -122,7 +122,7 @@ func (c *controller) run(ctx context.Context) {
 										text := "Ouro could not accept this message. Check the local session and gateway settings."
 										// Send only canonical session messages, never wrapper text:
 										// errors from a gateway can contain request secrets.
-										for _, known := range []error{plugin.ErrBusy, plugin.ErrRestarting, plugin.ErrSessionStopped} {
+										for _, known := range []error{plugin.ErrBusy, plugin.ErrSessionStopped} {
 											if errors.Is(err, known) {
 												text = known.Error()
 												break

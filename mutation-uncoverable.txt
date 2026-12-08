@@ -257,8 +257,6 @@ internal/assistant/assistant.go:152:75 ARITHMETIC_BASE  # strings joined in a co
 internal/assistant/assistant.go:153:115 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/assistant.go:422:104 CONDITIONALS_NEGATION  # a condition after a function literal in the same statement, which go cover leaves out of every block; killed by TestAskRemembersAlsoWhenConfiguredAnew
 internal/assistant/assistant.go:732:122 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/assistant.go:831:16 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestSuggestionNotKept and TestSuggestionDropsTheOldest
-internal/assistant/assistant.go:831:22 INVERT_LOGICAL  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestSuggestionNotKept and TestSuggestionDropsTheOldest
 internal/assistant/board.go:19:112 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/board.go:20:33 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/board.go:20:52 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
@@ -591,7 +589,6 @@ internal/modelsdev/modelsdev.go:33:16 ARITHMETIC_BASE  # a multiplication in a c
 internal/modelsdev/modelsdev.go:35:15 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; the bound of a fetch that does not end
 internal/node/server.go:30:27 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds
 internal/node/server.go:87:21 ARITHMETIC_BASE  # a package variable (headerTime): set before any test runs, gremlins never sees it covered; killed by TestRunClosesConnectionsThatSendNothing
-internal/node/socket.go:107:76 CONDITIONALS_NEGATION  # a condition after a function literal in the same statement; negated, TestBequeathSocket gets no error for a closed listener
 internal/openai/client.go:32:17 ARITHMETIC_BASE  # a duration in the declaration of a variable
 internal/openai/trace.go:113:12 CONDITIONALS_NEGATION  # a case expression; killed by TestTrace
 internal/openai/trace.go:116:12 CONDITIONALS_NEGATION  # a case expression; killed by TestTrace
@@ -867,8 +864,6 @@ internal/setup/setup.go:197:10 CONDITIONALS_BOUNDARY  # the expression of a case
 internal/setup/setup.go:197:10 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestRemove and TestRemoveKeepsTheAccessInUseWithoutAnotherToUse
 internal/setup/setup.go:199:18 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestRemove
 internal/setup/setup.go:353:19 ARITHMETIC_BASE  # a package variable (listTime): set before any test runs, gremlins never sees it covered; killed by TestModels and TestRemove
-internal/suggestion/suggestion.go:108:89 CONDITIONALS_BOUNDARY  # a condition after a function literal in the same statement; killed by TestAddListRemove, whose text is added again while it is the first
-internal/suggestion/suggestion.go:108:89 CONDITIONALS_NEGATION  # a condition after a function literal in the same statement; killed by TestAddListRemove, which panics on the index -1 of a text that is not there
 internal/tui/effort.go:180:22 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestEffortsTheModelTakes
 internal/tui/empty_animation.go:32:20 ARITHMETIC_BASE  # a package variable (nameFade): set before any test runs, and the tests set it themselves: to 0, and to 450ms in TestNameFadesOutBehindTheFirstMessage
 internal/tui/extend.go:144:18 CONDITIONALS_NEGATION  # case expression: coverage gives it no block; killed by TestPluginScreen

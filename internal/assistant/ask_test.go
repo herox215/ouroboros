@@ -296,11 +296,10 @@ func TestOwnerPromptFollowsTheTools(t *testing.T) {
 	file := agent.NewTool("edit", "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	search := agent.NewTool(toolSearch, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	bash := agent.NewTool(ToolBash, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	rebuild := agent.NewTool(ToolRebuild, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{
 		LLM: overHTTP,
 		Tools: func() []agent.Tool {
-			return append(PeerTools(nil, func() string { return "" }), file, search, bash, rebuild)
+			return append(PeerTools(nil, func() string { return "" }), file, search, bash)
 		},
 	}, discard)
 	day := time.Date(2026, 10, 10, 23, 59, 0, 0, time.UTC)
@@ -322,10 +321,9 @@ func TestOwnerPromptFollowsTheTools(t *testing.T) {
 		{config.Named("edit", ToolBash), start + filesHint + workHint + bashHint + exploreHint + end},
 		{config.Named(toolSearch, ToolBash), start + filesHint + workHint + bashHint + exploreHint + end},
 		{config.Named(toolAskPeer, ToolBash), start + askHint + workHint + bashHint + claimHint + end},
-		{config.Named(ToolRebuild), start + improveHint + end},
 		{config.Named(ToolUserQuestion), start + questionHint + end},
 		{config.Named(ToolDelegate), start + delegateHint + end},
-		{config.Named("*"), start + askHint + filesHint + workHint + bashHint + exploreHint + improveHint + claimHint + questionHint + delegateHint + end},
+		{config.Named("*"), start + askHint + filesHint + workHint + bashHint + exploreHint + claimHint + questionHint + delegateHint + end},
 	} {
 		cfg.Tools = &config.Tools{H2A: tt.tools}
 		got, err := a.Ask(context.Background(), "chat", "?system", nil)
@@ -486,33 +484,6 @@ func TestPromptNamesTheWorkspace(t *testing.T) {
 	b.Workspace = ""
 	if got, err := New(load, b, discard).Ask(context.Background(), "chat", "?system", nil); err != nil || strings.Contains(got, "You work in") {
 		t.Errorf("without a workspace: %q, %v", got, err)
-	}
-}
-
-// An agent that may rebuild ouro is told where its source is, when the
-// build knows it; one that may not is told nothing of it.
-func TestPromptNamesTheSource(t *testing.T) {
-	cfg := config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me"}
-	load := func() (config.Config, error) { return cfg, nil }
-	rebuild := agent.NewTool(ToolRebuild, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	b := Builder{LLM: overHTTP, Tools: func() []agent.Tool { return []agent.Tool{rebuild} }, Source: "/src/ouro"}
-	want := improveHint + "Your source, the checkout rebuild builds, is /src/ouro. "
-	if got, err := New(load, b, discard).Ask(context.Background(), "chat", "?system", nil); err != nil || !strings.Contains(got, want) {
-		t.Errorf("with a source: %q, %v", got, err)
-	}
-	// An owner who wants changes of ouro proposed gets them proposed.
-	cfg.SelfImprove = config.SelfImprovePropose
-	if got, err := New(load, b, discard).Ask(context.Background(), "chat", "?system", nil); err != nil || !strings.Contains(got, proposeHint) || strings.Contains(got, improveHint) {
-		t.Errorf("proposing: %q, %v", got, err)
-	}
-	cfg.SelfImprove = "ask"
-	if err := New(load, b, discard).Ready(); err == nil || !strings.Contains(err.Error(), `self_improve is "build" or "propose", not "ask"`) {
-		t.Errorf("a value of its own: %v", err)
-	}
-	cfg.SelfImprove = ""
-	cfg.Tools = &config.Tools{H2A: config.Named()}
-	if got, err := New(load, b, discard).Ask(context.Background(), "chat", "?system", nil); err != nil || strings.Contains(got, "/src/ouro") {
-		t.Errorf("without rebuild: %q, %v", got, err)
 	}
 }
 

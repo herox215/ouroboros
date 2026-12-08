@@ -8,7 +8,6 @@ import (
 
 	"ouroboros/internal/config"
 	"ouroboros/internal/daemon"
-	"ouroboros/internal/health"
 	"ouroboros/internal/home"
 )
 
@@ -106,12 +105,9 @@ func TestStatus(t *testing.T) {
 	if err := webDir.SaveConfig(config.Config{Name: "webonly", Web: config.Web{Enabled: true, Port: 8123, User: "owner", Password: "secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := health.Write(webDir.HealthFile(), health.Record{Ran: true, OK: true}); err != nil {
-		t.Fatal(err)
-	}
 	webStatus, err := (Local{Home: webDir}).Status()
-	if err != nil || !webStatus.WebReady || webStatus.WebPort != 8123 || webStatus.Health == nil || !webStatus.Health.OK {
-		t.Fatalf("web setup with health: %+v, %v", webStatus, err)
+	if err != nil || !webStatus.WebReady || webStatus.WebPort != 8123 {
+		t.Fatalf("web setup: %+v, %v", webStatus, err)
 	}
 
 	dir := configured(t)

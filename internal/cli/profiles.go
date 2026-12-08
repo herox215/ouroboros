@@ -149,7 +149,7 @@ func nodeWide(args []string) bool {
 	switch args[0] {
 	case "start":
 		return len(args) == 1 // with --setup it sets up a profile
-	case "stop", node.ServeCommand, "update", "list", "profile", "tui", "gui", "help", "-h", "--help":
+	case "stop", node.ServeCommand, "list", "profile", "tui", "gui", "help", "-h", "--help":
 		return true
 	}
 	return false

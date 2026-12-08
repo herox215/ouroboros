@@ -25,8 +25,6 @@ import (
 	"ouroboros/internal/proposal"
 	"ouroboros/internal/safefile"
 	"ouroboros/internal/setup"
-	"ouroboros/internal/suggestion"
-	"ouroboros/internal/update"
 	"ouroboros/internal/web"
 )
 
@@ -94,8 +92,6 @@ var (
 	ErrStale = proposal.ErrStale
 	// ErrNoProposal means there is no such proposal to decide on.
 	ErrNoProposal = proposal.ErrGone
-	// ErrNoSuggestion means there is no such suggestion to take or drop.
-	ErrNoSuggestion = suggestion.ErrGone
 	// ErrLastAccess means the only access of the node was to be removed.
 	ErrLastAccess = setup.ErrLastAccess
 )
@@ -171,40 +167,6 @@ func (o *Owner) AcceptProposal(id string) error {
 // RefuseProposal drops the proposal id. Nothing is changed.
 func (o *Owner) RefuseProposal(id string) error {
 	_, err := o.home.Proposals().Refuse(id)
-	return err
-}
-
-// Suggestion is a change of ouro the review of an answer suggested, which
-// waits for the owner to take or drop it. Text is the text of an LLM;
-// Signals are what the node measured of the answer.
-type Suggestion = suggestion.Suggestion
-
-// SuggestedTask is what a front end asks the agent of the owner to make the
-// suggestion s the owner took: in a session of its own, as the answer to it
-// is not reviewed.
-func SuggestedTask(s Suggestion) string { return assistant.SuggestedTask(s.Text, s.Signals) }
-
-// Suggestions returns the changes of ouro the reviews of answers suggested
-// that wait for the owner, the oldest first.
-func (o *Owner) Suggestions() ([]Suggestion, error) { return o.home.Suggestions().List() }
-
-// TakeSuggestion drops the suggestion id from those that wait and returns
-// it, for the owner to have the agent make the change: taking it changes
-// nothing by itself.
-func (o *Owner) TakeSuggestion(id string) (Suggestion, error) {
-	s, err := o.home.Suggestions().Remove(id)
-	if err == nil {
-		o.home.Log("the owner took a suggestion: %q", s.Text)
-	}
-	return s, err
-}
-
-// DropSuggestion drops the suggestion id. Nothing is changed.
-func (o *Owner) DropSuggestion(id string) error {
-	s, err := o.home.Suggestions().Remove(id)
-	if err == nil {
-		o.home.Log("the owner dropped a suggestion: %q", s.Text)
-	}
 	return err
 }
 
@@ -349,14 +311,9 @@ func (o *Owner) SetDebug(on bool) error {
 	return nil
 }
 
-// SetMode makes mode the mode of the node, one of "off", "yolo" or
-// "cyberpsycho": yolo and cyberpsycho exclude each other, so one leaves the
-// other. In yolo the agent of the owner runs a call that a rule of tools.ask
-// would put to it without asking, and asks its questions as usual. In
-// cyberpsycho no rule asks, what the review of an answer proposes is made at
-// once instead of suggested, and a rebuild treats the tests as a health
-// reading instead of a gate; nothing is committed or pushed. It holds from
-// the next message on.
+// SetMode makes mode the mode of the node, "off" or "yolo". In yolo the agent
+// of the owner runs a call that a rule of tools.ask would put to it without
+// asking, and asks its questions as usual. It holds from the next message on.
 func (o *Owner) SetMode(name string) error {
 	mode, err := home.ParseMode(name)
 	if err != nil {
@@ -371,12 +328,6 @@ func (o *Owner) SetMode(name string) error {
 		o.home.Log("mode %s", mode)
 	}
 	return nil
-}
-
-// Changes names the uncommitted changes of the source of ouro, as git status
-// --short does: what a build left in the working tree, in no commit.
-func (o *Owner) Changes() ([]string, error) {
-	return update.Updater{Source: update.Source}.Changes(context.Background())
 }
 
 // Running reports whether the node is running.

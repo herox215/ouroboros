@@ -14,31 +14,18 @@ import (
 // that it was stopped in the middle; one the owner stopped does not.
 func TestInterruptedAnswerGoesOnInTheNextImage(t *testing.T) {
 	dir := t.TempDir()
+	started := make(chan struct{})
 	s := service(t, &fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
+		close(started)
 		<-ctx.Done()
 		return "", ctx.Err()
 	}})
 	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
-	builder := service(t, &fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
-		AskRestart(ctx, "/new/ouro")
-		return "built", nil
-	}})
-	Share(s, builder)
-	s.node.restartWait = 30 * time.Millisecond
-	replaced := make(chan string, 1)
-	builder.Attach(nil, func(exe string) { replaced <- exe })
 	if err := s.Ask(context.Background(), "work", "long work"); err != nil {
 		t.Fatal(err)
 	}
-	if err := builder.Ask(context.Background(), "builder", "build"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-replaced:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the node was not replaced")
-	}
-	s.answers.Wait()
+	<-started
+	s.Close()
 
 	told := make(chan string, 4)
 	next := service(t, &fakeAgent{run: func(_ context.Context, text string, _ func(assistant.Step), _ func(string)) (string, error) {
@@ -68,6 +55,19 @@ func TestInterruptedAnswerGoesOnInTheNextImage(t *testing.T) {
 	case got := <-told:
 		t.Fatalf("it went on twice: %q", got)
 	case <-time.After(100 * time.Millisecond):
+	}
+	// Without an archive nothing goes on; on a closed service the error is logged.
+	service(t, &fakeAgent{}).GoOn()
+	if err := history.Open(dir).BeginAnswer(history.Owner("s2")); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	stopped := service(t, &fakeAgent{})
+	stopped.Archive(history.Open(dir), l.log, func(string) string { return "" })
+	stopped.Close()
+	stopped.GoOn()
+	if !l.has("the session owner/s2 does not go on by itself") {
+		t.Fatalf("log %q", l.lines)
 	}
 }
 

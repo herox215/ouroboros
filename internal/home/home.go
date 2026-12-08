@@ -27,7 +27,6 @@ import (
 	"ouroboros/internal/openai"
 	"ouroboros/internal/proposal"
 	"ouroboros/internal/safefile"
-	"ouroboros/internal/suggestion"
 )
 
 // Dir is the path of the directory.
@@ -37,9 +36,6 @@ type Dir string
 func (d Dir) Create() error { return os.MkdirAll(string(d), 0o700) }
 
 func (d Dir) path(name string) string { return filepath.Join(string(d), name) }
-
-// UpdateDir is where the sources of a self-update are kept.
-func (d Dir) UpdateDir() string { return d.path("update") }
 
 // Config reads the configuration. A node that was never set up has an empty one.
 //
@@ -154,7 +150,7 @@ func (d Dir) Secrets() []string {
 			}
 			continue
 		case p == root:
-			files = append(files, p.path("contacts.json"), p.path("proposals.json"), p.path("failures.json"), p.History(), p.UpdateDir(), p.Browser(), p.Gateways())
+			files = append(files, p.path("contacts.json"), p.path("proposals.json"), p.path("failures.json"), p.History(), p.Browser(), p.Gateways())
 		default:
 			files = append(files, string(p))
 		}
@@ -171,10 +167,6 @@ func (d Dir) Contacts() *contacts.Store { return contacts.Open(d.path("contacts.
 // Proposals opens the list of the changes of the configuration the agent of
 // the owner proposed, which wait for the owner to decide.
 func (d Dir) Proposals() *proposal.Store { return proposal.Open(d.path("proposals.json")) }
-
-// Suggestions opens the list of the changes of ouro the reviews of answers
-// suggested, which wait for the owner.
-func (d Dir) Suggestions() *suggestion.Store { return suggestion.Open(d.path("suggestions.json")) }
 
 // History is the directory of the shared SQLite store for conversations,
 // session metadata and explicit memories, and any legacy archive backups.
@@ -221,8 +213,8 @@ func (d Dir) Debug() bool {
 func (d Dir) SetDebug(on bool) error { return d.setFlag("debug", on) }
 
 // Mode is how the node runs what its agent does: the ordinary way, where the
-// rules of tools.ask put a call to the owner, or one of the modes that take
-// that asking away. The modes exclude each other: the node has one at a time.
+// rules of tools.ask put a call to the owner, or yolo, which takes that
+// asking away.
 type Mode string
 
 const (
@@ -232,22 +224,18 @@ const (
 	// ModeYolo runs every tool call without asking, while a question of the
 	// agent still waits for the owner.
 	ModeYolo Mode = "yolo"
-	// ModeCyberpsycho runs every call without asking, takes what the review
-	// of an answer proposes as its own work, and measures a rebuild instead
-	// of gating it. Nothing is committed or pushed.
-	ModeCyberpsycho Mode = "cyberpsycho"
 )
 
-// ParseMode is the mode name says: "off" or "" for the ordinary one, "yolo"
-// or "cyberpsycho" for a mode that takes the asking away.
+// ParseMode is the mode name says: "off" or "" for the ordinary one, or
+// "yolo" to run tool calls without asking.
 func ParseMode(name string) (Mode, error) {
 	switch mode := Mode(name); mode {
 	case ModeOff, "off":
 		return ModeOff, nil
-	case ModeYolo, ModeCyberpsycho:
+	case ModeYolo:
 		return mode, nil
 	}
-	return ModeOff, fmt.Errorf("no mode %q: off, yolo or cyberpsycho", name)
+	return ModeOff, fmt.Errorf("no mode %q: off or yolo", name)
 }
 
 // Mode reports how the node runs the tools of its agent. It is a file, so
@@ -255,12 +243,7 @@ func ParseMode(name string) (Mode, error) {
 func (d Dir) Mode() Mode {
 	data, err := os.ReadFile(d.path("mode"))
 	if err != nil {
-		// Before yolo and cyberpsycho excluded each other, each had a file
-		// of its own: a node that had one keeps it, the stricter one when it
-		// had both.
-		if _, err := os.Stat(d.path("cyberpsycho")); err == nil {
-			return ModeCyberpsycho
-		}
+		// Before modes used a single file, yolo had a file of its own.
 		if _, err := os.Stat(d.path("yolo")); err == nil {
 			return ModeYolo
 		}
@@ -273,69 +256,35 @@ func (d Dir) Mode() Mode {
 	return mode
 }
 
-// SetMode makes mode the mode of the node: one mode at a time, so that
-// setting one leaves the other. It holds from the next message on, without a
-// restart.
+// SetMode makes mode the mode of the node. It holds from the next message
+// on, without a restart.
 func (d Dir) SetMode(mode Mode) error {
 	switch mode {
 	case ModeOff:
-		// A file of the modes from before would be read as a mode of its own
-		// again once the mode file is gone.
-		for _, old := range []string{"yolo", "cyberpsycho"} {
-			if err := d.setFlag(old, false); err != nil {
-				return err
-			}
+		if err := d.setFlag("yolo", false); err != nil {
+			return err
 		}
 		return d.setFlag("mode", false)
-	case ModeYolo, ModeCyberpsycho:
+	case ModeYolo:
 		if err := safefile.Write(d.path("mode"), []byte(mode+"\n"), 0o600); err != nil {
 			return err
 		}
-		old := "cyberpsycho"
-		if mode == ModeCyberpsycho {
-			old = "yolo"
-		}
-		return d.setFlag(old, false)
+		return d.setFlag("yolo", false)
 	}
-	return fmt.Errorf("no mode %q: off, yolo or cyberpsycho", mode)
+	return fmt.Errorf("no mode %q: off or yolo", mode)
 }
 
 // Yolo reports whether the node is in yolo mode, see SetYolo.
 func (d Dir) Yolo() bool { return d.Mode() == ModeYolo }
 
-// SetYolo turns the yolo mode of the node on or off. Turning it on leaves
-// the cyberpsycho mode, and turning it off leaves another mode as it is. It
-// holds from the next message on, without a restart.
+// SetYolo turns the yolo mode of the node on or off. It holds from the next
+// message on, without a restart.
 func (d Dir) SetYolo(on bool) error {
 	if on {
 		return d.SetMode(ModeYolo)
 	}
-	if d.Mode() != ModeYolo {
-		return nil
-	}
 	return d.SetMode(ModeOff)
 }
-
-// Cyberpsycho reports whether the node is in cyberpsycho mode, see
-// SetCyberpsycho.
-func (d Dir) Cyberpsycho() bool { return d.Mode() == ModeCyberpsycho }
-
-// SetCyberpsycho turns the cyberpsycho mode of the node on or off. Turning it
-// on leaves the yolo mode, and turning it off leaves another mode as it is.
-// It holds from the next message on, without a restart.
-func (d Dir) SetCyberpsycho(on bool) error {
-	if on {
-		return d.SetMode(ModeCyberpsycho)
-	}
-	if d.Mode() != ModeCyberpsycho {
-		return nil
-	}
-	return d.SetMode(ModeOff)
-}
-
-// HealthFile is where the last run of the tests of a rebuild is kept, see
-// package health.
-func (d Dir) HealthFile() string { return d.path("health.json") }
 
 // setFlag turns on the mode that the file name of the directory stands for,
 // or off again: the file is there while the mode is.

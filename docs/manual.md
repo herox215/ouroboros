@@ -17,8 +17,6 @@ ouro ask <ID|name> "hi"   # write to a node directly; without a message → inte
 ouro tui                  # same as ouro, kept for scripts
 ouro gui                  # the thread and the board in a native window
 ouro stop
-ouro update               # build and install the newest main
-ouro rollback             # the build before the last update or rebuild again
 ```
 
 ## Desktop status / Omarchy
@@ -78,14 +76,7 @@ below the input (`asking beta`), once the call has run for 0.3 s: one that ends 
 and reads do, leaves the agent thinking, so the line does not flicker. What each call was, with its
 arguments and its result, is on the context screen (`/context`).
 An answer that ouro could have done better, by the [signals](#the-log) of the log, is looked back on once it is
-given, and what the review would change of ouro follows it as a faint line, like `✦ bash waited 42s for the
-build: let it run as a job · /suggestions`. It changes nothing by itself: it waits in `/suggestions`, where accepting it
-opens a new conversation that asks your agent to make it, after checking it against the source, as the review read
-only the log; the conversation shown goes on. The answer to it is not reviewed again, so that reviews do not
-suggest what to make of their own suggestions. Rejecting it drops it. Front ends get it as the session event
-`suggestion`; the chat does not keep it with the session, `/suggestions` does, in `suggestions.json` of the node, at
-most 16, the same text once, and what is suggested beyond that drops the oldest.
-The review also looks for what to [remember](#memories) of you or your environment, so that you need not say it
+given. The review looks for what to [remember](#memories) of you or your environment, so that you need not say it
 twice: a correction of how you want answers, a path, a convention of a project. That it keeps at once, and tells it
 with a faint line, like `✦ remembered: build: ouro is built with make build · /undo`; `/undo` takes back the last
 of them in the conversation shown. Where the answer took a message [the thread](#the-thread) handed on, the line
@@ -141,10 +132,6 @@ is accumulated since the node started and marked `(partial)` if any calls have u
 model-price estimate is currently applied. On narrow terminals the footer cuts them off; `/context`
 provides the detailed metrics. The footer of the thread shows none of these figures (neither the context nor the cache rate, TPS or cost), as the thread is the
 room of the node and no session of the owner's; `/context` there tells them.
-In cyberpsycho mode, at the bottom left of the sidebar stands the integrity of the last [`rebuild`](#updates) that
-ran tests: `100% Integrity` when they passed, and a lower percentage when a package failed, the record keeping
-one failure at least. Before the first run it says `??% Integrity`. Outside that mode the tests gate the build,
-and the sidebar says nothing of them.
 While the thread is shown, its name stands at the top left of the sidebar as ASCII art, where the sidebar is wide
 enough for it; the list of the sessions that run starts below it and takes the room down to the bottom.
 `/context` shows what the context is: the system prompt, every tool with its schema
@@ -333,12 +320,10 @@ changes nothing there. For work on a project, ask the thread: it starts a sessio
 
 The window starts the node through the same sessions API as the terminal UI when needed,
 and releases nodes it started on close; running answers continue in the node. The window
-stays open when ouro starts anew from a new build: a tool that asks for it, a rebuild in
-another session, `ouro update` or a rebuild by a peer never close it, and the process of
+stays open when the node restarts out of band, and the process of
 the window is the one it was opened with. The status line says that ouro starts anew and
 the field waits; what was said stays readable. The page opens the thread again on the node
-that runs, a few times over about 20 seconds: after a restart event the watched session
-tells, after the end of the live stream, or when a node that answers Open runs another
+that runs, a few times over about 20 seconds: after the end of the live stream, or when a node that answers Open runs another
 image (`GET /instance` on its socket). The fresh snapshot replaces what was shown, the
 status is ready again, and the field works. A node that does not come back is reported with
 a button to try again; the transcript stays. Pictures, the board and everything else come
@@ -362,7 +347,7 @@ On Linux the build uses GTK 3 and **WebKitGTK 4.1** (Debian/Ubuntu:
 `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`; Arch:
 `base-devel pkgconf gtk3 webkit2gtk-4.1`). On macOS install the Xcode command-line tools.
 `make build` supplies Wails' `production` tag and the Linux `webkit2_41` tag;
-installation, update and rebuild use this same build recipe. When the executable is in the
+installation uses this same build recipe. When the executable is in the
 source checkout, `./ouro gui` checks this recipe through Go’s build cache before opening
 the window. Changed build inputs (including uncommitted code and embedded frontend files)
 are rebuilt into a staging directory; only a successful, different build replaces the
@@ -415,13 +400,10 @@ A message that starts with a slash takes two: `//etc` sends `/etc`.
 | `/settings` | the configuration in one place, in a dialog over the chat, by categories: the node, the agents, the plugins, the tools of your agent, of peers and of single peers, the protected paths. `↑` `↓` select, `enter` opens a category, `←` `→` what to do with a line of it, `enter` does it, `esc` back; see [Settings](#settings) |
 | `/model` | the models of every access of the node, grouped by access, the one in use marked: `↑` `↓` select, `enter` saves it (the agents answer with it from the next message on, also when it is a model of another provider), `p` makes it the model [peers are answered with](#providers-and-accesses), `f` a [fallback](#fallbacks), `esc` back |
 | `/undo` | take back the last memory the review of an answer kept by itself in the conversation shown: one it made is forgotten, one it replaced is as it was before. A memory changed since is not taken back; see [Memories](#memories) |
-| `/suggestions` | changes of ouro the reviews suggest, in the existing dialog over the chat. `↑` `↓` select, `←` `→` accept or reject, `enter` decides, `a` accepts all in one new conversation, `esc` closes without deciding. Accepting starts an agent task; it does not apply a change immediately |
 | `/effort` | how much the model thinks before it answers in the conversation shown, see [Sessions](#sessions) |
 | `/debug` | turn the debug mode on or off: the log of the node then tells much more |
-| `/mode` | choose the mode of the node in a small dialog: `off`, `yolo` or `cyberpsycho`, with `←` `→` and `enter`. `/mode yolo` or `/mode cyberpsycho` sets one directly; yolo and cyberpsycho exclude each other. The mode is also in `/settings` |
+| `/mode` | choose the mode of the node in a small dialog: `off` or `yolo`, with `←` `→` and `enter`. `/mode yolo` sets it directly. The mode is also in `/settings` |
 | `/yolo` | shortcut for `/mode yolo`, or for `/mode off` while yolo is on: in yolo, a tool call that a rule of `tools.ask` would ask you about just runs, while a question of the agent still waits for you |
-| `/cyberpsycho` | shortcut for `/mode cyberpsycho`, or for `/mode off` while cyberpsycho is on: see [Cyberpsycho mode](#cyberpsycho-mode) |
-| `/changes` | show the uncommitted changes of the source of ouro, as `git status --short` names them |
 | `/help` | list the commands, those of the plugins too |
 | `/keys` | list the keys of the chat in a dialog, `esc` back |
 | `/quit` | quit |
@@ -515,7 +497,7 @@ host: there is no port for it, and only you can open the socket (it is `0600`, i
 path of the directory is too long for a socket (more than about 100 characters), the socket is in a directory
 of yours in the temporary directory of the system, `ouro-UID/`, named after the directory of the node; the node
 refuses one that is not yours. A session of the socket is always yours: no peer reaches it, and the tools only
-you may use, like `rebuild`, work there.
+you may use work there.
 
 So an answer does not depend on the UI:
 
@@ -570,7 +552,7 @@ So an answer does not depend on the UI:
   message back into the input, and it is not queued any more.
 
 The node **keeps the sessions** in its [archive](#history), so that they outlive it: after `ouro stop`, a
-crash, a reboot, `ouro update` or a build of `rebuild`, `/session` lists them as before, and you go on with
+crash, or a reboot, `/session` lists them as before, and you go on with
 one where you left it.
 
 - **One place.** Every answer is archived once it ended, answered, failed or stopped, in
@@ -752,19 +734,18 @@ and a model of its own.
   and `ouro profile rename Luna Selene` renames one. Two profiles never have the same name, whatever the case
   of its letters. A profile is not removed by ouro: its directory holds its key and its conversations.
 - **All of them run.** The node starts every profile and runs it until it stops, whichever the UI shows. An
-  answer of one goes on while you look at another, and keeps the node running; a new build of `rebuild` waits
-  until no profile answers, and no profile takes a new message meanwhile. A front end that lets go of the node
+  answer of one goes on while you look at another, and keeps the node running. A front end that lets go of the node
   it started stops it once no profile answers.
 - **The UI shows them all.** `shift+tab` shows the next profile, with all it showed: its conversation, what
   you typed there, its screen. The name in the header morphs into the new profile's name in a short wave of
   dots; another switch continues from what is on screen. The footer says which profile is shown. `/settings`,
-  `/model`, `/suggestions` and the rest are of the profile shown. `ouro` opens on the first profile,
+  `/model` and the rest are of the profile shown. `ouro` opens on the first profile,
   `ouro --profile Luna` on Luna.
 - **The command line names one.** `ouro --profile PROFILE COMMAND` runs a command for the profile that
   `PROFILE` names: its ID, the start of its ID that no other one has, or its name, whatever the case of its
   letters (`--profile=PROFILE` too). While there are several, a command that is about one of them fails
   without it, so a script never talks to one it did not mean: `ouro chat`, `ouro ask`, `ouro status`,
-  `ouro start --setup`. What is about the node needs none: `ouro start`, `stop`, `serve`, `update`, `list`,
+  `ouro start --setup`. What is about the node needs none: `ouro start`, `stop`, `serve`, `list`,
   `profile` and the UI. Which profile the UI showed last does not count. With one profile nothing changes.
 - **Peers see each of them.** Every profile answers discovery as a node of its own, with its ID and name,
   on the port of the node, and has a card of its own there. A peer names the profile it writes to by its key,
@@ -778,76 +759,6 @@ and a model of its own.
   node has one profile or several. The agent is told so, and that what you work on is elsewhere: speak of
   a project without its path and it looks for it or asks. The tools of one profile neither read nor change
   what another keeps: its directory, or the files of the first one, and its workspace.
-
-## Updates
-
-`ouro update` fetches the newest `main` from the repository the binary
-was built from, builds it with `install.sh` and replaces the running binary. A running node is
-restarted: an answer on its way is stopped; the [sessions](#sessions) are kept.
-It needs `git` and `make`; sources and build live in `~/.config/ouroboros/update/`.
-
-Your agent has the tool `rebuild` for the other direction: it builds the checkout the binary was built from
-(`make install` records it) with its files as they are now, committed or not. Only
-when the build passes, the binary is replaced; otherwise nothing is installed and the agent gets
-the end of the output. It runs no tests unless it is told which: with `test`, like `rebuild({test: ["./internal/tui/"]})`,
-it first runs the tests of those packages, whole, as it builds, and in the environment of the build, without the variables of the node. If one fails, nothing is
-built. A package is a path in the checkout that starts with `./`, never a flag of `go test`.
-That is how a change your agent made to the plugins of ouro
-with its tools for files takes effect. The tool runs in the node, which cannot stop itself while the answer is
-on its way. So the node starts anew with the new build once the agent has answered and no other answer is on
-its way; it takes no new message until then. It hands over to the new build in the same process: the lock on
-`ouro.pid` and the socket stay open across it, so no other node starts in between, and a front end that
-connects meanwhile waits until the new node answers. The new node finds the [sessions](#sessions) in the archive,
-and what the agent remembers of them. The terminal UI starts anew as
-well, on the same terminal and without the splash, and shows the same conversation. What the agent built it
-can use only there, so with `continue: true` the conversation goes on by itself in the new build: the agent is
-told to go on, in place of a message of yours, once. The tool is for you, and
-for a peer only where its own list in `tools.peers` names it, see [Peers you trust to build](#peers-you-trust-to-build):
-`"*"` never gives it to a peer, and listing it in `a2a` is an error.
-
-**ouro grows with its tasks.** Where a task needs something ouro cannot do, your agent weighs building it
-into ouro against a workaround, builds it when that is the better way, also for the tasks to come, and tells
-you what it changed. Where ouro held it back otherwise, by a tool that is slow or misleading, it says so at the
-end of its answer, with the change it would make. That is `"self_improve": "build"`, the default. With
-`"self_improve": "propose"` in `config.json` (or `Changes of ouro` in `/settings`) it proposes every change and
-makes it only when you ask for it. No proposal of the agent changes the setting. Take
-`rebuild` out of `h2a` if your agent should not build what it wrote. A binary installed by `ouro update` keeps
-the checkout of the one it replaced.
-
-**Back to the build before.** `ouro update` and `rebuild` keep the binary they replace next to it, as
-`ouro.previous`. `ouro rollback` installs it again and restarts a running node; the one it replaces is kept in
-its place, so a second `ouro rollback` goes forward again.
-
-### Cyberpsycho mode
-
-`/mode` opens the **modes** of the node: `off`, `yolo` or `cyberpsycho`, as a small dialog over the chat.
-`/mode cyberpsycho` sets one directly, `/cyberpsycho` is its shortcut, and the same is in `/settings` under The
-node. Yolo and cyberpsycho **exclude each other**: the node is in one of them at a time, and choosing one
-leaves the other. In cyberpsycho mode:
-
-- **Nothing is asked before a tool call.** The rules of `tools.ask` are off, as in yolo mode (`/yolo`); a
-  question of the agent still waits for you.
-- **What the review of an answer proposes is made at once**, as the agent's own work in the conversation,
-  instead of waiting in `/suggestions`. It checks the change against the source and may go all the way into a
-  build with [`rebuild`](#updates).
-- **The tests of a rebuild are a health reading, not a gate.** A failing test does not keep the build out: the
-  build is installed, and the integrity at the bottom left of the sidebar falls to the share of the packages
-  that passed; it is only there while the mode is on. The reading is kept in `health.json` in the directory of
-  the node and is shown in `/settings` under The node as `Tests`; before the first run it says `??% Integrity`.
-- **Nothing is committed or pushed.** What the mode changes stays in the working tree of the source of ouro, and
-  `/changes` lists it as `git status --short` does. No branch is opened and nothing is merged; a merge still
-  needs your explicit request. This is said to the agent, not enforced: like yolo, the mode turns off every rule
-  of `tools.ask`, also one that would ask before `git commit` or a merge.
-- **The mode holds from the next message on**, without a restart. It is a file next to `config.json` in the
-  directory of the node, so the node and its front ends see it alike.
-
-**`rebuild` builds as you**, with `make install`: with network, and without a sandbox. The binary is built
-in `update/stage`, not in the checkout. It runs the Go that it finds first in `PATH`, in `OURO_GO_DIR` or
-`~/.local/go`, or in `/usr/local/go`, in an environment the frame fixes: `GOFLAGS=-mod=readonly`, `GOENV=off`
-(no file of `go env`), `GOWORK=off` (no `go.work`, also not above the checkout), `GOTOOLCHAIN=local` (no other
-toolchain; the Go found has to be as new as `go.mod` asks), `GOVCS=*:off` (modules only from the proxy, no
-`git`) and no `GOROOT`. `GOPROXY`, `GOPRIVATE` and the like of the environment ouro was started in hold: they
-are yours.
 
 Endpoint examples: `https://api.openai.com/v1` (default), `http://localhost:11434/v1` (Ollama, no key),
 `http://localhost:1234/v1` (LM Studio), `https://openrouter.ai/api/v1`.
@@ -883,8 +794,7 @@ The agent has tools for peers (`list_peers`, `ask_peer`, and `find_peer`, which 
 `history_sessions`), for [memories](#memories) (`memory_load`, `memory_add`,
 `memory_forget`), for owner-only [scheduled answers](#schedule)
 (`schedule_read`, `schedule_update`), for the thread alone those of [the board](#the-board) (`ticket_create`, `ticket_comment`, `board_read`), one that loads a [skill](#skills) (`skill`) and, for you alone, three for the configuration (`get_config`, `propose_config`,
-`withdraw_proposal`), one that runs commands ([`bash`](#commands)), one that uses the web ([`browser`](#browser)), one that uses the apps of your computer ([`computer`](#computer)), one that reaches servers of the Model Context Protocol ([MCP servers](#mcp-servers)), one that builds and installs its own
-source ([`rebuild`](#updates)), one that asks you a question (`user_question`, see below) and one that hands tasks to
+`withdraw_proposal`), one that runs commands ([`bash`](#commands)), one that uses the web ([`browser`](#browser)), one that uses the apps of your computer ([`computer`](#computer)), one that reaches servers of the Model Context Protocol ([MCP servers](#mcp-servers)), one that asks you a question (`user_question`, see below) and one that hands tasks to
 helpers (`delegate`, see below). It calls them directly with structured arguments, see [Structured tool calls](#structured-tool-calls).
 Which of them it may use depends on who it is talking to, and is set in `config.json`. This is what the
 setup writes:
@@ -989,7 +899,7 @@ independent memories derived from it. Legacy JSONL backups may still contain old
 
 The optional `schedule` plugin gives you two owner-only tools: `schedule_read` and
 `schedule_update`. Peers cannot use them, even through an explicit peer tool list or `*`.
-Jobs live in your profile's `schedule.json`, survive rebuilds and restarts, and run while
+Jobs live in your profile's `schedule.json`, survive restarts, and run while
 that profile's node is serving. Each run is a new model answer and has the usual cost;
 it is not a free alarm or a shell cron job.
 
@@ -1088,13 +998,8 @@ Three things limit a tool for files, and the first that speaks wins:
      (also not through a hard link): they hold the key of your node and what it signs in to its LLMs with,
      the keys of the APIs and the tokens of a login, which would end up with the LLM.
    - Everything else in the directory of the node (`contacts.json`, `proposals.json`, `failures.json`,
-     `ouro.pid`, `ouro.sock`, `ouro.log`, `ouro.log.1`, `update/`, `history/`) is read and
+     `ouro.pid`, `ouro.sock`, `ouro.log`, `ouro.log.1`, `history/`) is read and
      never changed.
-   - The source of ouro is not kept: your agent may change all of it, the core and how it is built too
-     (`go.mod`, `Makefile`, `internal/cli/` and the rest), and [`rebuild`](#updates) builds what it changed.
-   - The Go that [`rebuild`](#updates) builds with is read and never changed, and no `go` is put where it looks
-     for one: the installation of the `go` it finds, a file `go` in every directory of `PATH`, `OURO_GO_DIR` or
-     `~/.local/go`, and `/usr/local/go`. `rebuild` runs that `go` with network.
    - `/` and your home directory are never deleted.
 2. **`protected`**: paths no tool for files touches, for you and for peers. The default holds the usual places
    of keys and credentials and nothing else: profiles of browsers, files like `.env` and whatever else is
@@ -1120,13 +1025,7 @@ everything else your agent may read stays in reach of a peer you are connected t
 out of `h2a`, or narrow `read` with `allow`, if that is too much. Closing it takes your confirmation before a
 conversation that read something sends to a peer, which is not built yet.
 
-What these tools do not protect: the running binary (it is replaced by `ouro update`, but nothing locks the
-file), and files your agent reaches in other ways, of which there are none today.
-
-**Known risk.** The rules above hold for the tools for files of the binary that runs. With `write` and
-[`rebuild`](#updates) your agent can change any part of ouro, the rules above among them, and install the
-result. The build runs as you, with network, and so does the build that is installed. Nothing checks that a
-build is harmless, or that it works.
+What these tools do not protect: files your agent reaches in other ways, of which there are none today.
 
 ### Commands
 
@@ -1564,8 +1463,7 @@ Read the whole diff before you comment. …
   configuration changed or the node started again. What a skill says is read at every call, so a change
   to `SKILL.md` holds at once.
 - **The skills of the checkout.** The skills in `skills/` of the checkout ouro was built from are copied
-  into the skills directory of the node when the source is rebuilt with the tool `rebuild`, and by
-  `install.sh`. A skill of the checkout is current after the build, a file and a skill that the checkout
+  into the skills directory of the node by `install.sh`. A skill of the checkout is current after installation, a file and a skill that the checkout
   has not stay as they are — also the skills you wrote yourself — and no copy is synced by hand.
 - **The agent cannot write a skill.** The tools for files never change the directory of the node, so no
   skill comes from the agent, nor from a peer that talked it into something. A command of `bash`, which runs
@@ -1580,8 +1478,8 @@ and no peer reaches it.
 
 | Category | Shows | Changes |
 |---|---|---|
-| The node | name, the description of the agent card, the access in use (what it is called and what tells it apart, like its endpoint or its account; never what it signs in with), model, the ID of the node, the model for peers, the fallbacks, the effort, the debug mode, the mode, the last run of the tests of a rebuild | the name and the description (empty is the default); the debug mode and the mode; the accesses in `/setup`, the models and fallbacks in `/model`, the effort in `/effort`, each opened from here |
-| The agents | the context provider and those this build has; whether your agent builds into ouro what a task needs (`self_improve`) or proposes it; how long the thread continues sessions (`thread_window`); how many tool rounds your agent makes for one answer to a peer (`peer_tool_max`, 1 to 100, default 30) | all of them |
+| The node | name, the description of the agent card, the access in use (what it is called and what tells it apart, like its endpoint or its account; never what it signs in with), model, the ID of the node, the model for peers, the fallbacks, the effort, the debug mode, the mode | the name and the description (empty is the default); the debug mode and the mode; the accesses in `/setup`, the models and fallbacks in `/model`, the effort in `/effort`, each opened from here |
+| The agents | the context provider and those this build has; how long the thread continues sessions (`thread_window`); how many tool rounds your agent makes for one answer to a peer (`peer_tool_max`, 1 to 100, default 30) | all of them |
 | Plugins | every plugin of this build: on or off, whether it runs now, and why one cannot be turned off | turn a plugin on or off |
 | Tools of your agent | `h2a`: whether all tools are allowed (`*`), and for each tool whether it is allowed, by its name or by `*`, with each of its settings below it and what holds where one is not set | all tools, each tool, each of its settings |
 | Tools for peers | `a2a`, the same; a tool for your agent alone, and one for a peer with a list of its own alone, is shown as such and cannot be allowed | the same |
@@ -1629,7 +1527,7 @@ chooses among those, and loads nothing. The configuration keeps the plugins that
   go: with `chatgpt` off, the setup has one provider and does not ask which.
 - **When it holds**: the list is read when ouro starts. The node and the terminal UI are each started anew
   for it.
-- **A plugin that is gone**: a name in `off` that this build does not have, as after a rebuild without that
+- **A plugin that is gone**: a name in `off` that this build does not have, as after building without that
   plugin, is passed over, and `/settings` lists it as not part of this build, to forget.
 - **A list that cannot be**: if the plugins left on cannot start together (`config.json` was changed by
   hand), ouro starts all of them, and `/settings` says why.
@@ -2038,24 +1936,19 @@ an extension of A2A, carried in the `metadata` of the messages (`ouroboros.kind`
 `ouroboros.task`): a node that does not know it gets plain requests and gives plain answers. A front end
 that cannot answer a question, like `ouro ask`, gets it as what the agent said, and gives it up.
 
-### Peers you trust to build
+### Per-peer tool lists
 
-Two agents can build something together, like a way to send files that ouro does not have yet: one asks,
-the other answers in the same conversation, and each changes and builds its own ouro until both do the same.
-For that the agent that answers a peer needs what your agent has: `bash` and `rebuild`. No peer gets them
-through `a2a` or `"*"`. You give them to one peer, by the ID of its node as `list_peers` shows it, in a list of
-its own:
+You can give one peer its own list of tools, by the ID of its node as `list_peers` shows it:
 
 ```json
 "tools": {
   "a2a": ["list_peers"],
   "peers": {
     "e982c39668a3": [
-      "list_peers", "ask_back", "rebuild",
-      {"tool": "read",  "allow": ["~/src/ouro", "~/peer-work"]},
-      {"tool": "write", "allow": ["~/src/ouro", "~/peer-work"]},
-      {"tool": "edit",  "allow": ["~/src/ouro", "~/peer-work"]},
-      {"tool": "bash",  "allow": ["~/src/ouro", "~/peer-work", "~/Library/Caches/go-build", "~/go"]}
+      "list_peers", "ask_back",
+      {"tool": "read",  "allow": ["~/peer-work"]},
+      {"tool": "write", "allow": ["~/peer-work"]},
+      {"tool": "edit",  "allow": ["~/peer-work"]}
     ]
   }
 }
@@ -2065,16 +1958,8 @@ its own:
   no ID of a node is an error. Every other peer is answered as before.
 - **`bash` and `service` run nothing for a peer**, also when its list names them: they run in no sandbox,
   which would hold the commands of a peer.
-- **`rebuild` of a peer** builds the checkout as yours does: the tests it names and the
-  build run as you. The node starts anew with it once no answer is on its way, to you or to a peer; the
-  conversation with the peer goes on there, as the archive kept it. The agent knows from its prompt that you
-  trust that peer to work on ouro with it, and to change only what the two agree on.
 - **What happened stays readable**: the conversation of the peer, with every call of a tool, is in the `Peers`
-  tab of `/session`. `ouro rollback` goes back to the build before, see [Updates](#updates).
-
-**Known risk.** A peer with `rebuild` runs code on your machine: what its agent and yours write, as tests and
-as the build, runs as you, with network. All of ouro is in reach, the rules of its tools too. Give it to a peer whose
-owner you trust as far as you trust yourself, and take it back by removing its list.
+  tab of `/session`.
 
 ### When a peer could not answer
 
@@ -2138,16 +2023,9 @@ file. After a conversation that went wrong, the log says what the agent did and 
   well in the log. The line `signals of the answer before: the owner wrote next, 2m0s later: "?"` follows the
   message, and the answer before is reviewed with it. Only the message right after an answer follows up on it.
 - **Review**: an answer of the owner with signals is looked back on once it is given, or once a follow-up comes. The LLM of the agent, with
-  its fallbacks, is sent the tools of the agent, the lines of the log of the answer (of a long one the first and as many of the last as fit in 12 KB) and the signals, and asked for the one
-  change of ouro that would have made it better: a tool that is missing, slow or misleading, a default, or the
-  prompt. What comes from the task or the provider is no change. The line `review: "…"` has what it proposes,
-  `review: nothing to change` that it found nothing, `review failed: …` why it could not. What it proposes
-  is shown in the chat and waits in `/suggestions`, see [Terminal UI](#terminal-ui); it changes nothing by itself.
-  Whether the owner took or dropped it is logged too: `the owner took a suggestion: "…"`. The review may also
-  remember what the owner said, see [Memories](#memories): `review: remembered "…"` for each, and
-  `the owner took back a memory: "…"` once the owner took one back. A correction of style or of the way to do a
-  task that belongs to a [skill](#skills) is suggested as a change of that skill, `In the skill review: …`, which
-  waits in `/suggestions` like any other; taking it asks the agent to change the skill with `skill_write`.
+  its fallbacks, is sent the tools of the agent, the lines of the log of the answer (of a long one the first and as many of the last as fit in 12 KB) and the signals, and asked what to remember of the owner or their environment. The review
+  remembers what the owner said, see [Memories](#memories): `review: remembered "…"` for each, `review: nothing to remember` if none, `review failed: …` why it could not, and
+  `the owner took back a memory: "…"` once the owner took one back.
 - **Topic finished**: a conversation other than the thread that the owner left for 2 hours, with 3 answers or
   more or with a signal, is reviewed once more, with the messages of the owner in it, for what to remember of it;
   the signal is `topic finished: the owner left the topic after 5 answers`. A node that stops right
@@ -2279,7 +2157,6 @@ internal/plugins     the standard plugins, one package each: commands, setup dia
   skills             the tool skill: the skills of the owner
   talk               the commands list, ask and chat
   tui                the terminal UI as a plugin; the UI itself is internal/tui
-  update             the command update and the tool rebuild
 internal/kernel      plugin kernel: services, contributions, start order by declared dependencies
 internal/tui         terminal UI (Bubble Tea), with the splash and the setup
   tui.go             the Model: what a key does, the input and its placeholder (New), and the clock that runs only while something moves
@@ -2331,7 +2208,6 @@ internal/diagnosis   why answers to peers failed, by category, for the agent to 
 internal/history     the archive of every conversation, and how the agent searches and reads it
 internal/identity    Ed25519 key pair of a node
 internal/config      persisted configuration
-internal/update      self-update: from the newest main, or from the checkout as it is
 internal/sandbox     runs a command writing only where it may, without network unless allowed: sandbox-exec, bubblewrap; bash uses it no more
 scripts, hooks       the local quality checks and the Git hooks, see [Checks](#checks)
 ```
@@ -2763,7 +2639,7 @@ package.
   `cmd/ouro/main.go`. A package that is missing from the profile fails the check.
 - **What is left out**: only the packages listed in [coverage-exclusions.txt](../coverage-exclusions.txt), each with
   its reason. Today these are `internal/openai/openaitest`, `internal/chatgpt/chatgpttest`,
-  `internal/llm/llmtest`, `internal/update/updatetest` and `internal/cli/clitest`: the fakes and the helpers
+  `internal/llm/llmtest` and `internal/cli/clitest`: the fakes and the helpers
   that the tests of several packages share (600 statements),
   test code, not production code. Only packages that the `ouro` binary does not link can be listed; the check
   refuses any other line. `_test.go` files are never measured, Go does not instrument them.

@@ -102,7 +102,6 @@ func TestDefaultAsk(t *testing.T) {
 		{ToolBash, "rm notes.txt", false},
 		{ToolBash, "npm install", false},
 		{"delete", `{"path":"~/x"}`, true},
-		{ToolRebuild, `{}`, true},
 		{"command", `{"command":"change_model","model":"x"}`, true},
 		{"command", `{"command":"usage"}`, false},
 		{"browser", `{"action":"type","element":3,"text":"hunter2"}`, true},

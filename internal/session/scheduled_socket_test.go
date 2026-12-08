@@ -151,19 +151,14 @@ func TestScheduledNotKept(t *testing.T) {
 	}
 }
 
-// A notification is refused while the agent is not ready, once the Service
-// is closed, and while ouro starts anew.
+// A notification is refused while the agent is not ready, and once the Service
+// is closed.
 func TestNotifyRefused(t *testing.T) {
 	notReady := errors.New("not ready")
 	if err := service(t, &fakeAgent{ready: notReady}).Notify(t.Context(), "n", "result"); !errors.Is(err, notReady) {
 		t.Fatalf("not ready: %v", err)
 	}
 	s := service(t, &fakeAgent{})
-	s.node.successor = "/new/ouro"
-	if err := s.Notify(t.Context(), "n", "result"); !errors.Is(err, ErrRestarting) {
-		t.Fatalf("restarting: %v", err)
-	}
-	s.node.successor = ""
 	s.Close()
 	if err := s.Notify(t.Context(), "n", "result"); !errors.Is(err, ErrStopped) {
 		t.Fatalf("stopped: %v", err)

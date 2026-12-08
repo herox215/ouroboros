@@ -143,9 +143,6 @@ func TestClosedDatabase(t *testing.T) {
 	if err := a.Delete(Owner(owner.Session)); err == nil || errors.Is(err, ErrNotArchived) {
 		t.Errorf("delete: %v", err)
 	}
-	if _, err := a.GoingOn(); err == nil {
-		t.Error("going on")
-	}
 }
 
 // The statistics of an answer are kept with the record that ends it.
@@ -409,35 +406,6 @@ func TestDeleteFails(t *testing.T) {
 	}
 }
 
-// Marks to go on that cannot be consumed stay where they are.
-func TestGoingOnFails(t *testing.T) {
-	for name, sql := range map[string]string{
-		"lock":   "ALTER TABLE history_sessions DROP COLUMN goon",
-		"select": "DROP INDEX history_recent; ALTER TABLE history_sessions DROP COLUMN deleted",
-		// A constraint that is checked at the commit, not at the write.
-		"commit": `CREATE TABLE pending(id TEXT REFERENCES history_sessions(id) DEFERRABLE INITIALLY DEFERRED);
-			CREATE TRIGGER broken AFTER UPDATE OF goon ON history_sessions BEGIN INSERT INTO pending VALUES('nobody'); END`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			a := at(t)
-			if err := a.GoOn("owner/s1"); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, a, sql)
-			if ids, err := a.GoingOn(); err == nil || len(ids) != 0 {
-				t.Fatalf("going on: %v, %v", ids, err)
-			}
-			if name != "commit" {
-				return
-			}
-			repair(t, a.dir, "DROP TRIGGER broken")
-			if ids, err := a.GoingOn(); err != nil || len(ids) != 1 || ids[0] != "owner/s1" {
-				t.Fatalf("the mark was consumed: %v, %v", ids, err)
-			}
-		})
-	}
-}
-
 // A kind of metadata the archive does not know is a mistake of the code.
 func TestUnknownMetadata(t *testing.T) {
 	defer func() {
@@ -467,24 +435,6 @@ func TestReadCutsBeforeACharacter(t *testing.T) {
 	text, note, _ := strings.Cut(out, "\n[records 1 to 1 of 2: continue with from 1, offset ")
 	if len(text) != keep-1 || note != fmt.Sprint(keep-1)+"]" || !strings.HasSuffix(text, "🙂") {
 		t.Fatalf("page of %d bytes, note %q", len(text), note)
-	}
-}
-
-// A deletion that cannot remove the pending restart deletes nothing.
-func TestDeleteFailsAtRestartRemoval(t *testing.T) {
-	a := at(t)
-	if err := a.Append(owner, question, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.PendingRestart(Owner(owner.Session), "old", "presentation", "binary"); err != nil {
-		t.Fatal(err)
-	}
-	exec(t, a, broken("BEFORE DELETE ON history_restarts"))
-	if err := a.Delete(Owner(owner.Session)); err == nil || errors.Is(err, ErrNotArchived) {
-		t.Fatalf("deleted: %v", err)
-	}
-	if records, err := a.Records(Owner(owner.Session)); err != nil || len(records) != 2 {
-		t.Fatalf("records %+v, %v", records, err)
 	}
 }
 
@@ -523,6 +473,9 @@ func TestNoteRecordAndPictureFailures(t *testing.T) {
 	exec(t, a, "CREATE TEMP VIEW history_records AS SELECT 'owner/new' AS session_id, 1 AS seq, 1 AS ordinal, '' AS role")
 	if err := a.Append(Who{Session: "new"}, question, nil); err == nil {
 		t.Fatal("Append succeeded without answer column")
+	}
+	if _, err := a.noteRecord("owner/new", ModelChanged, "gpt"); err == nil {
+		t.Fatal("noteRecord succeeded without answer column")
 	}
 
 	// noteRecord path validation and database open failure.
@@ -617,5 +570,12 @@ func TestNoteRecordAndPictureFailures(t *testing.T) {
 	exec(t, p5, broken("BEFORE INSERT ON history_records"))
 	if err := p5.NotePicture("owner/s1", "pic.png"); err == nil {
 		t.Fatal("NotePicture ignored record insert failure")
+	}
+
+	// appendRecord max(seq)/max(ordinal) query failure.
+	p6 := at(t)
+	exec(t, p6, "CREATE TEMP VIEW history_records AS SELECT 'owner/s1' AS session_id")
+	if _, err := p6.noteRecord("owner/s1", ModelChanged, "gpt"); err == nil {
+		t.Fatal("noteRecord succeeded without seq/ordinal columns")
 	}
 }

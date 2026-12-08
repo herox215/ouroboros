@@ -20,7 +20,6 @@
 //	talk       list, ask, chat
 //	tui        the terminal UI
 //	gui        the graphical UI
-//	update     update
 //
 // To add a plugin: write a package with a func that returns a plugin.Plugin,
 // against the package ouroboros/plugin and nothing else, and add it to
@@ -93,12 +92,9 @@ import (
 	"ouroboros/internal/plugins/tailscale"
 	"ouroboros/internal/plugins/talk"
 	"ouroboros/internal/plugins/tui"
-	updateplugin "ouroboros/internal/plugins/update"
 	"ouroboros/internal/plugins/websearch"
 	"ouroboros/internal/proposal"
 	"ouroboros/internal/setup"
-	"ouroboros/internal/suggestion"
-	"ouroboros/internal/update"
 	"ouroboros/internal/worktree"
 	"ouroboros/plugin"
 )
@@ -191,7 +187,7 @@ func plugins(s Settings, t Terminal, p *profile) []plugin.Plugin {
 	files := &guard.Guard{Home: string(dir.Root()), Sockets: home.SocketDir(), Secrets: dir.Secrets(), Protected: func() ([]string, error) {
 		cfg, err := dir.Config()
 		return cfg.Protected(), err
-	}, Toolchain: update.GoPaths, ProtectedBases: wt.ProtectedBases, Workspace: dir.WorkingDir()}
+	}, ProtectedBases: wt.ProtectedBases, Workspace: dir.WorkingDir()}
 	owner := plugin.OwnerOf(dir, network)
 	return plugin.Activate(owner, []plugin.Plugin{
 		base.Plugin(dir, t),
@@ -232,7 +228,6 @@ func plugins(s Settings, t Terminal, p *profile) []plugin.Plugin {
 		}),
 		tui.Plugin(owner, func(u *tui.Profile) { p.ui = u }),
 		gui.Plugin(owner, dir, files),
-		updateplugin.Plugin(dir),
 	}, fixed)
 }
 
@@ -277,7 +272,6 @@ func seal(k *kernel.Kernel) {
 	kernel.Seal[llm.Book](k)          // opens the credentials for every provider
 	kernel.Seal[guard.Guard](k)       // decides which files a tool touches
 	kernel.Seal[proposal.Store](k)    // what the agent proposed; accepting it changes the configuration
-	kernel.Seal[suggestion.Store](k)  // what the reviews suggested; taking one has the agent change ouro
 }
 
 // App runs ouro commands. It is a kernel with plugins and has no logic of its

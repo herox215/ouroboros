@@ -32,7 +32,6 @@ const maxRequest = 16 << 20
 // codes name the errors a client tells apart, on the socket.
 var codes = map[string]error{
 	"busy":       ErrBusy,
-	"restarting": ErrRestarting,
 	"stopped":    ErrStopped,
 	"no_session": ErrNoSession,
 	"empty":      ErrEmpty,

@@ -128,7 +128,7 @@ func TestPictureLeavesADeletedConversationDeleted(t *testing.T) {
 	}
 	// Its name taken again by a new conversation: the old picture is not at
 	// the start of it.
-	if err := a.GoOn(Owner("s1")); err != nil {
+	if err := a.SetTitle(Owner("s1"), "again"); err != nil {
 		t.Fatal(err)
 	}
 	say(t, a, "s1", "again")
@@ -167,15 +167,8 @@ func TestMarkerAfterAPictureKeepsTheAnswerNumber(t *testing.T) {
 	if err := a.NotePicture(Owner("s1"), pictureName('f')); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.PendingRestart(Owner("s1"), "old", "restart-id", "/new/ouro"); err != nil {
+	if err := a.NoteModel(Owner("s1"), "m2"); err != nil {
 		t.Fatal(err)
-	}
-	completed, err := a.CompleteRestarts("new-image")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if marker := completed[Owner("s1")]; marker.Answer != 1 {
-		t.Fatalf("the marker takes the answer %d, not the one that ended", marker.Answer)
 	}
 	say(t, a, "s1", "second")
 	records := recordsOf(t, a, "s1")
@@ -188,7 +181,7 @@ func TestMarkerAfterAPictureKeepsTheAnswerNumber(t *testing.T) {
 	if picture.Role != Picture || picture.Answer != 2 {
 		t.Fatalf("the picture is kept as %+v", picture)
 	}
-	if marker.Role != Restarted || marker.Answer != 1 {
+	if marker.Role != ModelChanged || marker.Answer != 1 {
 		t.Fatalf("the marker is kept as %+v", marker)
 	}
 	if last := records[7]; last.Role != "end" || last.Answer != 2 {
