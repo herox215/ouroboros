@@ -61,12 +61,23 @@ func (s *Service) SetDirectory(_ context.Context, id, path string) error {
 	if err != nil {
 		return err
 	}
+	var wt *sessionWorktree
+	var wtNote string
+	if directory != "" {
+		directory, wt, wtNote, err = s.isolateWorktree(context.Background(), id, directory)
+		if err != nil {
+			return err
+		}
+	}
 	if s.archive != nil {
 		if err := s.archive.SetDirectory(history.Owner(id), directory); err != nil {
 			return fmt.Errorf("the directory of the session cannot be kept: %w", err)
 		}
 	}
-	se.directory, se.directed = directory, true
+	if se.worktree != nil && (wt == nil || se.worktree.path != wt.path) {
+		_ = s.cleanupSessionWorktree(id, se.worktree)
+	}
+	se.directory, se.directed, se.worktree, se.worktreeNote = directory, true, wt, wtNote
 	s.tell(se, s.directoryEvent(se))
 	return nil
 }

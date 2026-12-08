@@ -87,9 +87,10 @@ volumes:
   setup:
   - LiteLLM on the same host: `http://host.docker.internal:4000/v1` (or LAN/Tailnet
     hostname such as `http://delphi.local:4000/v1` / `http://delphi:4000/v1`).
-  - Gitea on the same host: `http://host.docker.internal:3000` (HTTP) and
-    `ssh://git@host.docker.internal:2222/...` (Git over SSH; mount or generate SSH
-    keys under `/home/ouro/.ssh` or configure credential helpers as needed).
+  - Gitea on the same host: `http://host.docker.internal:3000` (HTTP — used
+    automatically for both the Forge API and authenticated Git `clone`/`fetch`/
+    `push` via Ouro's stored forge accounts, with no manual credential helper or
+    SSH key setup required).
 - **A2A & UDP LAN Discovery:** Docker's default bridge network isolates Layer-2 UDP
   broadcast discovery (`41338/udp`). Web-UI operation needs only TCP port `41340`.
   If you want peer-to-peer A2A discovery across a LAN:
@@ -125,21 +126,33 @@ reference):
      `lane_labels`, and `read_account` set to a verified Gitea account ID.
    - Board definitions persist in `/data/boards/boards.json` and sync/session
      state persists in `/data/boards/<boardID>/state.json`.
-4. **Mandatory Git worktrees under `/workspaces`:**
+4. **Mandatory Git worktrees & automatic Forge-account Git auth under `/workspaces`:**
    - When an agent is dispatched on a ticket (via `@mention`, an optional
-     trigger rule, or `board_run`), Ouro auto-clones the repository into
+     trigger rule, or `board_run`) — or when any other working session targets a
+     Git repository — Ouro auto-clones/fetches the repository into
      `/workspaces/<profile-id>/.ouro-boards/<boardID>/repo` and creates a
-     per-ticket worktree at
+     per-ticket (or per-session) worktree at
      `/workspaces/<profile-id>/.ouro-boards/<boardID>/worktrees/<ticketKey>`.
+   - **No manual Git credentials needed in the container:** `clone`/`fetch` use
+     the board's `read_account` token, while `git push` inside the worker's
+     `bash` session uses the acting agent's `AuthorizeActor` account token
+     (supported for Gitea, GitHub, and GitLab). Tokens are passed strictly via
+     process environment variables and an inline credential helper, redacted
+     from output/errors, and never written to `.git/config`, remote URLs, or
+     `/workspaces`.
+   - **Grant write permission to the bot account:** Ensure the forge account
+     assigned to the worker agent (e.g. `@ouro-bot`) has **write/push access**
+     to the target repository on Gitea/GitHub/GitLab, otherwise `git push`
+     fails closed with `HTTP 403`.
    - The base checkout (`repo/`) is statically write-protected by
      `internal/guard`, while concurrent tickets work independently in their own
      worktrees inside `/workspaces`.
-   - For private host Gitea repositories cloned over HTTP or SSH, configure a
-     Git credential helper or mount SSH keys under `/home/ouro/.ssh` so `git`
-     can fetch and push non-interactively (`GIT_TERMINAL_PROMPT=0`).
-   - Clean, pushed worktrees are pruned automatically once their ticket reaches
-     a terminal lane; dirty or unpushed worktrees are preserved and flagged
-     `protected` until cleaned up manually.
+   - Clean, pushed worktrees and their local branches are removed automatically
+     once the session finishes (and at the latest on sync / terminal lane);
+     dirty or unpushed worktrees are preserved and flagged `protected` with a
+     visible reason until cleaned up manually. Orphaned worktrees (deleted
+     tickets, removed boards, aborted sessions) are detected and cleaned or
+     flagged on sync.
 
 ## Sandbox Behaviour in Containers (`OURO_SANDBOX`)
 

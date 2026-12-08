@@ -339,11 +339,45 @@ linked reviews, worktrees, and active sessions, with actions `next board`,
 
 ---
 
-## 5. Mandatory Git Worktrees
+## 5. Mandatory Git Worktrees & Forge-Account Git Authentication
 
-Whenever a custom agent runs on a Git-backed board (any remote forge board, or a
-local/Markdown board with `workspace` set), Ouro enforces isolated Git worktrees
-via `internal/worktree` (`worktree.Manager`).
+Whenever work runs on a Git repository — whether via a board (`@mention`,
+trigger rule, or `board_run`) or any other working session (`RunWork`,
+`RunScheduled`, or thread-started / directory-bound sessions) — Ouro isolates
+it into a dedicated Git worktree with its own branch via `internal/worktree`
+(`worktree.Manager`). The base checkout is never modified directly.
+
+When no worktree is possible (for example, a `local` or `markdown` board
+without a Git `workspace`, or a session directory that is not a Git
+repository), Ouro records and displays an explicit notice (`no worktree: …`) in
+the ticket and session views.
+
+### Automatic Git Authentication (`internal/gitauth`)
+
+Remote forge boards (`gitea`, `github`, `gitlab`) authenticate Git over
+HTTP/HTTPS automatically using the verified forge accounts already stored in
+`credentials.json` — no manual Git credential helpers, `.git-credentials`, or
+SSH keys are required:
+
+| Operation | Account Used | Platform HTTP Username Schema |
+| --- | --- | --- |
+| Base checkout `git clone` / `git fetch` | Board `read_account` | Gitea: `<username>`, GitHub: `x-access-token`, GitLab: `oauth2` |
+| Work session `git push` / remote ops in `bash` | Acting agent's `AuthorizeActor` account (e.g. `@ouro-bot`) | Same per-platform schema |
+
+- **Repository permissions required:** The forge account assigned to an agent
+  (for example `@ouro-bot`) must have **write/push permission** on the
+  repository in addition to issue/PR permissions so it can push ticket branches.
+- **Process-only secret handling:** Credentials are injected exclusively via
+  process environment variables (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` /
+  `GIT_CONFIG_VALUE_*` configuring an origin-scoped inline credential helper,
+  with `GIT_TERMINAL_PROMPT=0`). Tokens are **never** written into
+  `.git/config`, embedded in remote URLs, saved under `/workspaces`, or printed
+  in logs, shell output, or error messages (shell output and git errors are
+  redacted automatically).
+- **Fail-closed error reporting:** If `read_account` or the acting agent's
+  account is missing/mismatched, or if the forge rejects the token, the Git
+  operation fails closed with an error naming the account, base URL, and HTTP
+  status (such as `HTTP 401` or `HTTP 403`) — without exposing the token.
 
 ### Directory Layout
 
@@ -352,18 +386,21 @@ Under the profile's workspace (`OURO_WORKSPACES/<profile-id>`, or
 
 ```text
 <OURO_WORKSPACES>/<profile-id>/.ouro-boards/
-└── <boardID>/
-    ├── repo/                     # Protected base checkout (auto-cloned & fetched)
+├── <boardID>/
+│   ├── repo/                     # Protected base checkout (auto-cloned & fetched as read_account)
+│   └── worktrees/
+│       ├── <ticket-1>/           # Isolated git worktree (branch: ouro/ticket-<key> or PR head)
+│       └── <ticket-2>/           # Concurrent worktree for another ticket
+└── sessions/
     └── worktrees/
-        ├── <ticket-1>/           # Isolated git worktree (branch: ouro/ticket-<key> or PR head)
-        └── <ticket-2>/           # Concurrent worktree for another ticket
+        └── <session-id>/         # Isolated worktree for non-board Git work sessions (branch: ouro/session-<short>)
 ```
 
 - **Auto-clone & fetch (`EnsureRepo`):** If `workspace` is empty on a remote
   board, Ouro clones the repository into `.ouro-boards/<boardID>/repo` (or runs
-  `git fetch --prune` if already present). If `workspace` points to an existing
-  local Git repository, Ouro validates it, fetches if a remote exists, and
-  protects it as the base checkout.
+  `git fetch --prune` if already present) using the board's `read_account`. If
+  `workspace` points to an existing local Git repository, Ouro validates it,
+  fetches if a remote exists, and protects it as the base checkout.
 - **Deterministic per-ticket/PR checkout (`Acquire`):**
   - If the ticket has an open linked PR/MR with a `head_branch`, the worktree
     checks out that branch; otherwise it creates or reuses
@@ -381,22 +418,31 @@ Every base checkout prepared by `worktree.Manager` is registered in
 - File and shell tools cannot modify files inside any protected base checkout
   (symlinks and `..` segments are resolved before checking).
 - Sandbox policies mount protected base checkouts read-only (`Policy.ReadOnly`).
-- Agents can only edit, build, and test inside their assigned ticket worktree.
+- Agents can only edit, build, and test inside their assigned worktree.
 
-### Safe Automatic Cleanup
+### Safe Automatic Cleanup & Orphan Detection
 
-During each board sync, `cleanupTerminalWorktrees` inspects worktrees belonging
-to tickets that have moved into a **terminal** lane (such as `done` or `closed`)
-and have no active agent session:
+Ouro cleans up worktrees automatically once work ends (when a board or
+scheduled session completes and changes are pushed, or when an interactive
+session switches directories or is deleted) and at the latest during board
+sync:
 
 1. Checks `git status --porcelain` for uncommitted changes.
 2. Checks `git rev-list` against upstream / remotes for unpushed commits.
-3. If the worktree is **clean and pushed**, Ouro runs `git worktree remove`
-   followed by `git worktree prune` and removes the entry from
-   `RuntimeStore.Worktrees`.
+3. If the worktree is **clean and pushed**, Ouro runs `git worktree remove`,
+   `git worktree prune`, **and deletes the local branch** (`git branch -D`,
+   never deleting the base checkout's checked-out branch), then removes the
+   entry from `RuntimeStore.Worktrees`.
 4. If the worktree has **uncommitted changes** or **unpushed commits**, Ouro
    **never deletes it automatically**. Instead, it preserves the directory and
-   marks it in `RuntimeStore.Worktrees` with `protected: true` and
-   `protection_reason` (`"uncommitted changes"` or `"unpushed commits"`). It can
-   later be inspected manually or removed explicitly with `force: true` via
+   marks it in `RuntimeStore.Worktrees` (and on the session) with
+   `protected: true` and `protection_reason` (`"uncommitted changes"` or
+   `"unpushed commits"`), surfaced visibly in the ticket and session views. It
+   can later be inspected manually or removed explicitly with `force: true` via
    `POST /boards/{boardID}/worktrees/{ticketKey}/cleanup`.
+5. **Orphaned worktrees:** During each sync, Ouro reconciles aborted/crashed
+   active sessions and detects orphaned worktrees belonging to deleted tickets
+   or removed boards. Clean/pushed orphans are removed along with their local
+   branches; dirty or unpushed orphans are preserved, flagged
+   `orphaned` + `protected`, logged, and shown under `ORPHANED WORKTREES` in
+   the board overview.

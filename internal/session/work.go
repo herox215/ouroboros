@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"ouroboros/internal/agent"
+	"ouroboros/internal/gitauth"
 )
 
 // Work is generated work for a session of its own that a part of ouro starts
@@ -25,6 +26,9 @@ type Work struct {
 	// Own are tools for this session alone, which no other answer has, and
 	// which it has whatever Tools names.
 	Own []agent.Tool
+	// GitAuth provides process-scoped Git HTTP/HTTPS credentials for the
+	// acting forge account inside this session's shell commands (optional).
+	GitAuth *gitauth.Credentials
 }
 
 // RunWork starts a session for w and returns its ID, and a channel that
@@ -34,7 +38,7 @@ type Work struct {
 // who started it. Only what needs the leave of the owner still goes through
 // the thread, with Ask.
 func (s *Service) RunWork(ctx context.Context, w Work) (id string, result <-chan ScheduledResult, err error) {
-	se := &session{title: generatedTitle(w.Name, "Work"), denyOwner: !w.Ask, tools: w.Tools, apart: true, extra: w.Own, agent: w.Agent}
+	se := &session{title: generatedTitle(w.Name, "Work"), denyOwner: !w.Ask, tools: w.Tools, apart: true, extra: w.Own, agent: w.Agent, gitAuth: w.GitAuth}
 	return s.generated(ctx, se, w.Text, w.Text, w.Directory, false)
 }
 

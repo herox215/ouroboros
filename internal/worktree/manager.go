@@ -62,6 +62,7 @@ type CleanupRequest struct {
 	BoardID   string
 	RepoDir   string
 	TicketKey string
+	Branch    string   // optional local branch hint when worktree directory is already gone
 	Path      string   // optional; derived from Root/BoardID/TicketKey when empty
 	Force     bool     // remove even when dirty or containing unpushed commits
 	Env       []string // extra environment variables for git
@@ -69,10 +70,12 @@ type CleanupRequest struct {
 
 // CleanupResult reports the outcome of Cleanup.
 type CleanupResult struct {
-	Path      string
-	Removed   bool
-	Protected bool
-	Reason    string
+	Path          string
+	Branch        string
+	Removed       bool
+	BranchDeleted bool
+	Protected     bool
+	Reason        string
 }
 
 // Entry describes an existing managed worktree returned by List.
@@ -261,9 +264,30 @@ func (m *Manager) Acquire(ctx context.Context, req AcquireRequest) (Lease, error
 	}, nil
 }
 
-// Cleanup safely removes a ticket worktree when it has no uncommitted changes
-// and no unpushed commits (unless req.Force is true). Dirty or unpushed
-// worktrees are preserved and reported with Protected: true.
+// DetectRepo inspects dir and reports whether it lies inside a Git repository,
+// the canonical repository/worktree root, and whether dir is already a linked
+// git worktree (as opposed to the main/base checkout).
+func DetectRepo(ctx context.Context, dir string) (root string, isLinked bool, isGit bool) {
+	if strings.TrimSpace(dir) == "" {
+		return "", false, false
+	}
+	out, err := gitRunner(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return "", false, false
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) < 3 {
+		return "", false, false
+	}
+	root = resolvePath(lines[0])
+	gitDir := resolvePath(lines[1])
+	commonDir := resolvePath(lines[2])
+	return root, gitDir != commonDir, true
+}
+
+// Cleanup safely removes a ticket worktree and deletes its local branch when it
+// has no uncommitted changes and no unpushed commits (unless req.Force is true).
+// Dirty or unpushed worktrees are preserved and reported with Protected: true.
 func (m *Manager) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResult, error) {
 	wtPath, lockKey, err := m.resolveCleanupTarget(req)
 	if err != nil {
@@ -278,18 +302,26 @@ func (m *Manager) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResul
 	}
 
 	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
+		var branchDeleted bool
+		branch := strings.TrimSpace(req.Branch)
 		if strings.TrimSpace(req.RepoDir) != "" {
-			if _, pruneErr := gitRunner(ctx, resolvePath(req.RepoDir), req.Env, "worktree", "prune"); pruneErr != nil {
+			repoDir := resolvePath(req.RepoDir)
+			if _, pruneErr := gitRunner(ctx, repoDir, req.Env, "worktree", "prune"); pruneErr != nil {
 				return CleanupResult{}, fmt.Errorf("worktree: prune %s: %w", req.RepoDir, pruneErr)
 			}
+			if branch != "" {
+				branchDeleted = deleteLocalBranch(ctx, repoDir, branch, req.Env)
+			}
 		}
-		return CleanupResult{Path: wtPath, Removed: false}, nil
+		return CleanupResult{Path: wtPath, Branch: branch, Removed: false, BranchDeleted: branchDeleted}, nil
 	}
 
 	repoDir, err := resolveRepoForWorktree(ctx, req.RepoDir, wtPath, req.Env)
 	if err != nil {
 		return CleanupResult{}, err
 	}
+
+	branch, _ := gitRunner(ctx, wtPath, req.Env, "rev-parse", "--abbrev-ref", "HEAD")
 
 	if !req.Force {
 		dirty, err := isDirty(ctx, wtPath, req.Env)
@@ -299,6 +331,7 @@ func (m *Manager) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResul
 		if dirty {
 			return CleanupResult{
 				Path:      wtPath,
+				Branch:    branch,
 				Removed:   false,
 				Protected: true,
 				Reason:    "uncommitted changes",
@@ -312,6 +345,7 @@ func (m *Manager) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResul
 		if unpushed {
 			return CleanupResult{
 				Path:      wtPath,
+				Branch:    branch,
 				Removed:   false,
 				Protected: true,
 				Reason:    "unpushed commits",
@@ -333,8 +367,29 @@ func (m *Manager) Cleanup(ctx context.Context, req CleanupRequest) (CleanupResul
 	if _, err := gitRunner(ctx, repoDir, req.Env, "worktree", "prune"); err != nil {
 		return CleanupResult{}, fmt.Errorf("worktree: prune %s: %w", repoDir, err)
 	}
+	branchDeleted := deleteLocalBranch(ctx, repoDir, branch, req.Env)
 
-	return CleanupResult{Path: wtPath, Removed: true}, nil
+	return CleanupResult{
+		Path:          wtPath,
+		Branch:        branch,
+		Removed:       true,
+		BranchDeleted: branchDeleted,
+	}, nil
+}
+
+func deleteLocalBranch(ctx context.Context, repoDir, branch string, env []string) bool {
+	if branch == "" || branch == "HEAD" {
+		return false
+	}
+	baseBranch, _ := gitRunner(ctx, repoDir, env, "rev-parse", "--abbrev-ref", "HEAD")
+	if branch == baseBranch {
+		return false
+	}
+	if !refExists(ctx, repoDir, "refs/heads/"+branch, env) {
+		return false
+	}
+	_, err := gitRunner(ctx, repoDir, env, "branch", "-D", branch)
+	return err == nil
 }
 
 // List returns managed worktrees for boardID, or for all boards when boardID
@@ -543,9 +598,26 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stri
 	out, err := cmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(out))
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, trimmed)
+		msg := redactEnvTokens(fmt.Sprintf("git %s: %s", strings.Join(args, " "), trimmed), env)
+		return "", fmt.Errorf("%s: %w", msg, err)
 	}
 	return trimmed, nil
+}
+
+func redactEnvTokens(text string, env []string) string {
+	for _, kv := range env {
+		name, val, ok := strings.Cut(kv, "=")
+		if ok && val != "" && strings.Contains(strings.ToUpper(name), "TOKEN") {
+			text = strings.ReplaceAll(text, val, "[REDACTED]")
+		}
+	}
+	return text
+}
+
+// SafeID returns the filesystem-safe identifier used for board and ticket
+// directory names under Manager.Root.
+func SafeID(raw string) string {
+	return sanitizeID(raw)
 }
 
 func sanitizeID(raw string) string {

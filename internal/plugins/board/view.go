@@ -86,6 +86,11 @@ func itemLine(it store.Item, view store.BoardView, now time.Time) string {
 		if wt.Protected {
 			b.WriteString(" [protected]")
 		}
+		if wt.Orphaned {
+			b.WriteString(" [orphaned]")
+		}
+	} else if note := itemWorktreeNote(view.Sessions, it.ID); note != "" {
+		fmt.Fprintf(&b, " · %s", note)
 	}
 	for _, sess := range view.Sessions {
 		if sess.ItemID == it.ID && sess.Active {
@@ -107,7 +112,8 @@ func boardOverview(view store.BoardView, now time.Time, markedID string) string 
 	b.WriteString("\n")
 	if len(view.Items) == 0 {
 		b.WriteString("\nNo items on this board.")
-		return b.String()
+		appendOrphanedWorktrees(&b, view)
+		return strings.TrimRight(b.String(), "\n")
 	}
 	for _, lane := range view.Lanes {
 		in := itemsInLane(view.Items, lane.ID)
@@ -120,7 +126,53 @@ func boardOverview(view store.BoardView, now time.Time, markedID string) string 
 			b.WriteString(mark + itemLine(it, view, now) + "\n")
 		}
 	}
+	appendOrphanedWorktrees(&b, view)
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func appendOrphanedWorktrees(b *strings.Builder, view store.BoardView) {
+	orphans := orphanedWorktrees(view)
+	if len(orphans) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\nORPHANED WORKTREES (%d)\n", len(orphans))
+	for _, wt := range orphans {
+		fmt.Fprintf(b, "  #%s · wt:%s (%s)", wt.ItemID, wt.Branch, wt.Path)
+		if wt.Protected {
+			fmt.Fprintf(b, " [protected: %s]", wt.ProtectionReason)
+		}
+		b.WriteString("\n")
+	}
+}
+
+func itemWorktreeNote(sessions map[string]store.AgentSession, itemID string) string {
+	var best store.AgentSession
+	for _, s := range sessions {
+		if s.ItemID != itemID || s.WorktreeNote == "" {
+			continue
+		}
+		if best.WorktreeNote == "" || s.LastActive.After(best.LastActive) {
+			best = s
+		}
+	}
+	return best.WorktreeNote
+}
+
+func orphanedWorktrees(view store.BoardView) []store.WorktreeState {
+	known := make(map[string]bool, len(view.Items))
+	for _, it := range view.Items {
+		known[it.ID] = true
+	}
+	var out []store.WorktreeState
+	for _, wt := range view.Worktrees {
+		if wt.Orphaned || !known[wt.ItemID] {
+			out = append(out, wt)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.WorktreeState) int {
+		return strings.Compare(a.ItemID, b.ItemID)
+	})
+	return out
 }
 
 func itemDetail(it store.Item, view store.BoardView, now time.Time) string {
@@ -144,6 +196,11 @@ func itemDetail(it store.Item, view store.BoardView, now time.Time) string {
 		if wt.Protected {
 			fmt.Fprintf(&b, " [protected: %s]", wt.ProtectionReason)
 		}
+		if wt.Orphaned {
+			b.WriteString(" [orphaned]")
+		}
+	} else if note := itemWorktreeNote(view.Sessions, it.ID); note != "" {
+		fmt.Fprintf(&b, "\nWorktree: %s", note)
 	}
 	if !it.Created.IsZero() || !it.Updated.IsZero() {
 		fmt.Fprintf(&b, "\nCreated %s, updated %s.", ago(it.Created, now), ago(it.Updated, now))

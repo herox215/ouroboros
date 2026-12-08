@@ -160,6 +160,7 @@ type AgentSession struct {
 	Summary      string    `json:"summary,omitempty"`
 	WorktreePath string    `json:"worktree_path,omitempty"`
 	Branch       string    `json:"branch,omitempty"`
+	WorktreeNote string    `json:"worktree_note,omitempty"`
 	Active       bool      `json:"active,omitempty"`
 }
 
@@ -182,6 +183,7 @@ type WorktreeState struct {
 	Updated          time.Time `json:"updated,omitzero"`
 	Protected        bool      `json:"protected,omitempty"`
 	ProtectionReason string    `json:"protection_reason,omitempty"`
+	Orphaned         bool      `json:"orphaned,omitempty"`
 }
 
 // RuntimeState is the local Ouro runtime metadata stored per board at

@@ -13,6 +13,7 @@ import (
 	"ouroboros/internal/history"
 	"ouroboros/internal/home"
 	"ouroboros/internal/session"
+	"ouroboros/internal/worktree"
 	"ouroboros/plugin"
 )
 
@@ -34,9 +35,13 @@ type services struct {
 // Plugin provides the sessions of the owner of the node in dir, with its
 // assistant: those in the archive of the node too, and the conversations of
 // peers in it to read. A peer is named as the contacts in dir name it.
-func Plugin(dir home.Dir) plugin.Plugin {
+// Optional wt isolates working sessions on Git repositories into worktrees.
+func Plugin(dir home.Dir, wt ...*worktree.Manager) plugin.Plugin {
 	return plugin.NewService("sessions", func(ctx *plugin.Context, n needs) (services, error) {
 		s := In(dir, n.Assistant)
+		if len(wt) > 0 {
+			s.Worktrees = wt[0]
+		}
 		ctx.OnStop(s.Close)
 		s.ServicesFrom(func() []session.Services { return plugin.All[plugin.Services](ctx) })
 		return services{s, session.NewClient(dir)}, nil

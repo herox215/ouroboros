@@ -13,6 +13,7 @@ import (
 	"ouroboros/internal/openai"
 	sessionplugin "ouroboros/internal/plugins/session"
 	"ouroboros/internal/session"
+	"ouroboros/internal/worktree"
 	"ouroboros/plugin"
 )
 
@@ -57,14 +58,18 @@ func TestPlugin(t *testing.T) {
 		}})
 		return nil
 	})
+	wt := worktree.New(t.TempDir())
 	k := kernel.New()
-	if err := k.Start(provider, sessionplugin.Plugin(dir), server); err != nil {
+	if err := k.Start(provider, sessionplugin.Plugin(dir, wt), server); err != nil {
 		t.Fatal(err)
 	}
 	defer k.Stop()
 	s, ok := kernel.Service[*session.Service](k)
 	if !ok {
 		t.Fatal("no sessions")
+	}
+	if s.Worktrees != wt {
+		t.Fatalf("expected worktree manager wired, got %v", s.Worktrees)
 	}
 	if client, ok := kernel.Service[plugin.Sessions](k); !ok || client == nil {
 		t.Fatal("no client of the socket")

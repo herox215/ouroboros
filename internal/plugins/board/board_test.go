@@ -628,7 +628,7 @@ func TestEngineErrorAndEdgePaths(t *testing.T) {
 	if s := steerMessage(cfg, itNoKey, "go"); !strings.Contains(s, "#5") {
 		t.Fatalf("steerMessage = %q", s)
 	}
-	if s := sessionSnapshotText(cfg, itNoKey, "/wt/5", "b", "go", "", now); !strings.Contains(s, "#5") {
+	if s := sessionSnapshotText(cfg, itNoKey, "/wt/5", "b", "", "go", "", now); !strings.Contains(s, "#5") {
 		t.Fatalf("sessionSnapshotText = %q", s)
 	}
 	if ordered := itemsInOrder(view.Lanes, view.Items); len(ordered) != 1 || ordered[0].ID != "5" {

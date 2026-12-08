@@ -8,6 +8,7 @@ package board
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"ouroboros/internal/board/gitlab"
 	"ouroboros/internal/board/local"
 	"ouroboros/internal/board/markdown"
+	"ouroboros/internal/gitauth"
 	"ouroboros/internal/home"
 	"ouroboros/internal/session"
 	"ouroboros/internal/worktree"
@@ -114,8 +116,9 @@ type engine struct {
 	done   chan struct{}
 	wg     sync.WaitGroup
 
-	sessMu        sync.RWMutex
-	knownSessions map[string]struct{}
+	sessMu          sync.RWMutex
+	knownSessions   map[string]struct{}
+	runningSessions map[string]struct{}
 
 	selectedBoard atomic.Int64
 	selectedItem  atomic.Int64
@@ -123,15 +126,16 @@ type engine struct {
 
 func newEngine(svc *store.Service, s sessions, known func() []string, log func(string, ...any)) *engine {
 	return &engine{
-		svc:           svc,
-		sessions:      s,
-		known:         known,
-		log:           log,
-		now:           time.Now,
-		every:         defaultSyncEvery,
-		warmWindow:    store.DefaultWarmWindow,
-		runLimit:      sessionTimeout,
-		knownSessions: make(map[string]struct{}),
+		svc:             svc,
+		sessions:        s,
+		known:           known,
+		log:             log,
+		now:             time.Now,
+		every:           defaultSyncEvery,
+		warmWindow:      store.DefaultWarmWindow,
+		runLimit:        sessionTimeout,
+		knownSessions:   make(map[string]struct{}),
+		runningSessions: make(map[string]struct{}),
 	}
 }
 
@@ -152,6 +156,23 @@ func (b *engine) trackSession(id string) {
 	b.sessMu.Lock()
 	b.knownSessions[id] = struct{}{}
 	b.sessMu.Unlock()
+}
+
+func (b *engine) setRunning(id string, active bool) {
+	b.sessMu.Lock()
+	if active {
+		b.runningSessions[id] = struct{}{}
+	} else {
+		delete(b.runningSessions, id)
+	}
+	b.sessMu.Unlock()
+}
+
+func (b *engine) isRunning(id string) bool {
+	b.sessMu.RLock()
+	_, ok := b.runningSessions[id]
+	b.sessMu.RUnlock()
+	return ok
 }
 
 func (b *engine) start() {
@@ -192,7 +213,7 @@ func (b *engine) loop(ctx context.Context, done chan<- struct{}) {
 }
 
 // syncAll synchronizes every configured board, processes new @mentions and
-// optional trigger rules, and cleans up worktrees for terminal-lane tickets.
+// optional trigger rules, and cleans up finished, terminal, and orphaned worktrees.
 func (b *engine) syncAll(ctx context.Context) {
 	boards, err := b.svc.ListBoards()
 	if err != nil {
@@ -202,6 +223,7 @@ func (b *engine) syncAll(ctx context.Context) {
 	for _, cfg := range boards {
 		b.syncOne(ctx, cfg)
 	}
+	b.cleanupOrphanedBoardWorktrees(ctx, boards)
 }
 
 func (b *engine) syncOne(ctx context.Context, cfg store.BoardConfig) {
@@ -211,6 +233,7 @@ func (b *engine) syncOne(ctx context.Context, cfg store.BoardConfig) {
 		return
 	}
 	rt, _ := b.svc.Runtime(cfg.ID) // SyncBoard already opened and cached RuntimeStore.
+	b.reconcileAbortedSessions(rt)
 	for _, ev := range res.Events {
 		key := ev.DedupKey()
 		if rt.HasSeenEvent(key) {
@@ -279,8 +302,10 @@ func (b *engine) dispatch(ctx context.Context, cfg store.BoardConfig, item store
 }
 
 func (b *engine) runOrContinueSession(ctx context.Context, cfg store.BoardConfig, item store.Item, agentID, instruction string) (string, bool, error) {
-	// Verify static authorization before starting or steering any session.
-	if _, _, _, err := b.svc.AuthorizeActor(cfg.ID, agentID); err != nil {
+	// Verify static authorization (and resolve actor git credentials for remote boards)
+	// before starting or steering any session.
+	actorAuth, err := b.svc.ActorGitAuth(cfg.ID, agentID)
+	if err != nil {
 		return "", false, err
 	}
 	rt, err := b.svc.Runtime(cfg.ID)
@@ -304,33 +329,10 @@ func (b *engine) runOrContinueSession(ctx context.Context, cfg store.BoardConfig
 		}
 	}
 
-	// Mandatory git worktree isolation for Git-backed boards.
-	var workDir, branch string
-	if wt := b.svc.Worktrees(); wt != nil && (strings.TrimSpace(cfg.Workspace) != "" || cfg.Source.IsRemote()) {
-		remoteURL := remoteCloneURL(cfg)
-		repoDir, err := wt.EnsureRepo(ctx, cfg.ID, remoteURL, cfg.Workspace, nil)
-		if err != nil {
-			return "", false, fmt.Errorf("prepare repo for %s: %w", cfg.ID, err)
-		}
-		lease, err := wt.Acquire(ctx, worktree.AcquireRequest{
-			BoardID:   cfg.ID,
-			RepoDir:   repoDir,
-			TicketKey: item.ID,
-			Branch:    preferredBranch(item),
-		})
-		if err != nil {
-			return "", false, fmt.Errorf("acquire worktree for %s/%s: %w", cfg.ID, item.ID, err)
-		}
-		workDir = lease.Path
-		branch = lease.Branch
-		_ = rt.PutWorktree(store.WorktreeState{
-			ItemID:  item.ID,
-			Path:    lease.Path,
-			Branch:  lease.Branch,
-			RepoDir: repoDir,
-			Created: now,
-			Updated: now,
-		})
+	// Mandatory git worktree isolation for Git-backed boards; visible note when unavailable.
+	workDir, branch, worktreeNote, managedWT, err := b.prepareWorktree(ctx, cfg, item, rt, now)
+	if err != nil {
+		return "", false, err
 	}
 
 	var tools []string
@@ -345,12 +347,13 @@ func (b *engine) runOrContinueSession(ctx context.Context, cfg store.BoardConfig
 	runCtx, cancel := context.WithTimeout(baseCtx, b.runLimit)
 	sid, result, err := b.sessions.RunWork(runCtx, session.Work{
 		Name:      fmt.Sprintf("%s %s (%s)", cfg.Name, item.Key, agentID),
-		Text:      sessionSnapshotText(cfg, item, workDir, branch, instruction, prevSummary, now),
+		Text:      sessionSnapshotText(cfg, item, workDir, branch, worktreeNote, instruction, prevSummary, now),
 		Directory: workDir,
 		Ask:       true,
 		Tools:     tools,
 		Own:       b.workerTools(cfg.ID, agentID),
 		Agent:     agentID,
+		GitAuth:   actorAuth,
 	})
 	if err != nil {
 		cancel()
@@ -358,6 +361,7 @@ func (b *engine) runOrContinueSession(ctx context.Context, cfg store.BoardConfig
 	}
 
 	b.trackSession(sid)
+	b.setRunning(sid, true)
 	_ = rt.PutSession(store.AgentSession{
 		SessionID:    sid,
 		ItemID:       item.ID,
@@ -365,18 +369,73 @@ func (b *engine) runOrContinueSession(ctx context.Context, cfg store.BoardConfig
 		LastActive:   now,
 		WorktreePath: workDir,
 		Branch:       branch,
+		WorktreeNote: worktreeNote,
 		Active:       true,
 	})
 
 	b.wg.Add(1)
-	go b.awaitSession(cancel, rt, item.ID, agentID, sid, result)
+	go b.awaitSession(cancel, rt, cfg.ID, item.ID, agentID, sid, managedWT, result)
 	return sid, false, nil
 }
 
-func (b *engine) awaitSession(cancel context.CancelFunc, rt *store.RuntimeStore, itemID, agentID, sid string, result <-chan session.ScheduledResult) {
+func (b *engine) prepareWorktree(ctx context.Context, cfg store.BoardConfig, item store.Item, rt *store.RuntimeStore, now time.Time) (workDir, branch, note string, managed bool, err error) {
+	wt := b.svc.Worktrees()
+	if wt == nil {
+		return "", "", "no worktree: worktree manager unavailable", false, nil
+	}
+	ws := strings.TrimSpace(cfg.Workspace)
+	if !cfg.Source.IsRemote() && ws == "" {
+		return "", "", "no worktree: board has no git repository", false, nil
+	}
+	if !cfg.Source.IsRemote() && ws != "" {
+		if info, statErr := os.Stat(ws); statErr == nil && info.IsDir() {
+			if _, _, isGit := worktree.DetectRepo(ctx, ws); !isGit {
+				return ws, "", "no worktree: workspace is not a git repository", false, nil
+			}
+		}
+	}
+
+	var readAuth *gitauth.Credentials
+	var readEnv []string
+	if cfg.Source.IsRemote() {
+		readAuth, err = b.svc.ReadGitAuth(cfg.ID)
+		if err != nil {
+			return "", "", "", false, err
+		}
+		readEnv = readAuth.Env(nil)
+	}
+
+	remoteURL := remoteCloneURL(cfg)
+	repoDir, err := wt.EnsureRepo(ctx, cfg.ID, remoteURL, ws, readEnv)
+	if err != nil {
+		return "", "", "", false, gitauth.WrapError("prepare repo for "+cfg.ID, readAuth, err)
+	}
+	lease, err := wt.Acquire(ctx, worktree.AcquireRequest{
+		BoardID:   cfg.ID,
+		RepoDir:   repoDir,
+		TicketKey: item.ID,
+		Branch:    preferredBranch(item),
+		Env:       readEnv,
+	})
+	if err != nil {
+		return "", "", "", false, gitauth.WrapError("acquire worktree for "+cfg.ID+"/"+item.ID, readAuth, err)
+	}
+	_ = rt.PutWorktree(store.WorktreeState{
+		ItemID:  item.ID,
+		Path:    lease.Path,
+		Branch:  lease.Branch,
+		RepoDir: repoDir,
+		Created: now,
+		Updated: now,
+	})
+	return lease.Path, lease.Branch, "", true, nil
+}
+
+func (b *engine) awaitSession(cancel context.CancelFunc, rt *store.RuntimeStore, boardID, itemID, agentID, sid string, managedWT bool, result <-chan session.ScheduledResult) {
 	defer b.wg.Done()
 	defer cancel()
 	r := <-result
+	b.setRunning(sid, false)
 	summary := firstLine(r.Text)
 	if r.Err != nil {
 		summary = "error: " + firstLine(r.Err.Error())
@@ -390,32 +449,115 @@ func (b *engine) awaitSession(cancel context.CancelFunc, rt *store.RuntimeStore,
 	sess.LastActive = now
 	sess.Summary = summary
 	_ = rt.PutSession(sess)
+
+	if managedWT && b.svc.Worktrees() != nil && !hasActiveSession(rt.Snapshot().Sessions, itemID) {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		res, err := b.svc.CleanupWorktree(cleanupCtx, boardID, itemID, false)
+		cleanupCancel()
+		switch {
+		case err != nil:
+			b.report("cleanup worktree %s/%s: %v", boardID, itemID, err)
+		case res.Protected:
+			sess.WorktreeNote = "worktree protected: " + res.Reason
+			_ = rt.PutSession(sess)
+		case res.Removed:
+			sess.WorktreePath = ""
+			sess.WorktreeNote = "worktree cleaned up"
+			_ = rt.PutSession(sess)
+		}
+	}
+}
+
+func (b *engine) reconcileAbortedSessions(rt *store.RuntimeStore) {
+	snap := rt.Snapshot()
+	for _, sess := range snap.Sessions {
+		if !sess.Active || b.isRunning(sess.SessionID) {
+			continue
+		}
+		sess.Active = false
+		if sess.Summary == "" {
+			sess.Summary = "session aborted"
+		}
+		_ = rt.PutSession(sess)
+	}
 }
 
 func (b *engine) cleanupTerminalWorktrees(ctx context.Context, cfg store.BoardConfig, rt *store.RuntimeStore) {
-	if b.svc.Worktrees() == nil {
+	wt := b.svc.Worktrees()
+	if wt == nil {
 		return
 	}
 	snap := rt.Snapshot()
-	if len(snap.Worktrees) == 0 {
+	candidates := make(map[string]struct{}, len(snap.Worktrees))
+	for itemID := range snap.Worktrees {
+		candidates[itemID] = struct{}{}
+	}
+	if diskEntries, err := wt.List(cfg.ID); err == nil {
+		for _, de := range diskEntries {
+			candidates[de.TicketKey] = struct{}{}
+		}
+	}
+	if len(candidates) == 0 {
 		return
 	}
-	terminal := make(map[string]bool, len(snap.Lanes))
-	for _, l := range snap.Lanes {
-		if l.Terminal {
-			terminal[l.ID] = true
-		}
-	}
-	itemLane := make(map[string]string, len(snap.Items))
+	knownItems := make(map[string]bool, len(snap.Items))
 	for _, it := range snap.Items {
-		itemLane[it.ID] = it.LaneID
+		knownItems[it.ID] = true
 	}
-	for itemID := range snap.Worktrees {
-		if !terminal[itemLane[itemID]] || hasActiveSession(snap.Sessions, itemID) {
+	for itemID := range candidates {
+		if hasActiveSession(snap.Sessions, itemID) {
 			continue
 		}
-		if _, err := b.svc.CleanupWorktree(ctx, cfg.ID, itemID, false); err != nil {
+		orphaned := !knownItems[itemID]
+		res, err := b.svc.CleanupWorktree(ctx, cfg.ID, itemID, false)
+		if err != nil {
 			b.report("cleanup worktree %s/%s: %v", cfg.ID, itemID, err)
+			continue
+		}
+		if res.Protected && orphaned {
+			if ws, ok := rt.Worktree(itemID); ok {
+				ws.Orphaned = true
+				if !strings.HasPrefix(ws.ProtectionReason, "orphaned ticket:") {
+					ws.ProtectionReason = "orphaned ticket: " + res.Reason
+				}
+				ws.Updated = b.now().UTC()
+				_ = rt.PutWorktree(ws)
+			}
+			b.report("orphaned worktree %s/%s protected: %s", cfg.ID, itemID, res.Reason)
+		}
+	}
+}
+
+func (b *engine) cleanupOrphanedBoardWorktrees(ctx context.Context, boards []store.BoardConfig) {
+	wt := b.svc.Worktrees()
+	if wt == nil {
+		return
+	}
+	entries, err := wt.List("")
+	if err != nil {
+		b.report("list worktrees for orphan cleanup: %v", err)
+		return
+	}
+	known := make(map[string]bool, len(boards)+1)
+	known["sessions"] = true
+	for _, cfg := range boards {
+		known[worktree.SafeID(cfg.ID)] = true
+	}
+	for _, e := range entries {
+		if known[e.BoardID] {
+			continue
+		}
+		res, err := wt.Cleanup(ctx, worktree.CleanupRequest{
+			BoardID:   e.BoardID,
+			TicketKey: e.TicketKey,
+			Path:      e.Path,
+		})
+		if err != nil {
+			b.report("cleanup orphaned worktree %s/%s: %v", e.BoardID, e.TicketKey, err)
+			continue
+		}
+		if res.Protected {
+			b.report("orphaned worktree %s/%s protected: %s", e.BoardID, e.TicketKey, res.Reason)
 		}
 	}
 }
@@ -439,19 +581,8 @@ func preferredBranch(item store.Item) string {
 }
 
 func remoteCloneURL(cfg store.BoardConfig) string {
-	if !cfg.Source.IsRemote() || strings.TrimSpace(cfg.Repo) == "" {
+	if !cfg.Source.IsRemote() {
 		return ""
 	}
-	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	switch cfg.Source {
-	case store.SourceGitHub:
-		if base == "" || base == accounts.DefaultGitHubBaseURL {
-			base = "https://github.com"
-		}
-	case store.SourceGitLab:
-		if base == "" {
-			base = accounts.DefaultGitLabBaseURL
-		}
-	}
-	return base + "/" + strings.TrimLeft(strings.TrimSpace(cfg.Repo), "/") + ".git"
+	return gitauth.CloneURL(string(cfg.Source), cfg.BaseURL, cfg.Repo)
 }

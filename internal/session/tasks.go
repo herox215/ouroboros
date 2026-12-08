@@ -11,6 +11,7 @@ import (
 
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/chat"
+	"ouroboros/internal/gitauth"
 	"ouroboros/internal/history"
 	"ouroboros/internal/workdir"
 )
@@ -61,6 +62,9 @@ func (d delegating) Start(tasks []assistant.Task) ([]int, error) {
 		se.delegated++
 		running := &task{n: se.delegated, title: t.Title, since: s.now(), cancel: cancel, routed: se.routed}
 		ctx = workdir.With(ctx, se.directory)
+		if se.gitAuth != nil {
+			ctx = gitauth.With(ctx, se.gitAuth)
+		}
 		ctx = chat.WithEffortOf(ctx, func() string { return s.effort(se) })
 		ctx = assistant.WithTaskSteering(ctx, func() []chat.Message { return s.told(running) })
 		se.tasks = append(se.tasks, running)

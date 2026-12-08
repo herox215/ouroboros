@@ -158,6 +158,7 @@ export interface WorktreeState {
   updated?: string;
   protected?: boolean;
   protection_reason?: string;
+  orphaned?: boolean;
 }
 
 /** Active or warm agent session on a board item, see AgentSession in internal/board. */
@@ -169,6 +170,7 @@ export interface AgentSession {
   summary?: string;
   worktree_path?: string;
   branch?: string;
+  worktree_note?: string;
   active?: boolean;
 }
 

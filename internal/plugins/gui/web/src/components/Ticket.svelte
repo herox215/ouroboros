@@ -33,6 +33,7 @@
 
   const comments = $derived(ticket?.comments ? [...ticket.comments].reverse() : []);
   const reviews = $derived(ticket?.reviews ?? []);
+  const worktreeNote = $derived(sessions.find((s) => !!s.worktree_note)?.worktree_note ?? '');
 
   function resolveLane(laneID: string): string {
     return lanes.find((l) => l.id === laneID)?.name || laneName(laneID);
@@ -118,15 +119,22 @@
         </section>
       {/if}
 
-      {#if worktree}
+      {#if worktree || worktreeNote}
         <section class="ticket-part">
           <h3>{t('ticket.worktree')}</h3>
-          <p class="ticket-directory">
-            {worktree.branch} · {worktree.path}
-            {#if worktree.protected}
-              <span class="chip">{worktree.protection_reason || 'protected'}</span>
-            {/if}
-          </p>
+          {#if worktree}
+            <p class="ticket-directory">
+              {worktree.branch} · {worktree.path}
+              {#if worktree.protected}
+                <span class="chip">{worktree.protection_reason || 'protected'}</span>
+              {/if}
+              {#if worktree.orphaned}
+                <span class="chip">orphaned</span>
+              {/if}
+            </p>
+          {:else}
+            <p class="ticket-directory">{worktreeNote}</p>
+          {/if}
         </section>
       {/if}
 
@@ -141,6 +149,9 @@
                 <span class="led" aria-hidden="true"></span>
                 <span class="run-agent" data-agent={sess.agent_id}>{agentName(sess.agent_id, names)}</span>
                 <span class="run-session" title={sess.session_id}>{shortID(sess.session_id)}</span>
+                {#if sess.worktree_note}
+                  <span class="chip">{sess.worktree_note}</span>
+                {/if}
                 {#if sess.last_active}
                   <span class="run-how" title={exact(sess.last_active)}>
                     {sess.active ? t('run.working') : t('run.ended')} · {ago(sess.last_active, now)}

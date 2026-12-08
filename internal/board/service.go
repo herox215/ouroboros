@@ -12,6 +12,7 @@ import (
 
 	"ouroboros/internal/accounts"
 	"ouroboros/internal/agents"
+	"ouroboros/internal/gitauth"
 	"ouroboros/internal/worktree"
 )
 
@@ -291,6 +292,89 @@ func (s *Service) SyncBoard(ctx context.Context, boardID string) (SyncResult, er
 	return res, nil
 }
 
+// ReadGitAuth resolves the Git authentication credentials for boardID's
+// read_account (used for clone and fetch of the base checkout). Non-remote
+// boards return (nil, nil). Remote boards fail closed when read_account or its
+// token is missing, mismatched, or invalid.
+func (s *Service) ReadGitAuth(boardID string) (*gitauth.Credentials, error) {
+	cfg, err := s.configs.Get(boardID)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Source.IsRemote() {
+		return nil, nil
+	}
+	acc, err := s.resolveReadAccount(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := s.accounts.Token(acc.ID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read_account %q on %s (%s): %v",
+			gitauth.ErrMissingAccount, acc.ID, cfg.Source, gitauth.GitBaseURL(string(cfg.Source), cfg.BaseURL), err)
+	}
+	return gitauth.New(acc, tok)
+}
+
+// ActorGitAuth resolves the Git authentication credentials for agentID acting
+// on boardID (used for git push and remote operations inside work sessions).
+// Non-remote boards return (nil, nil) after validating agent authorization.
+// Remote boards enforce AuthorizeActor and fail closed when the agent has no
+// matching forge account.
+func (s *Service) ActorGitAuth(boardID, agentID string) (*gitauth.Credentials, error) {
+	cfg, err := s.configs.Get(boardID)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Source.IsRemote() {
+		_, err := s.authorizeForConfig(cfg, agentID)
+		return nil, err
+	}
+	acc, tok, err := s.authorizeRemote(cfg, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return gitauth.New(acc, tok)
+}
+
+func (s *Service) resolveReadAccount(cfg BoardConfig) (accounts.Account, error) {
+	if s.accounts == nil {
+		return accounts.Account{}, fmt.Errorf("%w: account store is not configured (board=%s, base_url=%s)",
+			gitauth.ErrMissingAccount, cfg.ID, gitauth.GitBaseURL(string(cfg.Source), cfg.BaseURL))
+	}
+	readID := strings.TrimSpace(cfg.ReadAccount)
+	if readID == "" {
+		return accounts.Account{}, fmt.Errorf("%w: board %s has no read_account configured (base_url=%s)",
+			gitauth.ErrMissingAccount, cfg.ID, gitauth.GitBaseURL(string(cfg.Source), cfg.BaseURL))
+	}
+	acc, err := s.accounts.Get(readID)
+	if err != nil {
+		return accounts.Account{}, fmt.Errorf("%w: read_account %q on %s (%s): %v",
+			gitauth.ErrMissingAccount, readID, cfg.Source, gitauth.GitBaseURL(string(cfg.Source), cfg.BaseURL), err)
+	}
+	normBase, err := accounts.NormalizeBaseURL(string(cfg.Source), cfg.BaseURL)
+	if err != nil {
+		return accounts.Account{}, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	if acc.Platform != string(cfg.Source) || acc.BaseURL != normBase {
+		return accounts.Account{}, fmt.Errorf("%w: read_account %q does not match %s (%s)",
+			gitauth.ErrMissingAccount, readID, cfg.Source, normBase)
+	}
+	return acc, nil
+}
+
+func (s *Service) authorizeRemote(cfg BoardConfig, agentID string) (accounts.Account, string, error) {
+	id := agents.Of(strings.TrimSpace(agentID))
+	ag, err := s.lookupAgent(id)
+	if err != nil {
+		return accounts.Account{}, "", err
+	}
+	if s.accounts == nil {
+		return accounts.Account{}, "", fmt.Errorf("%w: account store is not configured", accounts.ErrUnauthorized)
+	}
+	return s.accounts.Authorize(ag.Accounts, string(cfg.Source), cfg.BaseURL)
+}
+
 // AuthorizeActor resolves the Actor credentials for agentID on boardID.
 // For remote boards, it enforces static per-agent authorization via
 // accounts.Store.Authorize and fails closed with accounts.ErrUnauthorized.
@@ -313,26 +397,23 @@ func (s *Service) AuthorizeActor(boardID, agentID string) (Actor, BoardConfig, B
 }
 
 func (s *Service) authorizeForConfig(cfg BoardConfig, agentID string) (Actor, error) {
-	id := agents.Of(strings.TrimSpace(agentID))
-	ag, err := s.lookupAgent(id)
-	if err != nil {
-		return Actor{}, err
-	}
 	if cfg.Source.IsRemote() {
-		if s.accounts == nil {
-			return Actor{}, fmt.Errorf("%w: account store is not configured", accounts.ErrUnauthorized)
-		}
-		acc, tok, err := s.accounts.Authorize(ag.Accounts, string(cfg.Source), cfg.BaseURL)
+		acc, tok, err := s.authorizeRemote(cfg, agentID)
 		if err != nil {
 			return Actor{}, err
 		}
 		return Actor{
-			AgentID:   ag.ID,
+			AgentID:   agents.Of(strings.TrimSpace(agentID)),
 			Handle:    "@" + acc.Username,
 			AccountID: acc.ID,
 			UserID:    acc.UserID,
 			Token:     tok,
 		}, nil
+	}
+	id := agents.Of(strings.TrimSpace(agentID))
+	ag, err := s.lookupAgent(id)
+	if err != nil {
+		return Actor{}, err
 	}
 	display := ag.Name
 	if display == "" && ag.ID == agents.Thread {
@@ -646,26 +727,46 @@ func (s *Service) CleanupWorktree(ctx context.Context, boardID, ticketKey string
 	if s.worktrees == nil {
 		return worktree.CleanupResult{}, errors.New("worktree manager is not configured")
 	}
+	var rt *RuntimeStore
+	var existing WorktreeState
+	var hasExisting bool
+	if ValidBoardID(boardID) {
+		if r, err := s.Runtime(boardID); err == nil {
+			rt = r
+			existing, hasExisting = rt.Worktree(ticketKey)
+		}
+	}
 	res, err := s.worktrees.Cleanup(ctx, worktree.CleanupRequest{
 		BoardID:   boardID,
+		RepoDir:   existing.RepoDir,
 		TicketKey: ticketKey,
+		Branch:    existing.Branch,
 		Force:     force,
 	})
 	if err != nil {
 		return worktree.CleanupResult{}, err
 	}
-	if ValidBoardID(boardID) {
-		if rt, err := s.Runtime(boardID); err == nil {
-			if res.Removed {
-				_ = rt.DeleteWorktree(ticketKey)
-			} else if res.Protected {
-				if wt, ok := rt.Worktree(ticketKey); ok {
-					wt.Protected = true
-					wt.ProtectionReason = res.Reason
-					wt.Updated = s.now().UTC()
-					_ = rt.PutWorktree(wt)
+	if rt != nil {
+		switch {
+		case res.Removed:
+			_ = rt.DeleteWorktree(ticketKey)
+		case res.Protected:
+			wt := existing
+			if !hasExisting {
+				wt = WorktreeState{
+					ItemID:  ticketKey,
+					Path:    res.Path,
+					Branch:  res.Branch,
+					Created: s.now().UTC(),
 				}
 			}
+			wt.Protected = true
+			wt.ProtectionReason = res.Reason
+			wt.Updated = s.now().UTC()
+			_ = rt.PutWorktree(wt)
+		case !res.Protected && hasExisting:
+			// Worktree directory is already gone on disk; remove stale runtime record.
+			_ = rt.DeleteWorktree(ticketKey)
 		}
 	}
 	return res, nil

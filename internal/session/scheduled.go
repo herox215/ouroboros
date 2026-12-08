@@ -92,6 +92,11 @@ func (s *Service) generated(ctx context.Context, se *session, text, input, direc
 		return "", nil, err
 	}
 	id = a2a.NewID()
+	directory, wt, wtNote, err := s.isolateWorktree(ctx, id, directory)
+	if err != nil {
+		return "", nil, err
+	}
+	se.worktree, se.worktreeNote = wt, wtNote
 	// Persist metadata before publishing the session or starting any work.
 	if s.archive != nil {
 		if err := s.archive.SetDirectory(history.Owner(id), directory); err != nil {

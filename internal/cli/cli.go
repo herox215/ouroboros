@@ -217,7 +217,7 @@ func plugins(s Settings, t Terminal, p *profile) []plugin.Plugin {
 		claudesessionsplugin.Plugin(claudesessionsplugin.Options{Log: dir.Log}),
 		assistant.Plugin(dir),
 		commandsplugin.Plugin(owner),
-		sessionplugin.Plugin(dir),
+		sessionplugin.Plugin(dir, wt),
 		gateways.Plugin(),
 		matrixplugin.Plugin(dir, files),
 		nodeplugin.Plugin(dir, nodeplugin.Options{

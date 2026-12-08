@@ -68,6 +68,7 @@ func handle(id string) string { return id[:min(len(id), handleSize)] }
 // routed is a session the thread may hand messages to.
 type routed struct {
 	id, title, directory string
+	worktreeNote         string
 	anchor               string // immutable original owner request, independent of title
 	last                 time.Time
 	running              bool
@@ -90,7 +91,8 @@ func (s *Service) routable() []routed {
 			continue
 		}
 		list = append(list, routed{id: se.id, title: cmp.Or(se.title, se.events[0].Text), directory: se.directory,
-			last: se.events[len(se.events)-1].At, running: se.cancel != nil || len(se.tasks) > 0, question: awaited(se.events), waits: se.waiting})
+			worktreeNote: se.worktreeNote,
+			last:         se.events[len(se.events)-1].At, running: se.cancel != nil || len(se.tasks) > 0, question: awaited(se.events), waits: se.waiting})
 	}
 	if s.archive != nil {
 		entries, err := s.archive.List()
@@ -170,6 +172,9 @@ func roster(window time.Duration, sessions []routed, here string) string {
 			b.WriteString(" · in your workspace")
 		default:
 			b.WriteString(" · in " + r.directory)
+		}
+		if r.worktreeNote != "" {
+			b.WriteString(" · " + r.worktreeNote)
 		}
 		switch {
 		case r.waits != "":

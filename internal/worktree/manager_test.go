@@ -282,15 +282,20 @@ func TestAcquireConcurrentAndReuse(t *testing.T) {
 		t.Fatalf("unexpected remote branch: %s", results[3].lease.Branch)
 	}
 
-	// Existing local branch checkout (after removing a worktree whose local branch remains).
+	// Cleanup removes both worktree AND local branch.
 	cleanRes, err := mgr.Cleanup(ctx, CleanupRequest{
 		BoardID:   "eng",
 		RepoDir:   repoDir,
 		TicketKey: "PROJ-102",
 	})
-	if err != nil || !cleanRes.Removed {
-		t.Fatalf("expected clean cleanup of PROJ-102, got %+v, err=%v", cleanRes, err)
+	if err != nil || !cleanRes.Removed || !cleanRes.BranchDeleted || cleanRes.Branch != "ouro/ticket-PROJ-102" {
+		t.Fatalf("expected clean cleanup + branch deletion of PROJ-102, got %+v, err=%v", cleanRes, err)
 	}
+	if refExists(ctx, repoDir, "refs/heads/ouro/ticket-PROJ-102", nil) {
+		t.Fatal("expected local branch ouro/ticket-PROJ-102 to be deleted after cleanup")
+	}
+	// Existing local branch checkout (e.g. pre-created branch).
+	gitExec(t, repoDir, "branch", "ouro/ticket-PROJ-102")
 	reacquired, err := mgr.Acquire(ctx, AcquireRequest{
 		BoardID:   "eng",
 		RepoDir:   repoDir,
@@ -410,11 +415,14 @@ func TestCleanupProtectionAndAutoPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cleanup clean & pushed: %v", err)
 	}
-	if !res.Removed || res.Protected {
-		t.Fatalf("expected removal of clean pushed worktree, got %+v", res)
+	if !res.Removed || res.Protected || !res.BranchDeleted || res.Branch != lease.Branch {
+		t.Fatalf("expected removal + branch deletion of clean pushed worktree, got %+v", res)
 	}
 	if _, err := os.Stat(lease.Path); !os.IsNotExist(err) {
 		t.Fatalf("expected worktree directory to be removed, stat err=%v", err)
+	}
+	if refExists(ctx, repoDir, "refs/heads/"+lease.Branch, nil) {
+		t.Fatalf("expected local branch %s to be deleted", lease.Branch)
 	}
 
 	// 5. Cleanup of non-existent worktree is a no-op (and prunes when RepoDir is given).
@@ -781,4 +789,86 @@ func TestMidSequenceGitFailures(t *testing.T) {
 			t.Fatalf("expected boom-prune error, got %v", err)
 		}
 	})
+}
+
+func TestDetectRepoBranchCleanupAndTokenRedaction(t *testing.T) {
+	ctx := context.Background()
+	localRepo := initLocalRepo(t)
+	notGit := t.TempDir()
+
+	if _, _, isGit := DetectRepo(ctx, ""); isGit {
+		t.Fatal("empty dir should not be git")
+	}
+	if _, _, isGit := DetectRepo(ctx, notGit); isGit {
+		t.Fatal("non-git dir should not be git")
+	}
+
+	sub := filepath.Join(localRepo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, linked, isGit := DetectRepo(ctx, sub)
+	if !isGit || linked || root != resolvePath(localRepo) {
+		t.Fatalf("DetectRepo base subdir = (%q, linked=%v, isGit=%v)", root, linked, isGit)
+	}
+
+	mgr := New(filepath.Join(t.TempDir(), ".ouro-boards"))
+	lease, err := mgr.Acquire(ctx, AcquireRequest{BoardID: "b", RepoDir: localRepo, TicketKey: "T-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtRoot, wtLinked, wtGit := DetectRepo(ctx, lease.Path)
+	if !wtGit || !wtLinked || wtRoot != lease.Path {
+		t.Fatalf("DetectRepo linked worktree = (%q, linked=%v, isGit=%v)", wtRoot, wtLinked, wtGit)
+	}
+
+	// Malformed rev-parse output (<3 lines) returns false.
+	t.Run("DetectRepo short output", func(t *testing.T) {
+		orig := gitRunner
+		gitRunner = func(context.Context, string, []string, ...string) (string, error) {
+			return "only-one-line", nil
+		}
+		t.Cleanup(func() { gitRunner = orig })
+		if _, _, ok := DetectRepo(ctx, localRepo); ok {
+			t.Fatal("expected false for short rev-parse output")
+		}
+	})
+
+	// Missing worktree directory with stale local branch hint deletes the branch.
+	gitExec(t, localRepo, "branch", "ouro/stale-branch")
+	res, err := mgr.Cleanup(ctx, CleanupRequest{
+		BoardID:   "b",
+		RepoDir:   localRepo,
+		TicketKey: "missing-dir",
+		Branch:    "ouro/stale-branch",
+	})
+	if err != nil || res.Removed || !res.BranchDeleted {
+		t.Fatalf("expected stale branch deleted, got %+v, err=%v", res, err)
+	}
+	if refExists(ctx, localRepo, "refs/heads/ouro/stale-branch", nil) {
+		t.Fatal("expected stale branch to be deleted")
+	}
+
+	// deleteLocalBranch guards: empty/HEAD, checked-out base branch, non-existent branch.
+	if deleteLocalBranch(ctx, localRepo, "", nil) || deleteLocalBranch(ctx, localRepo, "HEAD", nil) {
+		t.Fatal("expected false for empty/HEAD")
+	}
+	if deleteLocalBranch(ctx, localRepo, "main", nil) {
+		t.Fatal("must never delete base checkout's current branch")
+	}
+	if deleteLocalBranch(ctx, localRepo, "does-not-exist", nil) {
+		t.Fatal("expected false for nonexistent branch")
+	}
+
+	// runGit redacts any TOKEN env var from error messages.
+	_, err = runGit(ctx, localRepo, []string{"OURO_GIT_TOKEN=secret_xyz_789"}, "rev-parse", "--verify", "secret_xyz_789")
+	if err == nil {
+		t.Fatal("expected git error")
+	}
+	if strings.Contains(err.Error(), "secret_xyz_789") || !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected token redacted in runGit error, got: %v", err)
+	}
+	if SafeID("board/alpha.1") != "board-alpha-1" {
+		t.Fatalf("SafeID = %q", SafeID("board/alpha.1"))
+	}
 }

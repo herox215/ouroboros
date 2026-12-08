@@ -22,6 +22,7 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/assistant"
+	"ouroboros/internal/gitauth"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/home"
 	"ouroboros/internal/workdir"
@@ -257,6 +258,11 @@ func prepare(ctx context.Context, tool string, g *guard.Guard, dir string) (stri
 // serviceScript.
 func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settings, command string, svc *serviceStart) (*process, error) {
 	env := environment(os.Environ(), s.Env)
+	var redact *secretRedactor
+	if auth := gitauth.Of(ctx); auth != nil {
+		env = auth.Env(env)
+		redact = newSecretRedactor(auth.Secrets())
+	}
 	// A pipe fails when one of its commands does: what the agent pipes
 	// into tail or grep does not hide that it failed.
 	args := []string{"-o", "pipefail", "-c", command}
@@ -283,7 +289,7 @@ func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settin
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
-	p := &process{cmd: cmd, command: command, cancel: cancel, start: time.Now(), done: make(chan struct{}), out: &output{}}
+	p := &process{cmd: cmd, command: command, cancel: cancel, start: time.Now(), done: make(chan struct{}), out: &output{}, redact: redact}
 	if svc != nil {
 		p.log = svc.log
 	}
@@ -296,6 +302,7 @@ func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settin
 	copied := make(chan struct{})
 	go func() {
 		io.Copy(p, r)
+		p.flush()
 		close(copied)
 	}()
 	go func() {
@@ -342,17 +349,71 @@ type process struct {
 	out     *output // what it printed since it was last asked
 	log     *ring   // what a service printed last, instead of out
 	capture capture // the complete output of a command, across takes
+	redact  *secretRedactor
 }
 
 // Write keeps what the command printed.
 func (p *process) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.redact != nil {
+		p.redact.write(b, p.writeRaw)
+		return len(b), nil
+	}
+	return p.writeRaw(b)
+}
+
+func (p *process) flush() {
+	if p.redact == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.redact.flush(p.writeRaw)
+}
+
+func (p *process) writeRaw(b []byte) (int, error) {
 	if p.log != nil {
 		return p.log.Write(b)
 	}
 	p.capture.write(b)
 	return p.out.Write(b)
+}
+
+type secretRedactor struct {
+	secrets []string
+	maxLen  int
+	pending string
+}
+
+func newSecretRedactor(secrets []string) *secretRedactor {
+	maxLen := 0
+	for _, s := range secrets {
+		if len(s) > maxLen {
+			maxLen = len(s)
+		}
+	}
+	if maxLen == 0 {
+		return nil
+	}
+	return &secretRedactor{secrets: secrets, maxLen: maxLen}
+}
+
+func (r *secretRedactor) write(b []byte, dst func([]byte) (int, error)) {
+	buf := gitauth.Redact(r.pending+string(b), r.secrets...)
+	keep := min(len(buf), r.maxLen-1)
+	if emit := buf[:len(buf)-keep]; emit != "" {
+		_, _ = dst([]byte(emit))
+	}
+	r.pending = buf[len(buf)-keep:]
+}
+
+func (r *secretRedactor) flush(dst func([]byte) (int, error)) {
+	if r.pending == "" {
+		return
+	}
+	_, _ = dst([]byte(gitauth.Redact(r.pending, r.secrets...)))
+	r.pending = ""
 }
 
 // take returns what the command printed since it was last asked.

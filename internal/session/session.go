@@ -29,9 +29,11 @@ import (
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/config"
+	"ouroboros/internal/gitauth"
 	"ouroboros/internal/history"
 	"ouroboros/internal/presentation"
 	"ouroboros/internal/workdir"
+	"ouroboros/internal/worktree"
 )
 
 // Kind is what an Event tells.
@@ -215,6 +217,14 @@ type Info struct {
 	Peer string `json:"peer,omitempty"`
 	// Agent is the agent of the profile the session runs as, see agents.
 	Agent string `json:"agent,omitempty"`
+	// WorktreeBranch is the git branch of this session's isolated worktree, if any.
+	WorktreeBranch string `json:"worktree_branch,omitempty"`
+	// WorktreeNote explains when no worktree is possible or when a worktree was
+	// protected/cleaned up.
+	WorktreeNote string `json:"worktree_note,omitempty"`
+	// WorktreeProtected reports that this session's worktree was preserved due
+	// to uncommitted changes or unpushed commits.
+	WorktreeProtected bool `json:"worktree_protected,omitempty"`
 }
 
 // Line is a message of the context of a session: who it is of, like
@@ -409,8 +419,11 @@ type Service struct {
 	// RunWork, for one the node only finds in its archive: the thread is not
 	// told of those either. Nil knows none. Set before serving clients.
 	Apart func(id string) bool
-	agent Assistant
-	now   func() time.Time
+	// Worktrees isolates working sessions on Git repositories into per-session
+	// worktrees and cleans them up when finished. Nil disables isolation.
+	Worktrees *worktree.Manager
+	agent     Assistant
+	now       func() time.Time
 
 	ctx     context.Context // of every answer: ends with Close
 	stop    context.CancelFunc
@@ -471,6 +484,13 @@ type session struct {
 	// agent is the agent of the profile the session runs as, see agents:
 	// "" for the agent of the thread, as a session from before agents is.
 	agent string
+	// gitAuth carries optional process-scoped Git credentials for this session.
+	gitAuth *gitauth.Credentials
+	// worktree tracks an isolated git worktree owned by this session (for
+	// non-board sessions on a Git repository), and worktreeNote records any
+	// visible status such as "no worktree: ..." or "worktree protected: ...".
+	worktree     *sessionWorktree
+	worktreeNote string
 	// concernPictures keeps original request images for routing evidence while
 	// live. Images, like other image input, are intentionally not archived.
 	concernPictures []chat.Image
@@ -1105,6 +1125,9 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 	ctx = presentation.New(ctx)
 	s.mu.Lock()
 	ctx = workdir.With(ctx, se.directory)
+	if se.gitAuth != nil {
+		ctx = gitauth.With(ctx, se.gitAuth)
+	}
 	scheduled := se.scheduled
 	denyOwner := se.denyOwner
 	if m := s.messengerFor(se); m != nil {
@@ -1266,6 +1289,12 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 	}
 	s.relay(se, end)
 	if scheduled != nil {
+		if se.worktree != nil {
+			se.worktreeNote = s.cleanupSessionWorktree(se.id, se.worktree)
+			if !se.worktree.protected {
+				se.worktree = nil
+			}
+		}
 		scheduled.stop()
 		se.scheduled = nil
 		scheduled.result <- ScheduledResult{Text: reply, Err: err}
@@ -1696,6 +1725,9 @@ func (s *Service) Delete(_ context.Context, id string) error {
 			return ErrBusy
 		}
 		found = true
+		if se.worktree != nil {
+			_ = s.cleanupSessionWorktree(se.id, se.worktree)
+		}
 		for ch := range se.watchers {
 			delete(se.watchers, ch)
 			close(ch)
@@ -1728,7 +1760,7 @@ func (s *Service) List(context.Context) ([]Info, error) {
 		}
 		if len(se.events) == 0 {
 			if se.efforted || se.directed {
-				list = append(list, Info{ID: se.id, Title: se.title, Agent: agents.Of(se.agent)})
+				list = append(list, sessionInfo(se, se.title, false, time.Time{}))
 			}
 			continue
 		}
@@ -1736,7 +1768,7 @@ func (s *Service) List(context.Context) ([]Info, error) {
 		if len(title) > maxTitle {
 			title = strings.ToValidUTF8(title[:maxTitle], "")
 		}
-		list = append(list, Info{ID: se.id, Title: title, Running: se.cancel != nil, Last: se.events[len(se.events)-1].At, Agent: agents.Of(se.agent)})
+		list = append(list, sessionInfo(se, title, se.cancel != nil, se.events[len(se.events)-1].At))
 	}
 	if s.archive != nil {
 		entries, err := s.archive.List()
