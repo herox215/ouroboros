@@ -73,8 +73,8 @@ ouro update              # build and install the newest main
 ## Docs
 
 The full manual — terminal UI, sessions, profiles, every tool, providers, peers, trust, the log —
-is [docs/manual.md](docs/manual.md). Desktop and Waybar: [integrations](integrations/README.md).
-Behind an API gateway: [GATEWAYS.md](GATEWAYS.md).
+is [docs/manual.md](docs/manual.md). Docker and headless server deployment: [docs/docker.md](docs/docker.md).
+Desktop and Waybar: [integrations](integrations/README.md). Behind an API gateway: [GATEWAYS.md](GATEWAYS.md).
 
 ## License
 

@@ -1,0 +1,146 @@
+# Running Ouroboros in Docker
+
+Ouroboros ships a pure-Go headless build (`make build-headless`) and a multi-stage
+[`Dockerfile`](../Dockerfile) with [`docker-compose.yml`](../docker-compose.yml) for
+running on a Linux server (such as `delphi`) without X11/Wayland, WebKit, GTK, cgo,
+or Node.js.
+
+## Quick Start
+
+```sh
+cp .env.example .env
+# Edit .env: set OURO_WEB_USER and a strong OURO_WEB_PASSWORD (>= 8 characters)
+docker compose up -d --build
+docker compose ps   # waits until HEALTHCHECK ("ouro status --check") is healthy
+```
+
+Open `http://<host>:41340/login` in a browser and sign in with `OURO_WEB_USER` and
+`OURO_WEB_PASSWORD`.
+
+### Headless First-Start Bootstrap
+
+On first start (when `/data/config.json` does not exist or is not yet servable),
+Ouroboros initializes `/data/config.json` without an interactive TTY:
+
+- **`OURO_NAME`** — Node display name (falls back to container hostname).
+- **`OURO_WEB_ENABLED`** — `true` or `false`.
+- **`OURO_WEB_PORT`** — HTTP port for the Web UI (default `41340`).
+- **`OURO_WEB_USER`** — Login user name (required when Web UI is enabled).
+- **Password (fail-closed; set exactly one on first start):**
+  - `OURO_WEB_PASSWORD` — Plaintext password (minimum 8 characters), hashed
+    immediately with Argon2id (`internal/web.Hash`) and **never** written in
+    cleartext.
+  - `OURO_WEB_PASSWORD_FILE` — Path to a mounted secret file (trailing `\r`/`\n`
+    is stripped before Argon2id hashing), e.g. `/run/secrets/ouro_web_password`.
+  - `OURO_WEB_PASSWORD_HASH` — Precomputed `argon2id$v=19$...` PHC hash, validated
+    before saving.
+- **Headless plugin defaults:** On a fresh container start, desktop-only and
+  self-update plugins (`browser`, `computer`, `desktop`, `update`) are disabled by
+  default in `config.json`, while `gui` (Web UI), `board`, `schedule`, `memory`,
+  `mcp`, `files`, and `shell` remain active.
+- **Restart persistence:** Once `/data/config.json` is servable, subsequent
+  restarts preserve the existing configuration, password hash, and Web-UI changes
+  even after `OURO_WEB_PASSWORD` is removed from `.env`.
+
+### Configuring LLM Providers in the Web UI
+
+`ouro serve` starts in **Web-UI Setup Mode** when the Web UI login is configured
+and no LLM provider has been set up yet:
+
+1. Sign in at `/login`.
+2. Open **Options → Accesses** and add one or more providers (e.g. Custom
+   OpenAI-compatible / LiteLLM, DeepSeek, ChatGPT, OpenCode Go, Claude Code).
+3. Click **Use as default** (or assign distinct models per scope/agent under
+   **Models** and **Agents**).
+4. Thread chat, background sessions, and the Board Orchestrator start working
+   immediately without restarting the container.
+
+If you prefer pre-seeding an initial provider via environment variables on first
+start, set `OPENAI_BASE_URL` / `OPENAI_API_KEY` (and/or `DEEPSEEK_API_KEY`) plus
+optional `OURO_MODEL`.
+
+## Persistent Volumes & SELinux
+
+The container runs as non-root user `ouro` (`UID 1000`, `GID 1000`, configurable
+via `OURO_UID` / `OURO_GID` build args) and uses two persistent volumes:
+
+- `/data` (`OURO_HOME`) — `config.json`, `credentials.json`, SQLite conversation
+  and memory history, task board, schedules, and logs.
+- `/workspaces` (`OURO_WORKSPACES`) — Per-profile agent working directories, cloned
+  Git repositories, and worktrees.
+
+`docker-compose.yml` uses named Docker volumes (`ouro-data`, `ouro-workspaces`),
+which work out of the box on SELinux-enforcing distributions (such as Fedora on
+`delphi`). If you switch to host bind mounts on an SELinux host, add `:Z` and match
+ownership to `1000:1000`:
+
+```yaml
+volumes:
+  - ./data:/data:Z
+  - ./workspaces:/workspaces:Z
+```
+
+## Networking: Gitea, LiteLLM & A2A Discovery
+
+- **Reaching host services (LiteLLM / Gitea):** `docker-compose.yml` maps
+  `host.docker.internal` to `host-gateway`. Inside the container or Web-UI provider
+  setup:
+  - LiteLLM on the same host: `http://host.docker.internal:4000/v1` (or LAN/Tailnet
+    hostname such as `http://delphi.local:4000/v1` / `http://delphi:4000/v1`).
+  - Gitea on the same host: `http://host.docker.internal:3000` (HTTP) and
+    `ssh://git@host.docker.internal:2222/...` (Git over SSH; mount or generate SSH
+    keys under `/home/ouro/.ssh` or configure credential helpers as needed).
+- **A2A & UDP LAN Discovery:** Docker's default bridge network isolates Layer-2 UDP
+  broadcast discovery (`41338/udp`). Web-UI operation needs only TCP port `41340`.
+  If you want peer-to-peer A2A discovery across a LAN:
+  - publish TCP port `41337` (`41337:41337`) for direct/Tailscale A2A connections, or
+  - use `network_mode: host` on Linux if local UDP broadcast discovery on the LAN
+    is required.
+
+## Sandbox Behaviour in Containers (`OURO_SANDBOX`)
+
+- **Owner sessions & Board workers:** The `bash` and `service` tools in
+  `internal/plugins/shell` run only for the owner (never for peers, which fail
+  closed) and execute directly as the non-root `ouro` user inside the container.
+- **`OURO_SANDBOX=container` (default in Docker):** Declares that the Docker
+  container itself provides host isolation. `ouro serve` logs an explicit notice at
+  startup. In `internal/sandbox`, unrestricted container commands run directly,
+  while any restricted or network-isolated/peer sandbox policy **fails closed**
+  (`sandbox.ErrRestricted`) rather than running unsandboxed.
+- **`OURO_SANDBOX=host` (nested `bubblewrap`):** `/usr/bin/bwrap` is preinstalled
+  in the image. Because Docker's default seccomp/AppArmor profile blocks nested
+  user/network namespaces (`Operation not permitted`), running `OURO_SANDBOX=host`
+  without granting namespace permissions fails closed with a clear error (no silent
+  fallback). To enable nested `bubblewrap`, uncomment `security_opt` and `cap_add`
+  in `docker-compose.yml`.
+
+## Healthcheck
+
+The image configures:
+
+```dockerfile
+HEALTHCHECK CMD ["ouro", "status", "--check"]
+```
+
+`ouro status --check` exits `0` only when the local node holds its PID lock,
+answers RPC requests on `ouro.sock`, and (when Web UI is enabled) serves HTTP `200`
+on `/login`; otherwise it exits `1`.
+
+## End-to-End Verification
+
+Run [`scripts/docker-e2e.sh`](../scripts/docker-e2e.sh) on any Docker Compose host
+(requiring `docker`, `docker compose`, and `python3`) to execute the full automated
+smoke test:
+
+```sh
+./scripts/docker-e2e.sh
+```
+
+The script builds the multi-stage image, asserts non-root execution (`uid=1000`,
+`gid=1000`) and installed tools, verifies fail-closed rejection of missing or weak
+credentials, launches `ouro serve` in Web-UI Setup Mode via `docker compose`, waits
+for `HEALTHCHECK` (`ouro status --check`) to become `healthy`, verifies Argon2id
+password storage in `/data/config.json`, configures an OpenAI-compatible provider
+and default model live through the Web-UI endpoints, completes a chat turn, and
+recreates the container with `OURO_WEB_PASSWORD` removed to confirm full `/data`
+persistence across restarts.

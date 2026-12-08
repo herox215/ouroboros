@@ -1,0 +1,73 @@
+# Ouroboros headless container deployment (e.g. on a Linux host like delphi).
+#
+# Quick start:
+#   1. cp .env.example .env
+#   2. Edit .env and set OURO_WEB_USER and OURO_WEB_PASSWORD (at least 8 chars).
+#   3. docker compose up -d --build
+#   4. Open http://<host>:41340/login, sign in, and configure your LLM providers
+#      (LiteLLM, DeepSeek, ChatGPT, OpenCode Go, Claude Code, etc.) under Options.
+#   5. Once initialized, OURO_WEB_PASSWORD may be removed from .env: the Argon2id
+#      password hash is persisted in /data/config.json.
+#
+# Full documentation (networking, Gitea/LiteLLM integration, SELinux bind mounts,
+# and bubblewrap vs. container sandbox modes): docs/docker.md
+
+services:
+  ouroboros:
+    build:
+      context: .
+      args:
+        UID: ${OURO_UID:-1000}
+        GID: ${OURO_GID:-1000}
+    image: ouroboros:local
+    container_name: ouroboros
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      OURO_HOME: /data
+      OURO_WORKSPACES: /workspaces
+      OURO_NAME: ${OURO_NAME:-ouroboros}
+      OURO_WEB_ENABLED: ${OURO_WEB_ENABLED:-true}
+      OURO_WEB_PORT: 41340
+      OURO_WEB_USER: ${OURO_WEB_USER:-}
+      OURO_WEB_PASSWORD: ${OURO_WEB_PASSWORD:-}
+      OURO_WEB_PASSWORD_HASH: ${OURO_WEB_PASSWORD_HASH:-}
+      OURO_WEB_PASSWORD_FILE: ${OURO_WEB_PASSWORD_FILE:-}
+      # "container" uses the Docker container itself as the outer isolation
+      # boundary (works in standard unprivileged containers; restricted/peer
+      # sandbox policies fail closed). Switch to "host" only when user
+      # namespaces / seccomp for bubblewrap are enabled below.
+      OURO_SANDBOX: ${OURO_SANDBOX:-container}
+      # Optional initial LLM provider pre-fill on first start (can also be left
+      # empty and configured entirely in the Web UI after signing in):
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OURO_MODEL: ${OURO_MODEL:-}
+    ports:
+      # Web UI (login-protected; fail-closed without user + password hash):
+      - "${OURO_WEB_BIND:-0.0.0.0}:${OURO_WEB_PORT:-41340}:41340"
+      # Optional A2A TLS port for peer-to-peer node communication:
+      # - "${OURO_A2A_BIND:-0.0.0.0}:${OURO_PORT:-41337}:41337"
+    # Lets the container reach services running on the Docker host itself
+    # (for example LiteLLM on :4000 or Gitea on :3000/:2222) via host.docker.internal.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Named volumes work out of the box, including on SELinux hosts (Fedora/RHEL).
+      # If you replace them with host bind mounts on an SELinux host (e.g. delphi),
+      # append ":Z" (such as "./data:/data:Z" and "./workspaces:/workspaces:Z") and
+      # ensure the directories belong to UID:GID (default 1000:1000).
+      - ouro-data:/data
+      - ouro-workspaces:/workspaces
+    # Optional: to run in-container bubblewrap (OURO_SANDBOX=host), uncomment:
+    # security_opt:
+    #   - seccomp=unconfined
+    #   - apparmor=unconfined
+    # cap_add:
+    #   - SYS_ADMIN
+
+volumes:
+  ouro-data:
+  ouro-workspaces:

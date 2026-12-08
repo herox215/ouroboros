@@ -18,11 +18,15 @@ ifeq ($(shell uname -s),Darwin)
 export CGO_LDFLAGS += -framework UniformTypeIdentifiers
 endif
 
-.PHONY: build test test-gui frontend test-frontend cover install clean \
+.PHONY: build build-headless test test-gui frontend test-frontend cover install clean \
 	check fmt-check vet lint cover-check mutation tools hooks unhooks
 
 build:
 	go build -tags "production,webkit2_41,goolm" -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN)" ./cmd/ouro
+
+# Headless server and container build: pure Go, embedded web UI, no cgo, WebKit, GTK or Node.
+build-headless:
+	CGO_ENABLED=0 go build -tags goolm -trimpath -ldflags="$(LDFLAGS)" -o "$(BIN)" ./cmd/ouro
 
 vet:
 	go vet -tags goolm ./...

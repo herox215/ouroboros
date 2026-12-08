@@ -1,0 +1,13 @@
+/.git
+/.cover
+/.mutation
+/.tools
+/cover.out
+/ouro
+/ouro.previous
+/.env
+/.env.*
+!/.env.example
+/data/
+/workspaces/
+internal/plugins/gui/web/node_modules/
