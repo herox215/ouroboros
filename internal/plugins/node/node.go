@@ -115,7 +115,7 @@ func Plugin(dir home.Dir, o Options) plugin.Plugin {
 		}
 		plugin.Add(ctx, plugin.Command{Name: "start", Args: "[--setup]", Help: "start the node (asks for the LLM access + model on first run)", Run: c.start})
 		plugin.Add(ctx, plugin.Command{Name: "stop", Help: "stop the node", Run: c.stop})
-		plugin.Add(ctx, plugin.Command{Name: "status", Help: "show the local node", Run: c.status})
+		plugin.Add(ctx, plugin.Command{Name: "status", Args: "[--check]", Help: "show the local node (--check exits 1 unless running and reachable)", Run: c.status})
 		plugin.Add(ctx, plugin.Command{Name: node.ServeCommand, Help: "run the node in the foreground", Run: c.serve})
 		plugin.Add(ctx, plugin.Command{Name: "profile", Args: "[add NAME | rename PROFILE NAME]",
 			Help: "list the profiles of the node, add one or rename one; ouro --profile PROFILE COMMAND runs a command for one", Run: c.profile})
@@ -170,7 +170,7 @@ func (c *nodeCommands) start(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if setup || !cfg.Complete() {
+	if setup || !cfg.Servable() {
 		if cfg, err = c.wizard.run(ctx, cfg); err != nil {
 			return err
 		}
@@ -198,19 +198,6 @@ func (c *nodeCommands) stop(context.Context, []string) error {
 	} else {
 		fmt.Fprintln(c.term.Out, "○ not running")
 	}
-	return nil
-}
-
-func (c *nodeCommands) status(context.Context, []string) error {
-	s, err := c.local.Status()
-	if err != nil {
-		return err
-	}
-	if !s.Running {
-		fmt.Fprintln(c.term.Out, "○ not running")
-		return nil
-	}
-	fmt.Fprintf(c.term.Out, "● running  id=%s  name=%s  port=%d  model=%s\n", s.ID, s.Name, s.Port, s.Model)
 	return nil
 }
 

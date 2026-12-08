@@ -78,12 +78,20 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("no node ID in %q", started)
 	}
 	expect(ouro("", "status"), "● running", "id="+id[1], "name=e2e-node")
+	expect(ouro("", "status", "--check"), "● running", "id="+id[1], "name=e2e-node")
 	expect(ouro("", "list"), id[1], "e2e-node", "gpt-4o-mini")
 	expect(ouro("", "ask", "e2e-node", "test"), "[gpt-4o-mini] turns=1 last=test")
 	expect(ouro("", "chat", "hello"), "[gpt-4o-mini] turns=1 last=hello")
 	expect(ouro("", "start"), "already running")
 	expect(ouro("", "stop"), "stopped")
 	expect(ouro("", "status"), "not running")
+	checkStopped := exec.Command(bin, "status", "--check")
+	checkStopped.Env = env
+	if checkOut, checkErr := checkStopped.CombinedOutput(); checkErr == nil {
+		t.Fatalf("ouro status --check when stopped succeeded: %s", checkOut)
+	} else if exit, ok := checkErr.(*exec.ExitError); !ok || exit.ExitCode() != 1 || !strings.Contains(string(checkOut), "✗ the node is not running") {
+		t.Fatalf("ouro status --check when stopped: %v\n%s", checkErr, checkOut)
+	}
 
 	// Second start reuses the saved configuration without asking.
 	expect(ouro("", "start"), "online", id[1])

@@ -2,16 +2,21 @@ package node_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ouroboros/internal/a2a"
 	"ouroboros/internal/cli"
@@ -22,6 +27,8 @@ import (
 	"ouroboros/internal/home"
 	"ouroboros/internal/openai/openaitest"
 	nodeplugin "ouroboros/internal/plugins/node"
+	"ouroboros/internal/session"
+	"ouroboros/internal/web"
 	"ouroboros/plugin"
 )
 
@@ -452,5 +459,156 @@ func TestServeTellsThePlugins(t *testing.T) {
 	}
 	if !slices.Equal(told, []string{"start", "stop"}) {
 		t.Errorf("once it stopped: %v", told)
+	}
+}
+
+func TestWebSetupModeAndStatusCheck(t *testing.T) {
+	s := clitest.Settings(t)
+	if _, err := clitest.Run(t, s, "", "status", "--check"); !errors.Is(err, session.ErrNotRunning) {
+		t.Fatalf("stopped status --check = %v", err)
+	}
+
+	// Pick a free loopback port for the Web UI.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webPort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	hash, err := web.Hash("setup-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Name: "docker-node",
+		Web:  config.Web{Enabled: true, Port: webPort, User: "admin", Password: hash},
+	}
+	clitest.StartNode(t, s, cfg)
+
+	// Wait until the Web UI reconciler binds webPort and ouro status --check passes.
+	var statusOut string
+	for deadline := time.Now().Add(clitest.Patience); ; time.Sleep(20 * time.Millisecond) {
+		out, checkErr := clitest.Run(t, s, "", "status", "--check")
+		if checkErr == nil {
+			statusOut = out
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status --check never passed: %v (%q)", checkErr, out)
+		}
+	}
+	if !strings.Contains(statusOut, "name=docker-node") || !strings.Contains(statusOut, "model=(setup)") {
+		t.Fatalf("setup status --check output = %q", statusOut)
+	}
+
+	// Log in via Web UI, verify pre-setup chat error, sign in to the test
+	// OpenAI-compatible provider, select a model, and verify live chat works.
+	jar, _ := cookiejar.New(nil)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", webPort)
+	client := &http.Client{
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	form := url.Values{"user": {"admin"}, "password": {"setup-password"}}
+	loginReq, _ := http.NewRequest(http.MethodPost, baseURL+"/login", strings.NewReader(form.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginReq.Header.Set("Origin", baseURL)
+	loginResp, err := client.Do(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("POST /login status = %d", loginResp.StatusCode)
+	}
+
+	postJSON := func(path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, baseURL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("X-Ouro-Web", "1")
+		resp, reqErr := client.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+
+	if code, raw := postJSON("/api/send", `{"text":"hi"}`); code != http.StatusConflict || !strings.Contains(raw, "no LLM provider and model are configured yet") {
+		t.Fatalf("pre-setup /api/send = %d %q", code, raw)
+	}
+
+	code, raw := postJSON("/api/login/start", `{"provider":"openai"}`)
+	if code != http.StatusOK {
+		t.Fatalf("/api/login/start = %d %q", code, raw)
+	}
+	var started struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &started); err != nil || started.ID == "" {
+		t.Fatalf("login id = %q (%v)", raw, err)
+	}
+
+	var accessID string
+	for range 20 {
+		code, raw = postJSON("/api/login/step", fmt.Sprintf(`{"id":%q}`, started.ID))
+		if code != http.StatusOK {
+			t.Fatalf("/api/login/step = %d %q", code, raw)
+		}
+		var step struct {
+			Kind   string `json:"kind"`
+			Text   string `json:"text"`
+			Access struct {
+				ID string `json:"id"`
+			} `json:"access"`
+			Question struct {
+				Title string `json:"title"`
+			} `json:"question"`
+		}
+		if err := json.Unmarshal([]byte(raw), &step); err != nil {
+			t.Fatal(err)
+		}
+		switch step.Kind {
+		case "ask":
+			ans := s.BaseURL
+			if strings.Contains(strings.ToLower(step.Question.Title), "key") {
+				ans = openaitest.Key
+			}
+			if c2, r2 := postJSON("/api/login/answer", fmt.Sprintf(`{"id":%q,"answer":%q}`, started.ID, ans)); c2 != http.StatusOK {
+				t.Fatalf("/api/login/answer = %d %q", c2, r2)
+			}
+		case "done":
+			accessID = step.Access.ID
+		case "failed":
+			t.Fatalf("provider login failed: %s", step.Text)
+		}
+		if accessID != "" {
+			break
+		}
+	}
+	if accessID == "" {
+		t.Fatal("provider login did not finish")
+	}
+
+	if code, raw = postJSON("/api/llm", fmt.Sprintf(`{"scope":"owner","access":%q,"model":"gpt-4o-mini"}`, accessID)); code != http.StatusOK {
+		t.Fatalf("/api/llm = %d %q", code, raw)
+	}
+
+	if out, err := clitest.Run(t, s, "", "status", "--check"); err != nil || !strings.Contains(out, "model=gpt-4o-mini") {
+		t.Fatalf("configured status --check = %q, %v", out, err)
+	}
+	if code, raw = postJSON("/api/send", `{"text":"hello after setup"}`); code != http.StatusOK {
+		t.Fatalf("post-setup /api/send = %d %q", code, raw)
+	}
+
+	// Also cover non-web status --check.
+	nonWeb := clitest.Settings(t)
+	clitest.StartNode(t, nonWeb, clitest.NodeConfig(nonWeb))
+	if out, err := clitest.Run(t, nonWeb, "", "status", "--check"); err != nil || !strings.Contains(out, "model=gpt-4o") {
+		t.Fatalf("non-web status --check = %q, %v", out, err)
 	}
 }
