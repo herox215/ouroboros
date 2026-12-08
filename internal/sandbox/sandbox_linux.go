@@ -61,7 +61,7 @@ func available() error {
 		return err
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: bubblewrap does not run here: %v: %s", ErrUnavailable, err, bytes.TrimSpace(out))
+		return fmt.Errorf("%w: bubblewrap does not run here: %v: %s (in an unprivileged container, set %s=%s or allow user namespaces for bubblewrap)", ErrUnavailable, err, bytes.TrimSpace(out), Env, ModeContainer)
 	}
 	return nil
 }

@@ -50,7 +50,7 @@ const Env = "OURO_SANDBOX"
 
 // Nested reports whether this process runs in the sandbox, where no other
 // sandbox can be started.
-func Nested() bool { return os.Getenv(Env) != "" }
+func Nested() bool { return os.Getenv(Env) == nestedValue }
 
 // Stop stops what is left of the group of processes pgid of a command in the
 // sandbox once it ended, and reports whether anything was: what it started
@@ -68,6 +68,13 @@ func Available() error {
 	if Nested() {
 		return fmt.Errorf("%w: this process runs in a sandbox already, and sandboxes do not nest", ErrUnavailable)
 	}
+	mode, err := ResolveMode("")
+	if err != nil {
+		return err
+	}
+	if mode == ModeContainer {
+		return nil
+	}
 	return available()
 }
 
@@ -78,6 +85,7 @@ func Command(ctx context.Context, p Policy, name string, args ...string) (*exec.
 	if err := Available(); err != nil {
 		return nil, err
 	}
+	mode, _ := ResolveMode("")
 	// The sandbox sees a path where it leads.
 	resolved := Policy{ReadOnly: reals(p.ReadOnly), Hidden: reals(p.Hidden), Network: p.Network}
 	for _, w := range p.Writable {
@@ -99,9 +107,14 @@ func Command(ctx context.Context, p Policy, name string, args ...string) (*exec.
 	if err != nil {
 		return nil, err
 	}
-	cmd, err := command(ctx, resolved, path, args)
+	var cmd *exec.Cmd
+	if mode == ModeContainer {
+		cmd, err = containerCommand(ctx, resolved, path, args)
+	} else {
+		cmd, err = command(ctx, resolved, path, args)
+	}
 	if err == nil {
-		cmd.Env = append(os.Environ(), Env+"=1")
+		cmd.Env = append(os.Environ(), Env+"="+nestedValue)
 	}
 	return cmd, err
 }
