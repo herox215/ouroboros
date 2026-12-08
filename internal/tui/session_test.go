@@ -502,9 +502,6 @@ func TestPeerConversations(t *testing.T) {
 	if m.notice != "this is how beta and alpha talked: it is only to read · /new" || !m.noticeErr || len(b.messages()) != 0 {
 		t.Fatalf("notice %q, sent %v", m.notice, b.messages())
 	}
-	if id := m.Current(); id == c.contextID || len(id) != 36 {
-		t.Fatalf("current %q", id)
-	}
 	if cmd := m.watch(c); cmd != nil {
 		t.Fatal("a conversation of a peer is not watched")
 	}

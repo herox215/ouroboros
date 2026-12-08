@@ -58,7 +58,6 @@ const (
 	effortSuffix    = ".effort"
 	modelSuffix     = ".model"
 	directorySuffix = ".directory"
-	goOnSuffix      = ".goon"
 	agentSuffix     = ".agent"
 )
 
@@ -739,19 +738,16 @@ func (a *Archive) Delete(id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE history_sessions SET deleted=1,archived=0,title=NULL,effort=NULL,directory=NULL,agent=NULL,goon=0,size=0 WHERE id=? AND archived=1 AND deleted=0", id)
+	result, err := tx.Exec("UPDATE history_sessions SET deleted=1,archived=0,title=NULL,effort=NULL,directory=NULL,agent=NULL,size=0 WHERE id=? AND archived=1 AND deleted=0", id)
 	if err != nil {
 		return err
 	}
 	n, _ := result.RowsAffected() // SQLite counts the rows of every statement
 	if n == 0 {
 		// Legacy Delete removed sidecars even when no answer existed.
-		if _, err = tx.Exec("UPDATE history_sessions SET deleted=1,title=NULL,effort=NULL,directory=NULL,agent=NULL,goon=0 WHERE id=?", id); err != nil {
+		if _, err = tx.Exec("UPDATE history_sessions SET deleted=1,title=NULL,effort=NULL,directory=NULL,agent=NULL WHERE id=?", id); err != nil {
 			return err
 		}
-	}
-	if _, err = tx.Exec("DELETE FROM history_restarts WHERE session_id=?", id); err != nil {
-		return err
 	}
 	if _, err = tx.Exec("DELETE FROM history_tasks WHERE session_id=?", id); err != nil {
 		return err
@@ -766,41 +762,6 @@ func (a *Archive) Delete(id string) error {
 		return fmt.Errorf("%w: %s", ErrNotArchived, id)
 	}
 	return nil
-}
-
-// GoOn marks the conversation id, as List names it, to go on by itself once
-// ouro started anew, see GoingOn.
-func (a *Archive) GoOn(id string) error { return a.setBeside(id, goOnSuffix, "") }
-
-// GoingOn atomically consumes the owner's restart marks, including marks set
-// before the first archived answer. Peer marks are not consumed here.
-func (a *Archive) GoingOn() ([]string, error) {
-	db, err := a.changeDatabase()
-	if err != nil || db == nil {
-		return nil, err
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	// Acquire the writer lock before selecting marks.
-	if _, err = tx.Exec("UPDATE history_sessions SET goon=goon WHERE 0"); err != nil {
-		return nil, err
-	}
-	// The IDs are separated by spaces, which none of them holds.
-	var marked string
-	if err = tx.QueryRow("SELECT coalesce(group_concat(id,' ' ORDER BY id),'') FROM history_sessions WHERE goon=1 AND deleted=0 AND id LIKE 'owner/%'").Scan(&marked); err != nil {
-		return nil, err
-	}
-	ids := strings.Fields(marked)
-	if _, err = tx.Exec("UPDATE history_sessions SET goon=0 WHERE id LIKE 'owner/%'"); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return ids, nil
 }
 
 // MaxTitle is how long a title SetTitle keeps may be, in bytes.

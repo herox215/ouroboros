@@ -50,7 +50,7 @@ func answering(id string, events []plugin.SessionEvent) bool {
 			active = true
 		case plugin.SessionAsked:
 			active = e.Done
-		case plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled, plugin.SessionRestart, plugin.SessionRestarted:
+		case plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled:
 			active = false
 		}
 	}

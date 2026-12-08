@@ -20,9 +20,6 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && (os.Args[1] == "node" || os.Args[1] == "stubborn") {
 		os.Exit(fakeNode(os.Args[2], os.Args[1] == "stubborn"))
 	}
-	if len(os.Args) == 3 && (os.Args[1] == "bequeath" || os.Args[1] == "heir") {
-		os.Exit(succession(os.Args[2], os.Args[1] == "heir"))
-	}
 	if len(os.Args) == 2 && os.Args[1] == "pgid" {
 		fmt.Printf("spawned\n%d\n", syscall.Getpgrp())
 		os.Exit(0)
@@ -49,38 +46,6 @@ func fakeNode(path string, stubborn bool) int {
 	case <-time.After(30 * time.Second):
 	}
 	return 0
-}
-
-// succession holds path, and hands it on to the heir that this process is
-// replaced by: the heir holds it as the node on port 41338 until it is
-// asked to stop.
-func succession(path string, heir bool) int {
-	port := 41337
-	if heir {
-		port = 41338
-	}
-	lease, err := Hold(path, port)
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	if heir {
-		term := make(chan os.Signal, 1)
-		signal.Notify(term, syscall.SIGTERM)
-		defer lease.Release()
-		select {
-		case <-term:
-		case <-time.After(30 * time.Second):
-		}
-		return 0
-	}
-	env, err := lease.Bequeath()
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	fmt.Println(syscall.Exec(os.Args[0], []string{os.Args[0], "heir", path}, append(os.Environ(), env)))
-	return 1
 }
 
 func pidFile(t *testing.T) string {
@@ -529,145 +494,5 @@ func TestStopStubbornNode(t *testing.T) {
 	defer syscall.Kill(p.PID, syscall.SIGKILL)
 	if stopped, err := Stop(s.PIDFile, 200*time.Millisecond); !stopped || err == nil || !strings.Contains(err.Error(), "did not stop in time") {
 		t.Fatalf("Stop = %v, %v", stopped, err)
-	}
-}
-
-// A node hands its PID file on to the program it is replaced by with exec:
-// the lock is held all the time, and the heir records itself in the file.
-func TestBequeathAcrossExec(t *testing.T) {
-	path := pidFile(t)
-	cmd := exec.Command(os.Args[0], "bequeath", path)
-	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stdout = out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer cmd.Wait()
-	defer cmd.Process.Kill()
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
-		if p, ok := Running(path); ok && p.Port == 41338 {
-			if p.PID != cmd.Process.Pid {
-				t.Fatalf("the heir is %d, not %d", p.PID, cmd.Process.Pid)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			said, _ := os.ReadFile(out.Name())
-			t.Fatalf("the heir does not hold the file: %s", said)
-		}
-	}
-	// Nobody else gets the file in the meantime.
-	if _, err := Hold(path, 1); !errors.Is(err, ErrRunning) {
-		t.Fatalf("got %v", err)
-	}
-	if stopped, err := Stop(path, patience); !stopped || err != nil {
-		t.Fatalf("stop: %v, %v", stopped, err)
-	}
-}
-
-// In the process that takes over, the lease is the one handed on: the file is
-// the node's, and its process and port are recorded anew.
-func TestHoldInherits(t *testing.T) {
-	path := pidFile(t)
-	lease, err := Hold(path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := lease.Bequeath()
-	k, v, _ := strings.Cut(env, "=")
-	if err != nil || k != InheritEnv {
-		t.Fatalf("bequeathed %q, %v", env, err)
-	}
-	t.Setenv(k, v)
-	heir, err := Hold(path, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := os.LookupEnv(InheritEnv); ok {
-		t.Fatal("a process started later should not be handed the file")
-	}
-	if p, ok := Running(path); !ok || p.Port != 2 || p.PID != os.Getpid() {
-		t.Fatalf("running %+v, %v", p, ok)
-	}
-	heir.Release()
-	if _, ok := Running(path); ok {
-		t.Fatal("released")
-	}
-}
-
-// What is not handed on as a PID file of a node is left alone, and the file
-// is held as usual: here it is held by another file already.
-func TestHoldDoesNotInheritWhatIsNone(t *testing.T) {
-	path := pidFile(t)
-	lease, err := Hold(path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lease.Release()
-	other, err := os.Create(filepath.Join(t.TempDir(), "other"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-	unlocked, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlocked.Close()
-	// What is handed on is the new node's: it may close it.
-	handed, err := syscall.Dup(int(unlocked.Fd()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, v := range map[string]string{
-		"no number":                       "x",
-		"no descriptor":                   "-1",
-		"another file":                    fmt.Sprint(other.Fd()),
-		"the file, open without its lock": fmt.Sprint(handed),
-	} {
-		t.Setenv(InheritEnv, v)
-		if _, err := Hold(path, 2); !errors.Is(err, ErrRunning) {
-			t.Errorf("%s: got %v", name, err)
-		}
-	}
-	if _, err := other.Stat(); err != nil {
-		t.Fatalf("another file should be left alone: %v", err)
-	}
-}
-
-// A lease that cannot be handed on, or a file handed on that cannot be
-// written, says so.
-func TestSuccessionFails(t *testing.T) {
-	path := pidFile(t)
-	lease, err := Hold(path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := errors.New("too many open files")
-	dup = func(int) (int, error) { return 0, refused }
-	_, err = lease.Bequeath()
-	dup = syscall.Dup
-	if !errors.Is(err, refused) {
-		t.Fatalf("got %v", err)
-	}
-	if _, ok := Running(path); ok {
-		t.Fatal("a lease that is not handed on is given up")
-	}
-
-	lease, err = Hold(path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, _ := lease.Bequeath()
-	_, v, _ := strings.Cut(env, "=")
-	t.Setenv(InheritEnv, v)
-	full := errors.New("full")
-	truncate = func(*os.File, int64) error { return full }
-	defer func() { truncate = (*os.File).Truncate }()
-	if _, err := Hold(path, 2); !errors.Is(err, full) {
-		t.Fatalf("got %v", err)
 	}
 }

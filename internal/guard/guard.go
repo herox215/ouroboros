@@ -7,9 +7,7 @@
 // Three things limit a tool, and the first that speaks wins:
 //
 //  1. The core, fixed here: the secrets of the node are neither read nor
-//     changed, and neither the state of the node nor the Go it is built with
-//     is changed. The source of ouroboros is not kept: the agent may change
-//     all of it, and rebuild builds what it changed.
+//     changed, and the state of the node is never changed.
 //  2. "protected" in the configuration: paths no tool touches for anybody.
 //  3. "allow" and "deny" of the tool for the kind of conversation it runs in.
 package guard
@@ -94,9 +92,6 @@ type Guard struct {
 	Secrets []string
 	// Protected returns "protected" of the configuration as it is now.
 	Protected func() ([]string, error)
-	// Toolchain returns the paths of the Go that builds ouro, which are
-	// read and never changed, each with everything below it. May be nil.
-	Toolchain func() []string
 	// ProtectedBases returns managed base repository checkouts that tools may
 	// read (or use via sibling git worktrees) but never write or delete inside.
 	// May be nil.
@@ -111,7 +106,6 @@ type Checker struct {
 	sockets        string // "" for none
 	userHome       string // "" if it is not known
 	secrets        []secret
-	toolchain      []string
 	protectedBases []string
 	protected      []rule
 	allow          []rule
@@ -169,18 +163,6 @@ func (g *Guard) Checker(a Access) (*Checker, error) {
 		}
 		info, _ := os.Stat(real)
 		c.secrets = append(c.secrets, secret{real, info})
-	}
-	if g.Toolchain != nil {
-		for _, path := range g.Toolchain() {
-			// A link counts as itself, and as where it leads. A path that
-			// leads nowhere, like one below a file, cannot be written
-			// either: it is asked again with the next call.
-			for _, follow := range []bool{false, true} {
-				if real, err := resolve(path, follow); err == nil {
-					c.toolchain = append(c.toolchain, real)
-				}
-			}
-		}
 	}
 	if g.ProtectedBases != nil {
 		for _, path := range g.ProtectedBases() {
@@ -258,9 +240,6 @@ func (g *Guard) Box(a Access, network bool) (sandbox.Policy, error) {
 	p.ReadOnly = []string{g.Home}
 	if g.Sockets != "" {
 		p.ReadOnly = append(p.ReadOnly, g.Sockets)
-	}
-	if g.Toolchain != nil {
-		p.ReadOnly = append(p.ReadOnly, g.Toolchain()...)
 	}
 	if g.ProtectedBases != nil {
 		p.ReadOnly = append(p.ReadOnly, g.ProtectedBases()...)
@@ -344,11 +323,6 @@ func (c *Checker) refuses(op Op, real string) string {
 		return "it holds the sockets the nodes are reached through: no tool changes it"
 	}
 	if op != Read {
-		for _, t := range c.toolchain {
-			if near(real, t) {
-				return "it is part of the Go that rebuild builds ouroboros with, which no tool changes"
-			}
-		}
 		for _, base := range c.protectedBases {
 			if near(real, base) {
 				return "it is inside a managed base repository checkout, which no tool modifies directly"

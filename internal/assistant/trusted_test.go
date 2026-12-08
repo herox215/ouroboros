@@ -56,33 +56,30 @@ func TestTrustedToolsForOnePeerAlone(t *testing.T) {
 }
 
 // A peer with a list of its own in tools.peers is answered by an agent with
-// those tools, which knows it may build ouro when rebuild is among them; the
-// other peers are answered as before.
+// those tools; the other peers are answered as before.
 func TestPeerWithAListOfItsOwn(t *testing.T) {
 	luna := identity.Generate()
 	cfg := config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me", PrivateKey: identity.Generate().Private()}
-	cfg.Tools = &config.Tools{A2A: config.Named(toolListPeers), Peers: map[string][]config.Entry{luna.ID(): config.Named(toolListPeers, ToolRebuild)}}
-	rebuild := agent.NewTool(ToolRebuild, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	rebuild.Trusted = true
-	b := Builder{LLM: overHTTP, Source: "/src", Tools: func() []agent.Tool { return append(PeerTools(nil, func() string { return "" }), rebuild) }}
+	cfg.Tools = &config.Tools{A2A: config.Named(toolListPeers), Peers: map[string][]config.Entry{luna.ID(): config.Named(toolListPeers, ToolBash)}}
+	bash := agent.NewTool(ToolBash, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
+	bash.Trusted = true
+	b := Builder{LLM: overHTTP, Tools: func() []agent.Tool { return append(PeerTools(nil, func() string { return "" }), bash) }}
 	peers := b.Peers(func() (config.Config, error) { return cfg, nil }, discard)
 	if err := peers.Ready(); err != nil {
 		t.Fatal(err)
 	}
-	source := " Your source, the checkout " + ToolRebuild + " builds, is /src."
-	if got, err := peers.Respond(from(luna.Public()), "c", "?system"); err != nil || !strings.Contains(got, buildHint+source) {
+	if got, err := peers.Respond(from(luna.Public()), "c", "?system"); err != nil || !strings.Contains(got, toolsHint) {
 		t.Fatalf("the peer with a list of its own: %q, %v", got, err)
 	}
-	if got, err := peers.Respond(from(identity.Generate().Public()), "c", "?system"); err != nil || strings.Contains(got, buildHint) {
+	if got, err := peers.Respond(from(identity.Generate().Public()), "c", "?system"); err != nil || !strings.Contains(got, toolsHint) {
 		t.Fatalf("another peer: %q, %v", got, err)
 	}
-	b.Source = ""
 	bot, err := b.ForPeer(cfg, luna.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := bot.Respond(context.Background(), "c", "?system"); err != nil || !strings.Contains(got, buildHint) || strings.Contains(got, "Your source") {
-		t.Fatalf("without a known source: %q, %v", got, err)
+	if _, specs := bot.Prompt(); len(specs) != 2 {
+		t.Fatalf("peer tools: %d", len(specs))
 	}
 
 	// A list that is no list of tools, or of no node, is an error of the

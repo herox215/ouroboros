@@ -9,7 +9,7 @@ import (
 )
 
 func TestHeadlessAndSandboxConfig(t *testing.T) {
-	if got := HeadlessPluginsOff(); !slices.Equal(got, []string{"browser", "computer", "desktop", "update"}) {
+	if got := HeadlessPluginsOff(); !slices.Equal(got, []string{"browser", "computer", "desktop"}) {
 		t.Fatalf("HeadlessPluginsOff = %v", got)
 	}
 	var empty Config

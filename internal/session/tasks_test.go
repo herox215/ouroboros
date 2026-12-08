@@ -268,41 +268,37 @@ func TestReplayedTask(t *testing.T) {
 	}
 }
 
-// A task keeps the node from the build its answer asked for until it ended,
-// as an answer on its way does.
-func TestTaskKeepsTheNodeFromItsBuild(t *testing.T) {
+// A task keeps the node running until it ends, as an answer on its way does.
+func TestTaskKeepsTheNodeRunning(t *testing.T) {
 	gate := make(chan struct{})
 	task := waiting("look around", gate, "found it", nil)
+	started := false
 	s := service(t, &fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
-		if _, err := assistant.TasksOf(ctx).Start([]assistant.Task{task}); err != nil {
-			return "", err
+		if !started {
+			started = true
+			if _, err := assistant.TasksOf(ctx).Start([]assistant.Task{task}); err != nil {
+				return "", err
+			}
+			return "started", nil
 		}
-		AskRestart(ctx, "/new/ouro")
-		return "started", nil
+		return "reported", nil
 	}})
-	replaced := make(chan string, 2)
-	s.Attach(nil, func(exe string) { replaced <- exe })
+	stops := make(chan struct{}, 2)
+	s.Attach(func() { stops <- struct{}{} })
 	ctx := context.Background()
 	_, live, _ := s.Watch(ctx, "s1")
 	if err := s.Ask(ctx, "s1", "start"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, live, Restart)
-	s.List(ctx) // the end of the answer is over once its lock is free
-	select {
-	case exe := <-replaced:
-		t.Fatalf("replaced by %s while a task runs", exe)
-	default:
+	until(t, live, Answer)
+	if s.Releases() {
+		t.Fatal("stopped while a task runs")
+	}
+	if err := s.Cancel(ctx, "s1"); err != nil {
+		t.Fatal(err)
 	}
 	close(gate)
-	select {
-	case exe := <-replaced:
-		if exe != "/new/ouro" {
-			t.Fatalf("replaced by %q", exe)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("not replaced once the task ended")
-	}
+	awaitStop(t, stops)
 }
 
 func TestDelegatingReserve(t *testing.T) {

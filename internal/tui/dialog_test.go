@@ -13,7 +13,7 @@ import (
 // /effort and /model open a dialog in the middle of the chat: the chat stays
 // behind it, faded, and the window keeps its size.
 func TestDialogLiesOverTheChat(t *testing.T) {
-	for _, open := range []string{"/effort", "/model", "/suggestions"} {
+	for _, open := range []string{"/effort", "/model", "/mode"} {
 		m, b := newModel(t)
 		m.Update(tea.WindowSizeMsg{Width: 200, Height: 30}) // the conversation goes on beside the dialog
 		b.offers = []Models{local("gpt-4o", "gpt-4o-mini")}

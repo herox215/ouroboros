@@ -228,7 +228,6 @@ func TestSettingsChange(t *testing.T) {
 	}{
 		{agentsSection, "Context provider", "compact", Setting{Kind: plugin.SetContextProvider, Value: "compact"}},
 		{agentsSection, "Context provider", "none", Setting{Kind: plugin.SetContextProvider}},
-		{agentsSection, "Changes of ouro", "build", Setting{Kind: plugin.SetImproves, On: true}},
 		{pluginsSection, "history", "turn off", Setting{Kind: plugin.SetPlugin, Name: "history"}},
 		{pluginsSection, "tailscale", "turn on", Setting{Kind: plugin.SetPlugin, Name: "tailscale", On: true}},
 		{pluginsSection, "old", "forget", Setting{Kind: plugin.SetPlugin, Name: "old", On: true}},
@@ -250,18 +249,14 @@ func TestSettingsChange(t *testing.T) {
 	}
 
 	s := someSettings()
-	s.ProtectedDefault, s.Improves = false, true
+	s.ProtectedDefault = false
 	s.Tools[ForPeersIndex()].All = true
 	b.settings = s
 	deliver(m, m.config.reload(m))
-	if r := value(t, m, agentsSection, "Changes of ouro"); r.value != "builds them, the default" {
-		t.Errorf("changes of ouro: %q", r.value)
-	}
 	for _, tt := range []struct {
 		section, label, action string
 		want                   Setting
 	}{
-		{agentsSection, "Changes of ouro", "propose", Setting{Kind: plugin.SetImproves}},
 		{peersSection, "All tools", "turn off", Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers}},
 		{protectedSection, "The default", "use it", Setting{Kind: plugin.SetProtected, On: true}},
 	} {
@@ -371,7 +366,7 @@ func TestSettingsKeys(t *testing.T) {
 	for range len(m.config.shown(m)) - 1 {
 		press(m, "down")
 	}
-	if m.config.sel != len(m.config.shown(m))-1 || len(m.config.shown(m)) != 14 {
+	if m.config.sel != len(m.config.shown(m))-1 || len(m.config.shown(m)) != 13 {
 		t.Errorf("below the last: %d of %d", m.config.sel, len(m.config.shown(m)))
 	}
 	pick(t, m, agentsSection, "Context provider", "none")
@@ -386,7 +381,7 @@ func TestSettingsKeys(t *testing.T) {
 		t.Errorf("another line starts at its first action: %d", m.choice)
 	}
 	view := ansi.Strip(m.View().Content)
-	if !strings.Contains(view, "› Changes of ouro") || !strings.Contains(view, "[build]") {
+	if !strings.Contains(view, "› Sessions the thread continu…") || !strings.Contains(view, "[change]") {
 		t.Errorf("selected:\n%s", view)
 	}
 

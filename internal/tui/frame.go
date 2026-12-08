@@ -117,7 +117,7 @@ func (m *Model) composerRows() int { return max(1, m.input.Height()) }
 // status, the line above the composer, what is asked or offered above it,
 // the composer, the line of the actions and what waits for a decision.
 func (m *Model) bottomRows() int {
-	rows := 3 + m.composerRows() + m.pendingRows()
+	rows := 3 + m.composerRows()
 	if panel := m.panelLines(); len(panel) > 0 {
 		rows += len(panel) + 1
 	}
@@ -223,9 +223,6 @@ func (m *Model) headerLines(w int) []string {
 	}
 	if m.status.Yolo {
 		marks = append(marks, boldStyle.Foreground(ui.background).Background(accent).Render(" YOLO MODE "))
-	}
-	if m.status.Cyberpsycho {
-		marks = append(marks, m.cyberMark())
 	}
 	head := spread(boldStyle.Foreground(muted).Render(eyebrow), strings.Join(marks, "  "), w)
 	back := ""
@@ -374,9 +371,6 @@ func (m *Model) bottomLines(w int) []string {
 		hint = "" // a dialog says its keys below itself
 	}
 	lines = append(lines, spread(m.chatTitle(), hint, w))
-	if m.pendingRows() > 0 {
-		lines = append(lines, m.suggestionRequests.pendingView(m, w))
-	}
 	return lines
 }
 
@@ -453,7 +447,7 @@ func (m *Model) composerLines(w int) []string {
 // panelHeight reserves the composer, controls and one history row before
 // assigning space to questions and command suggestions.
 func (m *Model) panelHeight() int {
-	available := m.height - m.headerHeight() - (3 + m.composerRows() + m.pendingRows()) - 2
+	available := m.height - m.headerHeight() - (3 + m.composerRows()) - 2
 	return max(0, available)
 }
 
@@ -630,8 +624,7 @@ func (m *Model) sidebarLayout(inner, h int) (rows []sideRow, top int) {
 	if art, ok := m.threadArt(inner); ok { // its rows and the one below it, unstyled: only their number counts
 		top += len(art) + 1
 	}
-	// The list starts at the top now: it takes the room down to the row
-	// above the last, which the integrity of cyberpsycho mode may hold.
+	// The list starts at the top and takes the room down to the row above the last.
 	most := max(2, h-1-top)
 	if len(rows) > most {
 		at := slices.IndexFunc(rows, func(r sideRow) bool { return r.c == m.chat })
@@ -670,11 +663,6 @@ func (m *Model) sidebarView(w, h int) string {
 		if y := top + i; y < h-1 {
 			lines[y] = pad(margin+r.text, w)
 		}
-	}
-	// In cyberpsycho mode the last row, below the sessions, holds the
-	// integrity of the node: the reading of the last run of the tests.
-	if mark := m.healthMark(); mark != "" && h >= 1 {
-		lines[h-1] = pad(margin+mark, w)
 	}
 	return strings.Join(lines, "\n")
 }

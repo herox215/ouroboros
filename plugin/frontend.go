@@ -56,25 +56,6 @@ func FrontEndFor(ctx *Context, term *Console) (FrontEnd, error) {
 	return all[0], nil
 }
 
-// WithRestart returns ctx in which a tool can ask for ouro to start anew:
-// restart is told the binary to start, see Restart. The node hands such a ctx
-// to the answers of the sessions of the owner.
-func WithRestart(ctx context.Context, restart func(exe string)) context.Context {
-	return session.WithRestart(ctx, restart)
-}
-
-// Restart asks the node that holds the conversation of ctx to start exe in
-// its place once the answer is given, and to go on with the conversation
-// there: the node hands over its sessions, and a front end that shows one
-// starts anew as well. It reports false if nobody does that, like for a peer.
-func Restart(ctx context.Context, exe string) bool { return session.AskRestart(ctx, exe) }
-
-// GoOn asks the node that holds the conversation of ctx to go on with it by
-// itself once it started anew from the build Restart asked for: the agent is
-// told to go on, as if the owner said so. It reports false if nobody does
-// that, like for a peer, whose next message goes on with it.
-func GoOn(ctx context.Context) bool { return session.AskGoOn(ctx) }
-
 // TellJobs tells the owner which commands a tool runs in the background for
 // the answer of ctx, with N, Command and Since of each, and stop, which
 // stops the job n and reports whether it ran: see SessionJobs and
@@ -82,11 +63,6 @@ func GoOn(ctx context.Context) bool { return session.AskGoOn(ctx) }
 func TellJobs(ctx context.Context, running []Job, stop func(n int) bool) bool {
 	return session.TellJobs(ctx, running, stop)
 }
-
-// WithGoOn returns ctx in which a tool can ask the conversation to go on by
-// itself in the new build: goOn is called, see GoOn. The node hands such a
-// ctx to the answers of the sessions of the owner.
-func WithGoOn(ctx context.Context, goOn func()) context.Context { return session.WithGoOn(ctx, goOn) }
 
 // Restarting is the error a command ends with whose process is to be
 // started anew, like a front end or a node that is replaced by a new build:
@@ -209,8 +185,6 @@ const (
 	SessionAnswer    = session.Answer    // the answer
 	SessionFailed    = session.Failed    // an answer that failed
 	SessionCanceled  = session.Canceled  // an answer that was stopped
-	SessionRestart   = session.Restart   // ouro starts anew from a new build, the binary in Text
-	SessionRestarted = session.Restarted // durable completion in the triggering session; deduplicate by PresentationID
 	SessionTitle     = session.Title     // the session is named for its topic, in Text
 	SessionDirectory = session.Directory // the project directory of the session, or empty for the profile workspace
 	SessionEffort    = session.Effort    // how much the model thinks in the session, in Text
@@ -222,9 +196,6 @@ const (
 	// does, it is thinking as far as the owner is shown. Own tells that the
 	// thread itself answers, not only the sessions it handed messages to.
 	SessionWorking = session.Working
-	// SessionSuggestion is what the review of an answer proposes to change
-	// of ouro, in Text, after the answer ended. It changes nothing.
-	SessionSuggestion = session.Suggestion
 	// SessionRemembered is a memory the review of an answer kept, after
 	// the answer ended: its key and what it says in Text, and in Args what
 	// Owner.UndoRemembered takes back.
@@ -244,8 +215,6 @@ const (
 var (
 	// ErrBusy means that an answer is on its way in the session already.
 	ErrBusy = session.ErrBusy
-	// ErrRestarting means the node is starting anew with a new build.
-	ErrRestarting = session.ErrRestarting
 	// ErrSessionStopped means the node that holds the sessions is stopping.
 	// ErrStopped instead describes an agent-to-agent channel closing.
 	ErrSessionStopped = session.ErrStopped

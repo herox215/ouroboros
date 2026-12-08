@@ -357,7 +357,7 @@ func TestReadTasksFails(t *testing.T) {
 // Restarted tasks that cannot be taken stay where they are.
 func TestRestartedTasksFails(t *testing.T) {
 	for name, sql := range map[string]string{
-		"lock":   "ALTER TABLE history_sessions DROP COLUMN goon",
+		"lock":   "ALTER TABLE history_sessions DROP COLUMN answering",
 		"select": "ALTER TABLE history_tasks DROP COLUMN process_id",
 		"scan":   badNumber,
 		"rows":   failingRows,

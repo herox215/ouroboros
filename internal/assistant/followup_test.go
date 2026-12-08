@@ -10,10 +10,12 @@ import (
 // A short message soon after an answer has that answer reviewed, with what
 // the owner wrote, also when the answer had no signals of its own.
 func TestFollowUpIsReviewed(t *testing.T) {
-	llm := &reviewLLM{reply: "CHANGE: do what you say."}
+	store := memories(t)
+	llm := &reviewLLM{reply: "REMEMBER: general | follow: finish the task."}
 	a, log := recorded(t, ownerConfig(), llm)
-	got := make(chan string, 2)
-	ctx := WithReview(context.Background(), func(text string) { got <- text })
+	a.builder = a.builder.WithMemories(opened(store))
+	got := make(chan Remembered, 2)
+	ctx := WithRemembered(context.Background(), func(r Remembered) { got <- r })
 	if _, err := a.Ask(ctx, "c", "build the page", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -21,9 +23,9 @@ func TestFollowUpIsReviewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case text := <-got:
-		if text != "do what you say." {
-			t.Fatalf("suggested %q", text)
+	case r := <-got:
+		if r.Memory.Content != "finish the task." {
+			t.Fatalf("remembered %+v", r)
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("not reviewed:\n%s", strings.Join(log.take(), "\n"))
@@ -77,10 +79,6 @@ func TestWhatFollowsUp(t *testing.T) {
 	a.keep("c", last)
 	if _, _, ok := a.followed("c", " \n", now); ok {
 		t.Error("an empty message follows up")
-	}
-	a.keep("c", answered{at: now, task: true})
-	if _, _, ok := a.followed("c", "?", now); ok {
-		t.Error("a message after a suggestion taken follows up")
 	}
 	a.keep("c", last)
 	a.forget("c")

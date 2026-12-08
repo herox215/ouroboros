@@ -22,9 +22,6 @@ func Use(t *testing.T, use func(m *tui.Model) error) {
 	t.Cleanup(func() { show = old })
 }
 
-// ResumeEnv says what the UI of a new process goes on from.
-const ResumeEnv = resumeEnv
-
 // Show runs m on the terminal as the plugin does.
 func Show(ctx context.Context, m *tui.Model) error { return show(ctx, m) }
 

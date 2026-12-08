@@ -34,8 +34,8 @@ Ouroboros initializes `/data/config.json` without an interactive TTY:
     is stripped before Argon2id hashing), e.g. `/run/secrets/ouro_web_password`.
   - `OURO_WEB_PASSWORD_HASH` — Precomputed `argon2id$v=19$...` PHC hash, validated
     before saving.
-- **Headless plugin defaults:** On a fresh container start, desktop-only and
-  self-update plugins (`browser`, `computer`, `desktop`, `update`) are disabled by
+- **Headless plugin defaults:** On a fresh container start, desktop-only
+  plugins (`browser`, `computer`, `desktop`) are disabled by
   default in `config.json`, while `gui` (Web UI), `board`, `schedule`, `memory`,
   `mcp`, `files`, and `shell` remain active.
 - **Restart persistence:** Once `/data/config.json` is servable, subsequent

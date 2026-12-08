@@ -37,10 +37,9 @@ const MaxDelegates = 4
 // a2a.Origin, so the rules for the owner's tools hold for it, its workspace
 // and its paths. What it gets of the owner's tools leaves out what is not
 // for it: asking the owner and changing the configuration (the tools for
-// the owner alone, delegate among them, so that a helper hands nothing on),
-// the peers, whose budget of messages is that of one answer, and building
-// ouro anew.
-var notForHelpers = []string{toolListPeers, toolAskPeer, toolFindPeer, toolAnswer, toolTellPeer, toolAskBack, ToolRebuild, ToolTaskStop, ToolTaskTell}
+// the owner alone, delegate among them, so that a helper hands nothing on)
+// and the peers, whose budget of messages is that of one answer.
+var notForHelpers = []string{toolListPeers, toolAskPeer, toolFindPeer, toolAnswer, toolTellPeer, toolAskBack, ToolTaskStop, ToolTaskTell}
 
 // helperPrompt is what a helper is: %q is the name of the agent it is, and
 // %s who gave it the task, see gaveBy. The rest of helperRules follows.

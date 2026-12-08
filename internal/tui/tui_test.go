@@ -101,12 +101,6 @@ type fakeBackend struct {
 	setup        *fakeSetup // what it opens; one that knows the fake endpoint if nil
 	contents     []Message  // what the context of every conversation is
 
-	trust     Contacts
-	accepted  []string
-	rejected  []string
-	acceptErr error
-	rejectErr error
-
 	// offers are what the accesses answer with, for /model; modelsErr is
 	// why not. set are the models the owner saved, each as "access model",
 	// and switched says that saving one switches the access.
@@ -168,13 +162,6 @@ func (f *fakeBackend) ChangeMCP(_ context.Context, change plugin.MCPChange) (str
 func (f *fakeBackend) Status() (Status, error) { return f.status, f.fail["status"] }
 func (f *fakeBackend) Start() error            { f.started++; return f.fail["start"] }
 func (f *fakeBackend) Stop() error             { f.stopped++; return f.fail["stop"] }
-func (f *fakeBackend) Contacts() (Contacts, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	trust := f.trust
-	trust.Suggestions = slices.Clone(trust.Suggestions)
-	return trust, f.fail["contacts"]
-}
 func (f *fakeBackend) Setup() (Setup, error) {
 	f.setups++
 	if err := f.fail["setup"]; err != nil {
@@ -362,27 +349,9 @@ func (f *fakeBackend) Read(ctx context.Context, id string) ([]Event, error) {
 func (f *fakeBackend) Contents(context.Context, string) ([]Message, error) {
 	return f.contents, f.fail["contents"]
 }
-func (f *fakeBackend) TakeSuggestion(id string) (plugin.Suggestion, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.accepted = append(f.accepted, "suggestion "+id)
-	for i, s := range f.trust.Suggestions {
-		if s.ID == id {
-			if f.acceptErr == nil {
-				f.trust.Suggestions = slices.Delete(slices.Clone(f.trust.Suggestions), i, i+1)
-			}
-			return s, f.acceptErr
-		}
-	}
-	return plugin.Suggestion{}, plugin.ErrNoSuggestion
-}
 func (f *fakeBackend) UndoRemembered(args json.RawMessage) error {
 	f.undone = append(f.undone, string(args))
 	return f.fail["undo"]
-}
-func (f *fakeBackend) DropSuggestion(id string) error {
-	f.rejected = append(f.rejected, "suggestion "+id)
-	return f.rejectErr
 }
 func (f *fakeBackend) Models(ctx context.Context) ([]Models, error) { return f.offers, f.modelsErr }
 func (f *fakeBackend) Fallbacks() ([]Fallback, error)               { return f.fallbacks, f.fail["fallbacks"] }
@@ -886,7 +855,7 @@ func TestChatShowsEveryCallOfTheLoop(t *testing.T) {
 
 	// Another UI that shows the session gets what happened in it.
 	other := newModelOn(t, b)
-	other.Resume(m.Current())
+	other.chat = other.conversation(m.chat.contextID)
 	drive(t, other, other.watch(other.chat), func() bool { return len(other.chat.entries) == len(want) })
 	if !sameEntries(other.chat.entries, want) {
 		t.Fatalf("the other UI shows %+v", other.chat.entries)
@@ -1065,11 +1034,11 @@ func TestCancelStopsTheAnswer(t *testing.T) {
 func TestQuitLeavesTheAnswerGoingOn(t *testing.T) {
 	ctrlC := tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl})
 	for name, quit := range map[string]func(*Model) tea.Cmd{
-		"/quit":                 func(m *Model) tea.Cmd { return run(m, "/quit") },
-		"ctrl+c":                func(m *Model) tea.Cmd { _, cmd := m.Update(ctrlC); return cmd },
-		"ctrl+c on suggestions": func(m *Model) tea.Cmd { run(m, "/suggestions"); _, cmd := m.Update(ctrlC); return cmd },
-		"ctrl+c on the help":    func(m *Model) tea.Cmd { run(m, "/help"); _, cmd := m.Update(ctrlC); return cmd },
-		"ctrl+c on the splash":  func(m *Model) tea.Cmd { m.splash.show = true; _, cmd := m.Update(ctrlC); return cmd },
+		"/quit":                func(m *Model) tea.Cmd { return run(m, "/quit") },
+		"ctrl+c":               func(m *Model) tea.Cmd { _, cmd := m.Update(ctrlC); return cmd },
+		"ctrl+c on mode":       func(m *Model) tea.Cmd { run(m, "/mode"); _, cmd := m.Update(ctrlC); return cmd },
+		"ctrl+c on the help":   func(m *Model) tea.Cmd { run(m, "/help"); _, cmd := m.Update(ctrlC); return cmd },
+		"ctrl+c on the splash": func(m *Model) tea.Cmd { m.splash.show = true; _, cmd := m.Update(ctrlC); return cmd },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, b := newModel(t)
@@ -1153,37 +1122,6 @@ func TestOpeningTheUIStartsTheNode(t *testing.T) {
 	}
 }
 
-func TestRestartGoesOnInAnotherUI(t *testing.T) {
-	m, b := newModel(t)
-	answered(t, m, say(t, m, "ping"))
-	if _, ok := m.Restarts(); ok {
-		t.Fatal("no tool asked for a restart")
-	}
-	b.sessions.Attach(nil, func(string) {}) // a node that can take its own place
-	b.ask = func(ctx context.Context, _ func(Step), _ func(string)) (string, error) {
-		plugin.Restart(ctx, "/new/ouro")
-		return "built and installed", nil
-	}
-	drive(t, m, say(t, m, "rebuild"), func() bool { _, ok := m.Restarts(); return ok })
-	if exe, _ := m.Restarts(); exe != "/new/ouro" {
-		t.Fatalf("the UI should quit to start anew from /new/ouro, not %q", exe)
-	}
-
-	other := newModelOn(t, b)
-	other.splash.show = true
-	other.Resume(m.Current())
-	drive(t, other, other.watch(other.chat), func() bool { return len(other.chat.entries) == len(m.chat.entries) })
-	if other.splash.show || !sameEntries(other.chat.entries, m.chat.entries) || other.Current() != m.Current() {
-		t.Fatalf("resumed %+v, want %+v", other.chat, m.chat)
-	}
-	if view := ansi.Strip(other.View().Content); !strings.Contains(view, "built and installed") || !strings.Contains(view, "restarted with the new build") {
-		t.Fatalf("the resumed chat should be shown:\n%s", view)
-	}
-	if _, ok := other.Restarts(); ok {
-		t.Fatal("a restart that happened before does not make the UI quit")
-	}
-}
-
 // The empty chat follows the current node name.
 func TestEmptyChatFollowsTheName(t *testing.T) {
 	m, b := newModel(t)
@@ -1219,35 +1157,5 @@ func TestTheCallAnEndStartedAs(t *testing.T) {
 		if got := e.started(done); got != want {
 			t.Errorf("%q started as call %d, not %d", done, got, want)
 		}
-	}
-}
-
-// The line below the footer comes at once: the chat takes one row less for
-// it the moment a suggestion waits.
-func TestPendingLineResizesTheChatAtOnce(t *testing.T) {
-	m, b := newModel(t)
-	before := m.history.Height()
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: "a change"}}}
-	m.Update(m.loadContacts())
-	if m.pendingRows() != 1 || m.history.Height() != before-1 {
-		t.Fatalf("%d rows wait, the history has %d of %d", m.pendingRows(), m.history.Height(), before)
-	}
-}
-
-// What is decided of an entry stays decided when the same entry is selected
-// again, as it is when what waits comes anew.
-func TestChoiceStaysWhenTheSameEntryIsSelected(t *testing.T) {
-	m, b := newModel(t)
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: "first change"}}}
-	m.Update(m.loadContacts())
-	run(m, "/suggestions")
-	press(m, "right")
-	if m.choice != reject {
-		t.Fatalf("the first change is chosen %v", m.choice)
-	}
-	b.trust.Suggestions = append(b.trust.Suggestions, plugin.Suggestion{ID: "s2", Text: "second change"})
-	m.Update(m.loadContacts())
-	if m.suggestionRequests.sel != 0 || m.choice != reject {
-		t.Fatalf("selected %d, chosen %v", m.suggestionRequests.sel, m.choice)
 	}
 }

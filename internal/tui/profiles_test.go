@@ -56,8 +56,8 @@ func TestProfileSwitchKeepsDraftAndRoutesLateEvents(t *testing.T) {
 	if terra.input.Value() != "Terra draftx" {
 		t.Fatalf("typed %q", terra.input.Value())
 	}
-	if root.Current() != terra.Current() || root.Profile() != "aaa111" {
-		t.Fatalf("the UI shows %s of %s", root.Current(), root.Profile())
+	if root.Profile() != "aaa111" {
+		t.Fatalf("the UI shows %s", root.Profile())
 	}
 }
 
@@ -155,25 +155,17 @@ func TestTaggedCommands(t *testing.T) {
 	}
 }
 
-// The UI selects the profile it goes on with, and hands it on with a new
-// build; the UI of one profile has none to name.
-func TestProfilesAcrossARestart(t *testing.T) {
+// The UI selects a profile by ID and closes all profiles on exit; the UI of
+// one profile has none to name.
+func TestSelectAndCloseProfiles(t *testing.T) {
 	root, terra, luna, _ := profiles(t)
-	if exe, ok := root.Restarts(); ok || exe != "" {
-		t.Fatal("nobody asked for a new build")
-	}
 	root.SelectProfile("bbb222")
-	root.Resume("s1")
-	if root.profiles.shown != 1 || luna.Current() != "s1" || root.Current() != "s1" || luna.splash.show {
-		t.Fatalf("the UI goes on with %s", root.Current())
+	if root.profiles.shown != 1 || root.Profile() != "bbb222" {
+		t.Fatalf("the UI shows %s", root.Profile())
 	}
 	root.SelectProfile("ccc333") // none: it stays
 	if root.profiles.shown != 1 {
 		t.Fatal("an unknown profile was selected")
-	}
-	terra.restarts = "/new/ouro"
-	if exe, ok := root.Restarts(); !ok || exe != "/new/ouro" {
-		t.Fatalf("restarts with %q, %v", exe, ok)
 	}
 	root.CloseProfiles()
 	if terra.ctx.Err() == nil || luna.ctx.Err() == nil {

@@ -125,56 +125,22 @@ func TestStreamEndTellsOnce(t *testing.T) {
 	}
 }
 
-// A tool that asks ouro to start anew tells the page, and the window stays:
-// nothing closes, and the page opens the thread on the new node itself. Every
-// restart is told, also the next one after a restart already told.
-func TestRestartIsToldAndKeepsTheWindow(t *testing.T) {
-	live := make(chan plugin.SessionEvent, 4)
-	s := &fakeSessions{live: live}
-	w := testWindow(t, s)
-	told := make(chan struct{}, 4)
-	w.onRestart(func() { told <- struct{}{} })
-	batches := make(chan []Event, 4)
-	w.onEmit(func(events []Event) { batches <- events })
-	if _, err := w.Open(); err != nil {
-		t.Fatal(err)
-	}
-	restart := func(exe string) {
-		t.Helper()
-		live <- plugin.SessionEvent{Kind: plugin.SessionRestart, Text: exe}
-		select {
-		case <-told:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("the restart for %s was not told", exe)
-		}
-	}
-	restart("/new/ouro")
-	restart("/other/ouro")
-	// The event is not part of the transcript; the answer after it is, so
-	// that the stream clearly passed both restart events.
-	live <- plugin.SessionEvent{Kind: plugin.SessionAnswer, Text: "done"}
-	collect(t, batches, 1)
-	if s.watches[0].Err() != nil {
-		t.Fatal("the restart ended the watch")
-	}
-}
-
 // A restart nobody listens to changes nothing: the window stays and goes on
 // showing the thread.
 func TestRestartWithoutAPageStays(t *testing.T) {
-	live := make(chan plugin.SessionEvent, 1)
-	s := &fakeSessions{live: live}
-	w := testWindow(t, s)
-	batches := make(chan []Event, 2)
-	w.onEmit(func(events []Event) { batches <- events })
+	tells := &tellingSessions{fakeSessions: &fakeSessions{}}
+	tells.instance = func(context.Context) (plugin.NodeInstance, error) {
+		return plugin.NodeInstance{ID: "aaa"}, nil
+	}
+	w := testWindow(t, tells)
 	if _, err := w.Open(); err != nil {
 		t.Fatal(err)
 	}
-	live <- plugin.SessionEvent{Kind: plugin.SessionRestart, Text: "/new/ouro"}
-	live <- plugin.SessionEvent{Kind: plugin.SessionAnswer, Text: "done"}
-	collect(t, batches, 1)
-	if s.watches[0].Err() != nil {
-		t.Fatal("the restart ended the watch")
+	tells.instance = func(context.Context) (plugin.NodeInstance, error) {
+		return plugin.NodeInstance{ID: "bbb"}, nil
+	}
+	if _, err := w.Open(); err != nil {
+		t.Fatal(err)
 	}
 }
 

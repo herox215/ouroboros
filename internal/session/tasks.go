@@ -134,7 +134,7 @@ func (s *Service) run(ctx context.Context, se *session, t *task, do func(context
 	// that starts anew in between tells it, see GoOn. The task the node
 	// stopped has no report: it ends with the image, and the next one tells
 	// the session it was lost there.
-	if stopped && !t.stopped && (p.successor != "" || s.closed) {
+	if stopped && !t.stopped && s.closed {
 		s.keepTasks(se, t)
 	} else {
 		reportAnswer, reportErr := answer, err
@@ -291,18 +291,8 @@ func (s *Service) deliver(se *session, p *process, t *task, answer string, err e
 	// happens to be running when it finishes. Taking this report restores it
 	// for exactly that continuation, including any tasks it delegates in turn.
 	report := queued{text: assistant.TaskReport(t.n, t.title, answer, err), task: e, routed: t.routed}
-	if p.successor != "" && !s.closed {
-		// ouro starts anew before an answer could take the report: the
-		// agent keeps it, and so does the archive, so that it is not lost.
-		if noteErr := s.agent.Note(context.Background(), se.id, report.text); noteErr == nil {
-			s.reportTaken(se, t.n)
-			return
-		} else if s.archive != nil {
-			s.archive.log("the report of task %d of the session %s cannot be kept: %v", t.n, se.id, noteErr)
-		}
-	}
 	se.queue = append(se.queue, report)
-	if se.cancel != nil || s.closed || p.successor != "" || len(se.tasks) > 0 {
+	if se.cancel != nil || s.closed || len(se.tasks) > 0 {
 		return
 	}
 	s.begin(se, p, ready(se)...)

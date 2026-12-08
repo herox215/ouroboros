@@ -62,7 +62,7 @@ For a request only to commit existing changes, default to status, diff and secre
 4. Review the final relevant diff and run `git diff --check`. If staging is involved, also run `git diff --cached --check`. Check status again to identify generated files or unintended changes.
 5. Report what changed and what was actually tested; do not equate a clean diff check with functional correctness.
 
-For Ouroboros itself, follow the conversation's rebuild rules; a Git workflow does not replace required build or test steps.
+A Git workflow does not replace required build or test steps.
 
 ## Stage and commit only within the requested scope
 

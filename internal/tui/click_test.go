@@ -128,46 +128,6 @@ func TestClicksOnTheJobs(t *testing.T) {
 	}
 }
 
-// A click on a suggestion selects it, and one on accept or reject below the
-// one selected decides it; Accept all is selected first, too.
-func TestClicksOnTheSuggestions(t *testing.T) {
-	m, b := newModel(t)
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: "first change"}, {ID: "s2", Text: "second change"}}}
-	run(m, "/suggestions")
-	m.Update(m.loadContacts())
-	if clickOn(t, m, "second change", 0); m.suggestionRequests.sel != 1 {
-		t.Fatalf("selected %d", m.suggestionRequests.sel)
-	}
-	cmd := clickOn(t, m, "reject", 1) // what the dialog says of it comes first
-	if cmd == nil {
-		t.Fatal("a click on reject decides")
-	}
-	if cmd(); !slices.Equal(b.rejected, []string{"suggestion s2"}) || m.choice != reject {
-		t.Fatalf("rejected %v, choice %d", b.rejected, m.choice)
-	}
-	if clickOn(t, m, "Accept all", 0); m.suggestionRequests.sel != 2 {
-		t.Fatalf("Accept all is not selected: %d", m.suggestionRequests.sel)
-	}
-	if clickOn(t, m, "Accept all", 0) == nil {
-		t.Fatal("a click on Accept all selected accepts them all")
-	}
-}
-
-// Scrolled down, the suggestions are clicked where they are drawn.
-func TestClicksOnScrolledSuggestions(t *testing.T) {
-	m, b := newModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 16})
-	for _, id := range []string{"s1", "s2", "s3", "s4"} {
-		b.trust.Suggestions = append(b.trust.Suggestions, plugin.Suggestion{ID: id, Text: "change " + id})
-	}
-	run(m, "/suggestions")
-	m.Update(m.loadContacts())
-	press(m, "down", "down", "down")
-	if clickOn(t, m, "change s3", 0); m.suggestionRequests.sel != 2 {
-		t.Fatalf("selected %d", m.suggestionRequests.sel)
-	}
-}
-
 // A click on a command of the help runs it.
 func TestClickOnACommandOfTheHelp(t *testing.T) {
 	m, _ := newModel(t)
@@ -198,10 +158,10 @@ func TestClicksInTheSettings(t *testing.T) {
 		t.Fatal("a click on the category selected opens it")
 	}
 	rows := m.config.shown(m)
-	if len(rows) < 2 {
+	if len(rows) < 3 {
 		t.Fatalf("rows %+v", rows)
 	}
-	if clickOn(t, m, rows[1].label, 0); m.config.sel != 1 {
+	if clickOn(t, m, rows[2].label, 0); m.config.sel != 2 {
 		t.Fatalf("selected %d", m.config.sel)
 	}
 	if names := m.config.selectedRow(m).actions; len(names) > 0 {

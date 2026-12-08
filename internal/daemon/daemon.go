@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -98,24 +97,10 @@ type Lease struct {
 	path string
 }
 
-// InheritEnv names the descriptor of the PID file a node hands on to the
-// process that takes its place, see Lease.Bequeath.
-const InheritEnv = "OURO_PID_FD"
-
 // Hold records the current process as the node listening on port and locks
 // the PID file at path until the lease is released or the process ends. It
 // fails with ErrRunning if another node holds the file.
-//
-// A node that took the place of another one (see Lease.Bequeath) takes over
-// the lock it was handed instead: no other node can start in between.
 func Hold(path string, port int) (*Lease, error) {
-	if f := inherited(path); f != nil {
-		if err := record(f, port); err != nil {
-			f.Close()
-			return nil, err
-		}
-		return &Lease{f, path}, nil
-	}
 	for {
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
@@ -148,37 +133,6 @@ func record(f *os.File, port int) error {
 	return err
 }
 
-// inherited returns the PID file at path as the node before this process
-// handed it on, locked, or nil if it handed on none. The variable that
-// names it is removed: a process this one starts is not handed it.
-func inherited(path string) *os.File {
-	v, ok := os.LookupEnv(InheritEnv)
-	if !ok {
-		return nil
-	}
-	os.Unsetenv(InheritEnv)
-	fd, err := strconv.Atoi(v)
-	if err != nil || !same(fd, path) {
-		return nil
-	}
-	f := os.NewFile(uintptr(fd), path)
-	// Locked by this process already: locking it again with the same open
-	// file is no change.
-	if flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		f.Close()
-		return nil
-	}
-	return f
-}
-
-// same reports whether the descriptor fd is open on the file at path. A
-// descriptor that is not is none of the node's, and is left alone.
-func same(fd int, path string) bool {
-	var open, named syscall.Stat_t
-	return fd >= 0 && syscall.Fstat(fd, &open) == nil && syscall.Stat(path, &named) == nil &&
-		open.Dev == named.Dev && open.Ino == named.Ino
-}
-
 // Release gives up the PID file: it is removed, and the lock is let go.
 func (l *Lease) Release() {
 	// Removed before the lock is given up, so that nobody locks a file that
@@ -186,25 +140,6 @@ func (l *Lease) Release() {
 	os.Remove(l.path)
 	l.f.Close()
 }
-
-// Bequeath hands the lock on to the program this process is replaced by
-// with exec, and gives up the lease: the lock is kept by a descriptor that
-// stays open across exec. It returns the variable that tells that program
-// which descriptor it is, for its environment; Hold takes it from there.
-func (l *Lease) Bequeath() (string, error) {
-	defer l.f.Close()
-	// A duplicate is open across exec, unlike the file, and holds the same
-	// lock: the lock goes when the last descriptor of the file goes.
-	fd, err := dup(int(l.f.Fd()))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s=%d", InheritEnv, fd), nil
-}
-
-// dup duplicates a descriptor, open across exec; tests replace it to get in
-// the way.
-var dup = syscall.Dup
 
 // lock takes the exclusive lock on f without waiting for a node to stop.
 func lock(f *os.File) error {

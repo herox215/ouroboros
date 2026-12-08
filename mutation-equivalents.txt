@@ -36,7 +36,6 @@ internal/schedule/cron.go:187:16 CONDITIONALS_BOUNDARY  # the one more day is 1 
 internal/schedule/cron.go:188:21 ARITHMETIC_BASE  # the offset at d instead of a day before still finds every change, on the day it falls in: only the day two after it is no longer looked at with the one before, and their runs are hours apart or both after the change, with the gaps on the clock that validateInterval checks
 internal/schedule/store.go:287:17 CONDITIONALS_BOUNDARY  # ten runs cut to their last ten are the same ten runs
 internal/session/scheduled.go:44:16 CONDITIONALS_BOUNDARY  # a title of exactly MaxTitle bytes cut to MaxTitle bytes is the same title
-internal/update/update.go:109:14 CONDITIONALS_BOUNDARY  # the first 7 characters of a hash of 7 characters are the hash
 internal/plugins/files/files.go:263:24 CONDITIONALS_BOUNDARY  # a limit of exactly maxReadLines set to maxReadLines is the same limit
 internal/plugins/files/files.go:296:5 INVERT_LOOPCTRL  # at the end of the file reading on finds the end again, and the loop stops there
 internal/plugins/files/files.go:309:38 CONDITIONALS_BOUNDARY  # a column of 0 cuts nothing off the first line, which is UTF-8 and starts with a character

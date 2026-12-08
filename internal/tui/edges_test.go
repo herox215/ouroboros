@@ -39,9 +39,7 @@ func footer(m *Model) string {
 			return hint
 		}
 	}
-	// In cyberpsycho mode the integrity of the node stands at the left of the
-	// last line: what the caller looks for begins after it.
-	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), ansi.Strip(m.healthMark())))
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // shortRefresh makes the UI refresh at once instead of every ten seconds.
@@ -67,11 +65,10 @@ func TestInitAndTicks(t *testing.T) {
 		t.Fatalf("got %T", msg)
 	}
 	b.status.Name = "renamed"
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1"}}}
 	_, cmd := m.Update(msg)
 	settle(m, cmd)
-	if m.status.Name != "renamed" || len(m.suggestionRequests.trust.Suggestions) != 1 {
-		t.Fatalf("status %+v, requests %+v", m.status, m.suggestionRequests.trust)
+	if m.status.Name != "renamed" {
+		t.Fatalf("status %+v", m.status)
 	}
 }
 
@@ -89,8 +86,7 @@ func TestBackendErrors(t *testing.T) {
 		do   func(m *Model, b *fakeBackend) tea.Cmd
 		want string
 	}{
-		"status":   {"status", func(m *Model, _ *fakeBackend) tea.Cmd { return m.refreshStatus }, "boom"},
-		"contacts": {"contacts", func(m *Model, _ *fakeBackend) tea.Cmd { return m.loadContacts }, "contacts: boom"},
+		"status": {"status", func(m *Model, _ *fakeBackend) tea.Cmd { return m.refreshStatus }, "boom"},
 		"start": {"start", func(m *Model, b *fakeBackend) tea.Cmd {
 			b.status.Running = false
 			return m.goOnline
@@ -103,15 +99,6 @@ func TestBackendErrors(t *testing.T) {
 			notice(t, m, test.want)
 		})
 	}
-
-	// A decision that fails for another reason than the contacts says why.
-	m, b := newModel(t)
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1"}}}
-	b.acceptErr = boom
-	m.Update(m.loadContacts())
-	run(m, "/suggestions")
-	m.Update(press(m, "enter")())
-	notice(t, m, "boom")
 }
 
 // What is neither a key nor an answer goes where it belongs.
@@ -223,18 +210,6 @@ func TestQuestionWithoutRoom(t *testing.T) {
 	}
 	if lines, hits := m.questionLines(&asking{question: "Which database?", options: []string{"SQLite"}}, 40); lines != nil || hits != nil {
 		t.Fatalf("a question without room: %q", lines)
-	}
-}
-
-// A message that waits for the node keeps the keys at the right of the line
-// below, after what it says of the wait.
-func TestWaitingMessageKeepsTheKeys(t *testing.T) {
-	m, _ := newModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
-	m.jobsShown = true
-	m.chat.awaiting = &awaitingSend{text: "hello", typed: "hello", since: m.now()}
-	if hint := ansi.Strip(m.footerHint()); !strings.Contains(hint, "goes out when it is back  │  ") || !strings.Contains(hint, jobsKey+" hide") {
-		t.Fatalf("the line says %q", hint)
 	}
 }
 

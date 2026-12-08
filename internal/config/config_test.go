@@ -405,7 +405,7 @@ func TestProtected(t *testing.T) {
 	// What the setup writes.
 	tools := DefaultTools()
 	b, _ := json.Marshal(tools)
-	want := `{"h2a":["*"],"a2a":[],"protected":["~/.ssh","~/.gnupg","~/.aws","~/.kube","~/.config/gcloud","~/.docker/config.json","~/.netrc","~/.password-store","~/.local/share/keyrings"],"ask":[{"tool":"bash","match":"\\brm\\s+-\\w*[rf]"},{"tool":"bash","match":"\\bgit\\s+(push|reset\\s+--hard|clean|branch\\s+-D)"},{"tool":"bash","match":"\\bsudo\\b|\\b(pacman|yay|apt|apt-get|brew|pip|pip3)\\s+(install|remove|uninstall|-S|-R)|\\bnpm\\s+(install|i)\\s+-g"},{"tool":"bash","match":"\\b(systemctl|crontab|dd|mkfs)\\b"},{"tool":"bash","match":"~/\\.(ssh|gnupg|aws)|\\.env\\b"},{"tool":"delete","match":".*"},{"tool":"rebuild","match":".*"},{"tool":"command","match":"\"command\":\"change_model\""},{"tool":"browser","match":"\"action\":\"type\""}]}`
+	want := `{"h2a":["*"],"a2a":[],"protected":["~/.ssh","~/.gnupg","~/.aws","~/.kube","~/.config/gcloud","~/.docker/config.json","~/.netrc","~/.password-store","~/.local/share/keyrings"],"ask":[{"tool":"bash","match":"\\brm\\s+-\\w*[rf]"},{"tool":"bash","match":"\\bgit\\s+(push|reset\\s+--hard|clean|branch\\s+-D)"},{"tool":"bash","match":"\\bsudo\\b|\\b(pacman|yay|apt|apt-get|brew|pip|pip3)\\s+(install|remove|uninstall|-S|-R)|\\bnpm\\s+(install|i)\\s+-g"},{"tool":"bash","match":"\\b(systemctl|crontab|dd|mkfs)\\b"},{"tool":"bash","match":"~/\\.(ssh|gnupg|aws)|\\.env\\b"},{"tool":"delete","match":".*"},{"tool":"command","match":"\"command\":\"change_model\""},{"tool":"browser","match":"\"action\":\"type\""}]}`
 	if string(b) != want {
 		t.Errorf("the default tools: %s", b)
 	}
@@ -607,22 +607,13 @@ func TestPublic(t *testing.T) {
 	if !strings.Contains(got, "\n  \"tools\": {\n    \"h2a\": [\n") {
 		t.Fatalf("not written for reading: %s", got)
 	}
-	if !strings.Contains(got, "\n  \"self_improve\": \"build\"\n") || strings.Contains(got, "rebuild_") || strings.Contains(got, `"peers"`) {
-		t.Fatalf("what the agent does where ouro lacks something: %s", got)
+	if strings.Contains(got, `"peers"`) {
+		t.Fatalf("unexpected peers: %s", got)
 	}
 	c.Tools = &Tools{H2A: Named("read"), A2A: Named("list_peers"), Peers: map[string][]Entry{"e982c39668a3": Named("bash")}, Protected: &[]string{"~/x"}}
-	c.SelfImprove = SelfImprovePropose
 	if got := string(c.Public("")); !strings.Contains(got, `"read"`) || !strings.Contains(got, `"list_peers"`) || !strings.Contains(got, `"~/x"`) || strings.Contains(got, ".ssh") ||
-		!strings.Contains(got, `"self_improve": "propose"`) || !strings.Contains(got, `"e982c39668a3": [`) {
+		!strings.Contains(got, `"e982c39668a3": [`) {
 		t.Fatalf("what is set: %s", got)
-	}
-	if c.Improves() || !(Config{}).Improves() || !(Config{SelfImprove: SelfImproveBuild}).Improves() {
-		t.Error("Improves")
-	}
-	for value, ok := range map[string]bool{"": true, "build": true, "propose": true, "ask": false} {
-		if err := ValidSelfImprove(value); (err == nil) != ok {
-			t.Errorf("ValidSelfImprove(%q): %v", value, err)
-		}
 	}
 }
 

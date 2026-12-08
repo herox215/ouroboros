@@ -426,7 +426,7 @@ func TestClicksBesideTheHistory(t *testing.T) {
 		t.Fatal("To the thread takes the owner there")
 	}
 	stop := m.transcriptLeft() + promptWidth + m.composerInner() + 1
-	row := m.height - 2 - m.pendingRows()
+	row := m.height - 2
 	if click(stop, row) != nil {
 		t.Fatal("Stop without an answer on its way does something")
 	}
@@ -547,16 +547,13 @@ func TestQuestionButtonsWrap(t *testing.T) {
 }
 
 // A screen that takes the whole window heads it with what the chat heads
-// itself with, on one line, and keeps the line of what waits for a decision.
+// itself with, on one line.
 func TestTheHeadOfAWholeScreen(t *testing.T) {
-	m, b := newModel(t)
-	b.trust = Contacts{Suggestions: []plugin.Suggestion{{ID: "s1", Text: "faster"}}}
-	m.Update(m.loadContacts())
+	m, _ := newModel(t)
 	run(m, "/context")
 	view := strip(m.View().Content)
 	lines := strings.Split(view, "\n")
-	if !strings.HasPrefix(lines[0], " OUROBOROS · NEW CONVERSATION · ") || strings.Contains(lines[0], "SUGGESTIONS") ||
-		!strings.Contains(lines[len(lines)-1], "● 1 suggestion ") {
+	if !strings.HasPrefix(lines[0], " OUROBOROS · NEW CONVERSATION · ") {
 		t.Fatalf("the context:\n%s", view)
 	}
 }

@@ -880,7 +880,7 @@ func TestSSEEventsStreamWriteEventAndClientQueueLifecycle(t *testing.T) {
 
 	// Trigger unmarshalable Event (year 10000 fails time.Time.MarshalJSON), valid event, restart, and end.
 	c.window.pass([]Event{{Kind: plugin.SessionAnswer, At: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}})
-	live <- plugin.SessionEvent{Kind: plugin.SessionRestart, Text: "/new/ouro"}
+	c.window.restart()
 	live <- plugin.SessionEvent{Kind: plugin.SessionAnswer, Text: "streamed"}
 	close(live)
 

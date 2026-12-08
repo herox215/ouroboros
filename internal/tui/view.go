@@ -65,32 +65,8 @@ func inputStyles(light bool) textarea.Styles {
 }
 
 // bodyHeight is the height between the header and the footer of a screen
-// that takes the whole window, and the line below the footer if something
-// is pending.
-func (m *Model) bodyHeight() int { return max(0, m.height-2-m.pendingRows()) }
-
-// pendingRows is how many rows the line below the composer takes: one while
-// something waits for a decision, except on the screen that lists it.
-func (m *Model) pendingRows() int {
-	if m.suggestionRequests.trust.waiting() == 0 || m.screen == screenSuggestions {
-		return 0
-	}
-	return 1
-}
-
-// pendingView is the line below the composer, w cells wide: how much waits
-// for a decision, and where to decide.
-func (r *requestsScreen) pendingView(m *Model, w int) string {
-	n := len(r.trust.Suggestions)
-	noun := "suggestions"
-	if n == 1 {
-		noun = "suggestion"
-	}
-	line := lipgloss.NewStyle().Foreground(warn).Bold(true).Render(fmt.Sprintf("● %d %s", n, noun)) +
-		mutedStyle.Render(" · type ") + lipgloss.NewStyle().Foreground(accent).Render("/suggestions") +
-		mutedStyle.Render(" to decide")
-	return ansi.Truncate(line, w, "…")
-}
+// that takes the whole window.
+func (m *Model) bodyHeight() int { return max(0, m.height-2) }
 
 // layout sizes the widgets after the window, or what is below the
 // conversation, changed.
@@ -135,10 +111,6 @@ func (m *Model) renderHistory(toBottom bool) {
 	if first == len(c.entries) && !c.pending && len(c.queued) == 0 {
 		c.shown = rendered{first: first}
 		m.soundCards, m.soundLines = nil, map[int]string{}
-		if m.resuming == c {
-			m.history.SetContent("")
-			return
-		}
 		m.history.SetContent(m.emptyArt())
 		m.stopGlide(&m.history)
 		m.history.GotoTop()
@@ -174,14 +146,6 @@ func (m *Model) renderHistory(toBottom bool) {
 				line = errStyle.Render("↳ " + strings.ToUpper(e.text))
 			}
 			add(wrap(line))
-			return blocks, false
-		}
-		// What the review of an answer proposes is a faint line below it:
-		// a thought of the agent, not part of the conversation, which waits
-		// in /suggestions to be taken or dropped.
-		if e.suggestion {
-			lines := strings.Split(lipgloss.Wrap(e.text, max(20, width-2), ""), "\n")
-			add(mutedStyle.Render("✦ " + strings.Join(lines, "\n  ") + " · /suggestions"))
 			return blocks, false
 		}
 		// The terminal cannot show a picture: it says that one was shown, so
@@ -589,11 +553,6 @@ func (m *Model) View() tea.View {
 		return m.lastFrame // the answer on its way is drawn on its clock
 	}
 	if m.profiles != nil {
-		for _, model := range m.profiles.models {
-			if model.restartFrame > 0 {
-				return model.View()
-			}
-		}
 		return m.profiles.current().View()
 	}
 	v := tea.NewView("")
@@ -610,18 +569,12 @@ func (m *Model) View() tea.View {
 		m.lastFrame, m.frameOK = v, true
 		return v
 	}
-	if m.restartFrame > 0 {
-		v.SetContent(m.restartView())
-		m.lastFrame, m.frameOK = v, true
-		return v
-	}
 	v.SetContent(m.content())
 	m.lastFrame, m.frameOK = v, true
 	return v
 }
 
-// content is what the window shows: the screen the UI is at, as the restart
-// tears it too.
+// content is what the window shows: the screen the UI is at.
 func (m *Model) content() string {
 	if m.onboard != nil {
 		return m.onboardView()
@@ -630,7 +583,7 @@ func (m *Model) content() string {
 		return m.splash.view(m)
 	}
 	switch m.screen {
-	case screenSuggestions, screenHelp, screenKeys, screenModel, screenSettings, screenSessions, screenEffort, screenMode, screenJobs, screenPeers, screenMemory:
+	case screenHelp, screenKeys, screenModel, screenSettings, screenSessions, screenEffort, screenMode, screenJobs, screenPeers, screenMemory:
 		dialog, _ := m.dialogView()
 		return m.overlay(dialog)
 	case screenPlugin, screenContext:
@@ -639,11 +592,7 @@ func (m *Model) content() string {
 		if m.screen == screenPlugin {
 			screen = m.plugins.view(m)
 		}
-		parts := []string{m.headerView(), screen, m.footerView()}
-		if m.pendingRows() > 0 {
-			parts = append(parts, " "+m.suggestionRequests.pendingView(m, m.width-1))
-		}
-		return lipgloss.JoinVertical(lipgloss.Left, parts...)
+		return lipgloss.JoinVertical(lipgloss.Left, m.headerView(), screen, m.footerView())
 	}
 	return m.withPreview(m.chatScreen())
 }
@@ -658,90 +607,6 @@ func (m *Model) windowTitle() string {
 		return fmt.Sprintf("ouro · %s (%d/%d)", name, m.profileAt, m.profileOf)
 	}
 	return fmt.Sprintf("ouro · %d/%d", m.profileAt, m.profileOf)
-}
-
-// view lists the changes of ouro the reviews of answers suggested.
-func (r *requestsScreen) view(m *Model) (string, []hit) {
-	w, h := m.dialogSize()
-	title, bulk := "Suggestions", "a: accept all · suggestions go into one new chat"
-	lines := []string{boldStyle.Render(title), ""}
-	// A click on an entry selects it, and on Accept all selected accepts
-	// them all; a click on accept or reject below the one selected decides.
-	var hits []hit
-	choose := func(i int) func() tea.Cmd {
-		return choosing(i == r.sel, func() { r.selectAt(m, i) }, func() tea.Cmd { return r.decide(m, m.choice == accept) })
-	}
-	if r.trust.waiting() > 0 {
-		hits = append(hits, onLine(len(lines), choose(r.trust.waiting())), onLine(len(lines)+1, choose(r.trust.waiting())))
-		marker := "  "
-		if r.sel == r.trust.waiting() {
-			marker = lipgloss.NewStyle().Foreground(accent).Render("› ")
-		}
-		label := "Accept all"
-		if r.acceptingAll {
-			label = "Accepting all…"
-		}
-		lines = append(lines, marker+boldStyle.Render(label),
-			mutedStyle.Render(bulk), "")
-	}
-	if r.trust.waiting() == 0 {
-		lines = append(lines, mutedStyle.Render("No suggestions."))
-	}
-	selectedEnd := 2
-	selected := func(i int) string {
-		if i == r.sel {
-			return lipgloss.NewStyle().Foreground(accent).Render("› ")
-		}
-		return "  "
-	}
-	// decide is what can be done with the entry i, if it is selected.
-	decide := func(i int) []string {
-		if i != r.sel {
-			return nil
-		}
-		selectedEnd = len(lines) + 1
-		hits = append(hits, choiceHits(len(lines), 4, []string{"accept", "reject"}, func(j int) tea.Cmd {
-			m.choice = j
-			return r.decide(m, j == accept)
-		})...)
-		return []string{"    " + choices([]string{"accept", "reject"}, m.choice)}
-	}
-	if len(r.trust.Suggestions) > 0 {
-		lines = append(lines, "", boldStyle.Render("Changes of ouro the reviews of answers suggest"),
-			mutedStyle.Render("accept: your agent makes it in a new conversation · reject: it is dropped"), "")
-	}
-	for i, s := range r.trust.Suggestions {
-		at := i
-		from := len(lines)
-		// The text is what an LLM says; what was measured is what the node says.
-		lines = append(lines, selected(at)+boldStyle.Render("suggestion")+"  "+mutedStyle.Render("· "+s.At.Format("15:04")))
-		for _, l := range strings.Split(lipgloss.Wrap(s.Text, max(1, w-8), ""), "\n") {
-			lines = append(lines, "    "+l)
-		}
-		if len(s.Signals) > 0 {
-			lines = append(lines, "    "+mutedStyle.Render("measured: "+strings.Join(s.Signals, "; ")))
-		}
-		for l := from; l < len(lines); l++ {
-			hits = append(hits, onLine(l, choose(at)))
-		}
-		lines = append(lines, decide(at)...)
-	}
-	// Keep the selected decision in view, also with many or long suggestions.
-	rows := max(1, h-4)
-	if selectedEnd > rows+2 {
-		top := max(2, selectedEnd-rows)
-		hits = shifted(hits, top, 2, len(lines))
-		lines = append([]string{boldStyle.Render(title), ""}, lines[top:]...)
-	}
-	return m.dialog(lines), hits
-}
-
-// shortKey abbreviates a base64 public key for display.
-func shortKey(publicKey string) string {
-	if len(publicKey) <= 10 {
-		return publicKey
-	}
-	return publicKey[:10] + "…"
 }
 
 // view shows the title of the splash in the middle of the screen.
@@ -809,9 +674,6 @@ func (m *Model) headerView() string {
 	}
 	line := " " + boldStyle.Foreground(muted).Render(eyebrow) + mutedStyle.Render(" · ") +
 		strings.ToUpper(m.chatName()) + mutedStyle.Render(" · ") + m.metaText()
-	if m.status.Cyberpsycho {
-		line += "  " + m.cyberMark()
-	}
 	if !m.status.Debug {
 		return ansi.Truncate(line, m.width, "…")
 	}
@@ -941,8 +803,6 @@ func (m *Model) footerHint() string {
 		help = "↑↓ select · tab complete · enter run"
 	}
 	switch m.screen {
-	case screenSuggestions:
-		help = "↑↓ select · ←→ accept or reject · enter decide · esc back"
 	case screenHelp, screenKeys:
 		help = "esc back"
 	case screenEffort:
@@ -998,16 +858,6 @@ func (m *Model) footerHint() string {
 		help += jobsKey + " hide"
 	}
 	right := mutedStyle.Render(help)
-	if a := m.chat.awaiting; a != nil {
-		// A message waits for the node to come back: say what runs and that
-		// it goes out by itself, instead of what there was to notice.
-		waiting := lipgloss.NewStyle().Foreground(accent).Render("ouro restarts with the new build " + m.runningFrame())
-		waiting += mutedStyle.Render(" · your message goes out when it is back")
-		if help != "" {
-			waiting += mutedStyle.Render("  │  ") + right
-		}
-		return waiting
-	}
 	if m.notice != "" {
 		style := lipgloss.NewStyle().Foreground(accent)
 		if m.noticeErr {
@@ -1040,44 +890,4 @@ func (m *Model) footerView() string {
 		}
 	}
 	return left + strings.Repeat(" ", max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right))) + right
-}
-
-// healthMark is the integrity of the node, on the last row of the sidebar in
-// cyberpsycho mode: the share of the packages
-// that the last run of the tests of a rebuild found whole, with what it is.
-// Before the first run there is no percentage, only the question it would
-// answer. Outside that mode the tests of a build are the gate of the build,
-// and no reading: the sidebar says nothing of them, and the mark is empty.
-func (m *Model) healthMark() string {
-	if !m.status.Cyberpsycho {
-		return ""
-	}
-	pct, ok := m.status.Health.Integrity()
-	if !ok {
-		return mutedStyle.Render("??% Integrity")
-	}
-	return boldStyle.Foreground(m.healthColor()).Render(fmt.Sprintf("%d%%", pct)) + mutedStyle.Render(" Integrity")
-}
-
-// healthColor is the color of the integrity: muted before a run, good when
-// the tests passed, and bad when one failed.
-func (m *Model) healthColor() color.Color {
-	r := m.status.Health
-	switch {
-	case r == nil || !r.Ran:
-		return muted
-	case r.OK:
-		return good
-	}
-	return bad
-}
-
-// cyberMark is the mark of the cyberpsycho mode in the head, with what it
-// does to the work: what it changes stays in the working tree.
-func (m *Model) cyberMark() string {
-	mark := boldStyle.Foreground(ui.background).Background(bad).Render(" CYBERPSYCHO MODE ")
-	if m.width < 96 {
-		return mark
-	}
-	return mark + " " + mutedStyle.Render("changes stay local, not committed")
 }

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -232,25 +231,12 @@ func (c *nodeCommands) stop(context.Context, []string) error {
 }
 
 // serve runs the node in the foreground until ctx is done or a signal arrives.
-//
-// When a tool asked for a new build of ouro, the node stops once no answer
-// is on its way, and serve ends with plugin.Restarting: the process runs the
-// new build in its place, which takes over the PID file and the socket. It
-// finds the sessions where this one kept them, see session.Service.Keep.
 func (c *nodeCommands) serve(ctx context.Context, _ []string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	var mu sync.Mutex
-	var successor string
-	c.sessions.Attach(end, func(exe string) {
-		mu.Lock()
-		defer mu.Unlock()
-		successor = exe
-		end()
-	})
-	// What asked to go on by itself in this build goes on.
+	c.sessions.Attach(end)
 	profiles := c.joined
 	if profiles == nil {
 		profiles = []*session.Service{c.sessions}
@@ -268,11 +254,6 @@ func (c *nodeCommands) serve(ctx context.Context, _ []string) error {
 		s.GoOn()
 	}
 	server := c.server
-	server.Successor = func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return successor
-	}
 	// What serve started stops with the node, also with one that did not
 	// start: the node stops each profile as it stops, and serve stops those
 	// it did not, each once.
@@ -286,9 +267,6 @@ func (c *nodeCommands) serve(ctx context.Context, _ []string) error {
 	err := server.Run(ctx)
 	for _, stop := range stops {
 		stop()
-	}
-	if s, ok := errors.AsType[*node.Succession](err); ok {
-		return &plugin.Restarting{Exe: s.Exe, Env: append(os.Environ(), s.Env...)}
 	}
 	return base.WithHint(err)
 }

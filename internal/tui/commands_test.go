@@ -66,7 +66,7 @@ func TestCommandSuggestions(t *testing.T) {
 		t.Fatalf("footer %q, suggested %q", help, suggested(m))
 	}
 	press(m, "/", "s")
-	want := []string{"› /session list the conversations and switch to one", "/setup set up the node", "/settings the configuration", "/suggestions review suggested changes of ouro"}
+	want := []string{"› /session list the conversations and switch to one", "/setup set up the node", "/settings the configuration"}
 	if got := suggested(m); !slices.Equal(got, want) {
 		t.Fatalf("suggested %q", got)
 	}
@@ -82,7 +82,7 @@ func TestCommandSuggestions(t *testing.T) {
 	if press(m, "down"); suggested(m)[1] != "› /setup set up the node" {
 		t.Fatalf("suggested %q", suggested(m))
 	}
-	if press(m, "up", "up"); suggested(m)[3] != "› /suggestions review suggested changes of ouro" {
+	if press(m, "up", "up"); suggested(m)[2] != "› /settings the configuration" {
 		t.Fatalf("suggested %q", suggested(m))
 	}
 	if press(m, "down"); suggested(m)[0] != want[0] {
@@ -218,22 +218,18 @@ func TestYolo(t *testing.T) {
 // it is in when nothing follows.
 func TestMode(t *testing.T) {
 	m, b := newModel(t)
-	settle(m, run(m, "/mode cyberpsycho"))
-	if !slices.Equal(b.modes, []string{"cyberpsycho"}) || !strings.HasPrefix(m.notice, "cyberpsycho mode on") {
-		t.Fatalf("modes %v, notice %q", b.modes, m.notice)
-	}
 	settle(m, run(m, "/mode yolo"))
-	if !slices.Equal(b.modes, []string{"cyberpsycho", "yolo"}) {
-		t.Fatalf("modes %v", b.modes)
+	if !slices.Equal(b.modes, []string{"yolo"}) || !strings.HasPrefix(m.notice, "yolo mode on") {
+		t.Fatalf("modes %v, notice %q", b.modes, m.notice)
 	}
 	m.status.Yolo = true // as the status says once it is read anew
 	run(m, "/mode")
 	if m.screen != screenMode || m.mode.at != 1 {
 		t.Fatalf("dialog at %d, screen %v", m.mode.at, m.screen)
 	}
-	m.mode.at = 2
+	m.mode.at = 0
 	settle(m, m.mode.handleKey(m, enterKey))
-	if !slices.Equal(b.modes, []string{"cyberpsycho", "yolo", "cyberpsycho"}) || m.screen != screenChat {
+	if !slices.Equal(b.modes, []string{"yolo", "off"}) || m.screen != screenChat {
 		t.Fatalf("modes %v, screen %v", b.modes, m.screen)
 	}
 	run(m, "/mode nope")

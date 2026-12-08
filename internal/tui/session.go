@@ -142,9 +142,6 @@ func (m *Model) watched(msg watchedMsg) tea.Cmd {
 		c.watching = false
 		return m.rewatch(msg.id)
 	}
-	if m.resuming == c {
-		m.resuming = nil
-	}
 	m.replay(c, msg.past)
 	return next(msg.id, msg.live)
 }
@@ -189,7 +186,7 @@ func (m *Model) rewatch(id string) tea.Cmd {
 
 // replay builds the session c anew from what happened in it.
 func (m *Model) replay(c *conversation, past []Event) {
-	*c = conversation{contextID: c.contextID, draft: c.draft, awaiting: c.awaiting, images: c.images, files: c.files, art: c.art, watching: true, pending: c.pending && len(past) == 0}
+	*c = conversation{contextID: c.contextID, draft: c.draft, images: c.images, files: c.files, art: c.art, watching: true, pending: c.pending && len(past) == 0}
 	for _, e := range past {
 		m.apply(c, e, false)
 	}
@@ -225,7 +222,7 @@ func (m *Model) event(msg eventMsg) tea.Cmd {
 
 // apply adds what happened, e, to the session c. With live it happened just
 // now, and is not replayed: an answer of a session that is not shown is told
-// in the footer, and ouro starting anew makes the UI quit for it.
+// in the footer.
 func (m *Model) apply(c *conversation, e Event, live bool) tea.Cmd {
 	c.last, c.context, c.cache = e.At, e.Context, e.Cache
 	switch e.Kind {
@@ -298,8 +295,6 @@ func (m *Model) apply(c *conversation, e Event, live bool) tea.Cmd {
 		// The terminal shows no pictures: it says that one was shown, and
 		// leaves it to the window and the page to show it.
 		c.add(entry{picture: true, text: e.Text, at: e.At})
-	case plugin.SessionSuggestion:
-		c.add(entry{suggestion: true, text: e.Text, at: e.At})
 	case plugin.SessionRemembered:
 		c.add(entry{remembered: rememberedArgs(e.Remembered), text: e.Text, at: e.At})
 	case plugin.SessionTitle:
@@ -310,10 +305,6 @@ func (m *Model) apply(c *conversation, e Event, live bool) tea.Cmd {
 		c.directory = e.Text
 	case plugin.SessionEffort:
 		c.effort, c.efforted = e.Text, true
-	case plugin.SessionRestart:
-		if live {
-			return m.beginRestart(e.Text)
-		}
 	}
 	return nil
 }

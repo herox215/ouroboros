@@ -54,7 +54,7 @@ func TestRunScheduledFailureRelayed(t *testing.T) {
 }
 
 func TestRunScheduledRejectsBeforeStarting(t *testing.T) {
-	for _, test := range []string{"canceled", "empty", "directory", "stopped", "restarting"} {
+	for _, test := range []string{"canceled", "empty", "directory", "stopped"} {
 		t.Run(test, func(t *testing.T) {
 			s := service(t, &fakeAgent{run: func(context.Context, string, func(assistant.Step), func(string)) (string, error) {
 				t.Error("unexpected run")
@@ -77,9 +77,6 @@ func TestRunScheduledRejectsBeforeStarting(t *testing.T) {
 			case "stopped":
 				s.Close()
 				want = ErrStopped
-			case "restarting":
-				s.node.successor = "new build"
-				want = ErrRestarting
 			}
 			id, result, err := s.RunScheduled(ctx, "job", text, directory, "", false)
 			if err == nil || want != nil && !errors.Is(err, want) || id != "" || result != nil {

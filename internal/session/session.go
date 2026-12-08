@@ -76,14 +76,6 @@ const (
 	Failed Kind = "failed"
 	// Canceled is an answer that was stopped before it was given.
 	Canceled Kind = "canceled"
-	// Restart follows the end of an answer in which a tool asked for ouro to
-	// start anew from the binary in Text: the node takes its own place, and
-	// a front end may do the same.
-	Restart Kind = "restart"
-	// Restarted is durable confirmation that another executable instance has
-	// started after this session requested replacement. PresentationID is stable
-	// across polling, watchers and archive replay; Text is the requested binary.
-	Restarted Kind = "restarted"
 	// Title names the session for its topic, in Text, once the agent can
 	// tell it: on the way to an answer, and anew when the session is loaded.
 	Title Kind = "title"
@@ -103,11 +95,6 @@ const (
 	// its way goes on with it. N is the number of the task, Remark what it
 	// was, Text what its helper answered and Err why it failed, if it did.
 	Task Kind = "task"
-	// Suggestion is what the review of an answer proposes to change of ouro,
-	// in Text, once the answer ended: an answer with signals of doing badly
-	// is reviewed, see assistant.Signal. It changes nothing by itself, and
-	// is not kept with the session.
-	Suggestion Kind = "suggestion"
 	// Remembered is a memory the review of an answer kept, once the answer
 	// ended: Text is its key and what it says, Args the
 	// assistant.Remembered, which the owner can take back. It is not kept
@@ -147,8 +134,7 @@ type Event struct {
 	PresentationID string    `json:"presentation_id,omitempty"`
 	Kind           Kind      `json:"kind"`
 	At             time.Time `json:"at"`
-	// Text is the message, what the agent said, the answer, why it failed,
-	// or the binary of a Restart.
+	// Text is the message, what the agent said, the answer or why it failed.
 	Text string `json:"text,omitempty"`
 	// Source identifies the interface that sent a Message or Queued event.
 	Source MessageSource `json:"source,omitzero"`
@@ -330,10 +316,6 @@ var (
 	// ErrBusy means that an answer is on its way in the session already: one
 	// message at a time keeps it in order.
 	ErrBusy = errors.New("wait for the answer first")
-	// ErrRestarting means that the node starts anew with a new build once
-	// the answers on their way are given, and takes no new message until
-	// then.
-	ErrRestarting = errors.New("ouro is restarting with the new build; send again once it is back")
 	// ErrStopped means that the node is stopping.
 	ErrStopped = errors.New("the node is stopping")
 	// ErrNoSession means that a session was named with an ID that is none,
@@ -362,22 +344,6 @@ const (
 	titleTries = 3
 	titleTime  = 20 * time.Second
 )
-
-// take makes the change the review of an answer of se took, in cyberpsycho
-// mode, see assistant.Taken, once that answer is over: it is the next
-// message of se, the agent's own work, which starts at once when se is idle,
-// as the report of a task does. routed says the answer worked for the
-// thread. s.mu and the mu of p, the process of s, are held.
-func (s *Service) take(se *session, p *process, text string, routed bool) {
-	se.queue = append(se.queue, queued{text: text, generated: true, routed: routed})
-	if se.cancel != nil || s.closed || p.successor != "" {
-		// The answer on its way takes it once it ends; a node that stops or
-		// starts anew takes no new answer, and it is lost with the process.
-		return
-	}
-	s.begin(se, p, ready(se)...)
-	s.busy()
-}
 
 // watchBuffer is how many Events a watcher may fall behind before it is let
 // go.
@@ -448,23 +414,18 @@ type Service struct {
 }
 
 // process is what the sessions know of the process of the node they run in:
-// whether it is to stop or to be replaced, once no answer is on its way. The
-// Services of the profiles of a node share it, see Share: an answer of one
-// of them keeps it running for all. Its mu is taken with the mu of a
-// Service held, never the other way round.
+// whether it is to stop once no answer is on its way. The Services of the
+// profiles of a node share it, see Share: an answer of one of them keeps it
+// running for all. Its mu is taken with the mu of a Service held, never the
+// other way round.
 type process struct {
-	mu           sync.Mutex
-	answering    int  // answers on their way
-	release      bool // stop the node once no answer is on its way
-	kept         bool // the owner wants the node to run: no front end stops it
-	successor    string
-	restartTimer *time.Timer
-	restartWait  time.Duration // zero uses restartGrace
-	services     []*Service    // fixed before serving, see Share
-	// stopNode and replace are what the node does once it is to stop or to
-	// be replaced by successor, see Attach.
+	mu        sync.Mutex
+	answering int        // answers on their way
+	release   bool       // stop the node once no answer is on its way
+	kept      bool       // the owner wants the node to run: no front end stops it
+	services  []*Service // fixed before serving, see Share
+	// stopNode stops the node once it is to stop, see Attach.
 	stopNode func()
-	replace  func(exe string)
 }
 
 // session is one conversation of the owner with the agent.
@@ -503,11 +464,6 @@ type session struct {
 	since           time.Time          // when that answer began
 	queue           []queued           // the messages that wait for that answer to take them
 	asked           chan queued        // takes what the owner answers the question that answer waits for; nil without one
-	parked          json.RawMessage    // question to offer again after a restart deadline
-	parkedRouted    bool               // offer the parked question in the shared thread
-	parkedMessage   string             // the message to the thread the parked question waited for, see post
-	restart         string             // the binary a tool of that answer asked to start anew from
-	goOn            bool               // the session goes on by itself in that build, see GoOn
 	// resumed is when the last answer ended of a session that was loaded
 	// from where it is kept, until the agent is told so with the next
 	// message; zero otherwise.
@@ -598,16 +554,13 @@ func Share(services ...*Service) {
 	}
 }
 
-// Attach tells the Service what the node that serves it does: stop stops
-// the node, once Release asked for it and no answer is on its way, and
-// replace hands it over to a new build of ouro, once a tool asked for one
-// and no answer is on its way. Without replace a tool cannot ask for a new
-// build: a Service that is not served by a node has no node to replace.
-func (s *Service) Attach(stop func(), replace func(exe string)) {
+// Attach tells the Service what stops the node that serves it, once Release
+// asked for it and no answer is on its way.
+func (s *Service) Attach(stop func()) {
 	p := s.process()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stopNode, p.replace = stop, replace
+	p.stopNode = stop
 }
 
 // process returns the process s runs in.
@@ -741,28 +694,10 @@ func (s *Service) askQueued(ctx context.Context, id string, messages []queued) e
 	p := s.node
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case s.closed:
+	if s.closed {
 		return ErrStopped
-	case p.successor != "":
-		return ErrRestarting
 	}
 	se := s.get(id)
-	for i := range messages {
-		message := &messages[i]
-		if !message.generated || !restartNote(message.text) {
-			continue
-		}
-		// The durable restart note, not transient Routed flags, restores where
-		// the unanswered question must be offered after loading the archive.
-		// Only the last message counts: an older note was answered already.
-		for _, e := range slices.Backward(se.events) {
-			if e.Kind == Message {
-				message.routed = strings.HasPrefix(e.Text, restartThreadQuestionHead)
-				break
-			}
-		}
-	}
 	switch {
 	case se.cancel != nil && se.id == ThreadID:
 		// The thread takes what the owner says at any time: the answer on its
@@ -835,7 +770,7 @@ func (s *Service) begin(se *session, p *process, messages ...queued) {
 		}
 	}
 	s.answers.Add(1)
-	go s.answer(ctx, se, text, p.replace != nil, named)
+	go s.answer(ctx, se, text, named)
 	s.busy()
 }
 
@@ -864,16 +799,6 @@ func (s *Service) steerMedia(ctx context.Context, id, text string, images []chat
 			se.asked <- queued{text: text, images: images, hasAttachments: hasAttachments, source: chat.MessageSourceFrom(ctx)}
 			se.asked = nil
 			return nil
-		}
-		// Once a new build takes the node's place, the queue of the answer
-		// would be dropped with the process: refuse here, as askInput does
-		// where no answer is on its way, instead of losing the message.
-		p := s.node
-		p.mu.Lock()
-		handing := p.successor != ""
-		p.mu.Unlock()
-		if handing {
-			return ErrRestarting
 		}
 		se.queue = append(se.queue, queued{text: text, images: images, hasAttachments: hasAttachments, source: chat.MessageSourceFrom(ctx).Normalized()})
 		s.emit(se, Event{Kind: Queued, Text: text, Source: chat.MessageSourceFrom(ctx).Normalized()})
@@ -1118,9 +1043,8 @@ func (s *Service) transient(se *session, e Event) {
 }
 
 // answer runs the answer to text in se and tells what happens on the way.
-// With restartable a tool may ask for ouro to start anew. It ends once named
-// is closed: the session is named, or not, on the way.
-func (s *Service) answer(ctx context.Context, se *session, text string, restartable bool, named <-chan struct{}) {
+// It ends once named is closed: the session is named, or not, on the way.
+func (s *Service) answer(ctx context.Context, se *session, text string, named <-chan struct{}) {
 	defer s.answers.Done()
 	ctx = presentation.New(ctx)
 	s.mu.Lock()
@@ -1139,18 +1063,6 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 	ctx = assistant.WithOwnTools(ctx, se.extra)
 	ctx = assistant.WithAgent(ctx, agents.Of(se.agent))
 	s.mu.Unlock()
-	if restartable {
-		ctx = WithRestart(ctx, func(exe string) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			se.restart = exe
-		})
-		ctx = WithGoOn(ctx, func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			se.goOn = true
-		})
-	}
 	// What a tool tells of the jobs of the answer once it is over is not
 	// told: they end with it.
 	var jobs string
@@ -1167,28 +1079,9 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 			s.emit(se, Event{Kind: Jobs, Text: text})
 		}
 	})
-	// What the review of the answer proposes comes after its end. forThread
-	// says, once it is over, that the answer worked for the thread.
-	var suggested string
-	forThread := false
-	ctx = assistant.WithReview(ctx, func(text string) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !over {
-			suggested = text
-			return
-		}
-		if assistant.Taken(text) {
-			p := s.node
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			s.take(se, p, text, forThread)
-			return
-		}
-		s.emit(se, Event{Kind: Suggestion, Text: text})
-	})
 	// What the review of an answer that worked for the thread kept is shown
 	// in the thread too, where the owner wrote it.
+	forThread := false
 	var remembered []Event
 	ctx = assistant.WithRemembered(ctx, func(r assistant.Remembered) {
 		args, _ := json.Marshal(r) // of strings, numbers and bools only
@@ -1270,7 +1163,7 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 	// An answer that ends because the node goes away is brought on again by
 	// the next image, see GoOn; one that ended of itself or was stopped by
 	// the owner takes its mark back.
-	if s.archive != nil && se.scheduled == nil && !(end.Kind == Canceled && (p.successor != "" || s.closed)) {
+	if s.archive != nil && se.scheduled == nil && !(end.Kind == Canceled && s.closed) {
 		if err := s.archive.EndAnswer(history.Owner(se.id)); err != nil {
 			s.archive.log("the end of the answer of the session %s cannot be kept: %v", se.id, err)
 		}
@@ -1303,68 +1196,12 @@ func (s *Service) answer(ctx context.Context, se *session, text string, restarta
 		// own is for that.
 		se.queue = slices.DeleteFunc(se.queue, func(m queued) bool { return m.note })
 	}
-	if suggested != "" {
-		if assistant.Taken(suggested) {
-			// In cyberpsycho mode nothing waits as a suggestion: the review's
-			// change is made at once, by the next answer of this session,
-			// which the queue below starts.
-			se.queue = append(se.queue, queued{text: suggested, generated: true, routed: forThread}) // see take
-		} else {
-			s.emit(se, Event{Kind: Suggestion, Text: suggested})
-		}
-	}
 	for _, e := range remembered {
 		s.remembered(se, e, forThread)
 	}
-	if se.restart != "" {
-		// Commit the completion intent before the replacement can be scheduled.
-		// If durability fails, keep serving rather than report a restart later
-		// that no gateway can reliably observe.
-		durable := true
-		if s.archive != nil {
-			if err := s.archive.PendingRestart(history.Owner(se.id), processInstance, presentation.NewID(), se.restart); err != nil {
-				s.archive.log("the restart of the session %s cannot be kept: %v", se.id, err)
-				durable = false
-			}
-		}
-		if durable {
-			s.emit(se, Event{Kind: Restart, PresentationID: presentation.NewID(), Text: se.restart})
-			if p.successor == "" { // the first build asked for is the one
-				p.successor = se.restart
-				p.scheduleRestart()
-			}
-		}
-		if durable && se.goOn && s.archive != nil {
-			if err := s.archive.GoOn(history.Owner(se.id)); err != nil {
-				s.archive.log("the session %s does not go on by itself in the new build: %v", se.id, err)
-			}
-		}
-		se.restart = ""
-	}
-	if len(se.parked) > 0 {
-		head := restartQuestionHead
-		switch {
-		case se.parkedMessage != "":
-			head = fmt.Sprintf(restartMessageHead, se.parkedMessage, se.parkedMessage)
-		case se.parkedRouted:
-			head = restartThreadQuestionHead
-		}
-		if err := s.agent.Note(presentation.As(context.Background(), presentation.NewID()), se.id, head+string(se.parked)); err != nil && s.archive != nil {
-			s.archive.log("the pending question of session %s cannot be kept: %v", se.id, err)
-		}
-		if s.archive != nil {
-			if err := s.archive.GoOn(history.Owner(se.id)); err != nil {
-				s.archive.log("the pending question of session %s cannot be resumed: %v", se.id, err)
-			}
-		}
-		se.parked = nil
-		se.parkedRouted = false
-		se.parkedMessage = ""
-	}
-	se.goOn = false
 	// What was queued too late for this answer is the next message, unless
 	// the node takes none: then it is lost with the process.
-	if !s.closed && p.successor == "" {
+	if !s.closed {
 		messages := ready(se)
 		switch {
 		case end.Kind == Canceled && !slices.ContainsFunc(messages, func(m queued) bool { return m.task == nil }):
@@ -1454,23 +1291,13 @@ func (s *Service) tell(se *session, e Event) {
 	}
 }
 
-// settle does what waits for no answer to be on its way: the node is
-// replaced by a new build, or stopped. p.mu is held.
+// settle stops the node once Release asked for it and no answer is on its
+// way. p.mu is held.
 func (p *process) settle() {
 	if p.answering > 0 {
 		return
 	}
-	switch {
-	case p.successor != "":
-		if p.restartTimer != nil {
-			p.restartTimer.Stop()
-		}
-		if p.replace != nil {
-			replace := p.replace
-			p.replace = nil // schedule the replacement only once
-			replace(p.successor)
-		}
-	case p.release && p.stopNode != nil:
+	if p.release && p.stopNode != nil {
 		p.release = false
 		p.stopNode()
 	}
@@ -1865,7 +1692,7 @@ func (s *Service) Releases() bool {
 		return false
 	}
 	p.release = true
-	stops := p.answering == 0 && p.successor == "" && p.stopNode != nil
+	stops := p.answering == 0 && p.stopNode != nil
 	p.settle()
 	return stops
 }

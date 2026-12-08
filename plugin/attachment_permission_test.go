@@ -21,7 +21,7 @@ func (m *attachmentPermissionModel) Complete(_ context.Context, _ string, messag
 	}
 	if !m.called {
 		m.called = true
-		return openai.Message{ToolCalls: []openai.ToolCall{{ID: "1", Type: "function", Function: openai.FunctionCall{Name: assistant.ToolRebuild, Arguments: `{}`}}}}, nil
+		return openai.Message{ToolCalls: []openai.ToolCall{{ID: "1", Type: "function", Function: openai.FunctionCall{Name: "delete", Arguments: `{}`}}}}, nil
 	}
 	for _, msg := range messages {
 		if msg.Role == "tool" && strings.Contains(msg.Content, "sent attachments instead of explicit permission") {
@@ -37,7 +37,7 @@ func TestAttachmentMarkerCannotApprovePermission(t *testing.T) {
 		m := &attachmentPermissionModel{}
 		runs, kept, asked := 0, 0, 0
 		b := assistant.Builder{LLM: func(string) (agent.LLM, error) { return m, nil }, Tools: func() []agent.Tool {
-			return []agent.Tool{{Name: assistant.ToolRebuild, Description: "test only", Schema: `{"type":"object"}`, Run: func(context.Context, json.RawMessage) (string, error) { runs++; return "ran", nil }}}
+			return []agent.Tool{{Name: "delete", Description: "test only", Schema: `{"type":"object"}`, Run: func(context.Context, json.RawMessage) (string, error) { runs++; return "ran", nil }}}
 		}}.WithAllowing(func(config.Call) error { kept++; return nil })
 		cfg := config.Config{Access: "test", Model: "test", Name: "test"}
 		a := assistant.New(func() (config.Config, error) { return cfg, nil }, b, func(string, ...any) {})

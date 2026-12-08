@@ -152,15 +152,15 @@ func TestNativeWindowStreamsAndRestarts(t *testing.T) {
 		}
 		// Every restart is told, also the one after a told restart: the page
 		// reopens the thread on the node that runs anew each time.
-		for _, exe := range []string{"/new/ouro", "/other/ouro"} {
-			live <- plugin.SessionEvent{Kind: plugin.SessionRestart, Text: exe}
+		for _, id := range []string{"img-2", "img-3"} {
+			w.restart()
 			select {
 			case got := <-events:
 				if got.name != "ouro:restarting" {
 					t.Fatalf("event %q", got.name)
 				}
 			case <-time.After(5 * time.Second):
-				t.Fatalf("the restart for %s was not announced", exe)
+				t.Fatalf("the restart for %s was not announced", id)
 			}
 		}
 		select {

@@ -13,7 +13,6 @@ import (
 	"ouroboros/internal/llm"
 	"ouroboros/internal/memory"
 	"ouroboros/internal/presentation"
-	"ouroboros/internal/update"
 	"ouroboros/plugin"
 )
 
@@ -56,9 +55,8 @@ func Plugin(dir home.Dir) plugin.Plugin {
 			Tools:     func() []agent.Tool { return plugin.All[plugin.Tool](ctx) },
 			Failures:  dir.Failures(),
 			Workspace: dir.WorkingDir(),
-			Source:    update.Source,
-		}.WithConfig(dir.Config, dir.Proposals()).WithSuggestions(dir.Suggestions()).WithMemories(memories.Store).WithAgents(dir.Agents()).WithAllowing(dir.Allow)
-		bot = assistant.New(dir.Config, builder, dir.Log).WithDebug(dir.Debug).WithYolo(dir.Yolo).WithCyberpsycho(dir.Cyberpsycho)
+		}.WithConfig(dir.Config, dir.Proposals()).WithMemories(memories.Store).WithAgents(dir.Agents()).WithAllowing(dir.Allow)
+		bot = assistant.New(dir.Config, builder, dir.Log).WithDebug(dir.Debug).WithYolo(dir.Yolo)
 		plugin.Add(ctx, plugin.ToolView{Tool: assistant.ToolDelegate, Show: assistant.Delegating, Detail: assistant.HowItEnded})
 		return services{builder, bot}, nil
 	})

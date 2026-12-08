@@ -31,7 +31,7 @@ func (c *typingConnection) TypingTo(ctx context.Context, room, peer string, acti
 }
 
 func TestAnswering(t *testing.T) {
-	for _, end := range []plugin.SessionKind{plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled, plugin.SessionRestart, plugin.SessionRestarted} {
+	for _, end := range []plugin.SessionKind{plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled} {
 		events := []plugin.SessionEvent{{Kind: plugin.SessionMessage}, {Kind: plugin.SessionStep}, {Kind: end}}
 		if !answering("s1", events[:2]) || answering("s1", events) {
 			t.Fatalf("wrong state for %v", end)

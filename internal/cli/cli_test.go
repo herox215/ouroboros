@@ -85,7 +85,7 @@ func TestStandardOuro(t *testing.T) {
 	}
 	// The commands are listed in the order of the plugins.
 	at := -1
-	for _, command := range []string{"ouro start", "ouro stop", "ouro status", "ouro serve", "ouro list", "ouro chat", "ouro ask", "ouro tui", "ouro gui", "ouro update"} {
+	for _, command := range []string{"ouro start", "ouro stop", "ouro status", "ouro serve", "ouro list", "ouro chat", "ouro ask", "ouro tui", "ouro gui"} {
 		next := strings.Index(out.String(), command)
 		if next <= at {
 			t.Fatalf("%q is missing or out of order in:\n%s", command, out.String())
@@ -99,7 +99,7 @@ func TestStandardOuro(t *testing.T) {
 func TestPluginsTurnedOff(t *testing.T) {
 	s := clitest.Settings(t)
 	cfg := clitest.NodeConfig(s)
-	cfg.Plugins = &config.Plugins{Off: []string{"talk", "update", "tui", "gui", "gone"}}
+	cfg.Plugins = &config.Plugins{Off: []string{"talk", "tui", "gui", "gone"}}
 	config.Save(s.Home, cfg)
 	names := func() []string {
 		var names []string
@@ -109,10 +109,10 @@ func TestPluginsTurnedOff(t *testing.T) {
 		return names
 	}
 	got := names()
-	if slices.Contains(got, "talk") || slices.Contains(got, "update") || slices.Contains(got, "gui") || !slices.Contains(got, "tui") || !slices.Contains(got, "history") || !slices.Contains(got, "memory") {
+	if slices.Contains(got, "talk") || slices.Contains(got, "gui") || !slices.Contains(got, "tui") || !slices.Contains(got, "history") || !slices.Contains(got, "memory") {
 		t.Fatalf("running %v", got)
 	}
-	if _, err := clitest.Run(t, s, "", "update"); err == nil {
+	if _, err := clitest.Run(t, s, "", "list"); err == nil {
 		t.Error("the command of a plugin turned off runs")
 	}
 	// Without discovery, peers cannot start: everything runs.
@@ -389,7 +389,6 @@ func TestOnlyTheListKnowsTheTerminalUI(t *testing.T) {
 		{"internal", "plugins", "assistant"}, {"internal", "plugins", "base"}, {"internal", "plugins", "discovery"},
 		{"internal", "plugins", "node"}, {"internal", "plugins", "openai"}, {"internal", "plugins", "peers"},
 		{"internal", "plugins", "session"}, {"internal", "plugins", "tailscale"}, {"internal", "plugins", "talk"},
-		{"internal", "plugins", "update"},
 	} {
 		for _, path := range imports(t, dir...) {
 			if path == "ouroboros/internal/plugins/tui" || path == "ouroboros/internal/tui" {

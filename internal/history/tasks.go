@@ -224,7 +224,7 @@ func (a *Archive) RestartedTasks(processID string) (map[string][]Task, error) {
 	}
 	defer tx.Rollback()
 	// Acquire the writer lock before selecting the tasks.
-	if _, err = tx.Exec("UPDATE history_sessions SET goon=goon WHERE 0"); err != nil {
+	if _, err = tx.Exec("UPDATE history_sessions SET answering=answering WHERE 0"); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query("SELECT t.session_id,t.n,t.title,t.since FROM history_tasks t JOIN history_sessions s ON s.id=t.session_id "+

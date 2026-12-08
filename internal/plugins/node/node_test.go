@@ -309,51 +309,30 @@ func TestPeersDoNotShareAConversation(t *testing.T) {
 	}
 }
 
-// again is a plugin with a tool that asks for ouro to start anew from exe.
-func again(exe string) plugin.Plugin {
-	return plugin.New("again", func(ctx *plugin.Context, _ struct{}) error {
-		plugin.Add(ctx, plugin.NewTool("again", "starts ouro anew", nil, func(ctx context.Context, _ struct{}) (string, error) {
-			if !plugin.Restart(ctx, exe) {
-				return "", errors.New("nobody starts ouro anew")
-			}
-			return "starting anew", nil
-		}))
-		return nil
-	})
-}
-
-// A node that a tool asks for a new build of ends with plugin.Restarting once
-// the answer is given. The new node finds the sessions in the archive, and so
-// does a node started after one that stopped: the agent goes on
-// with what it remembers, told that ouro started anew.
+// A node started after one that stopped finds its sessions in the archive:
+// the agent goes on with what it remembers, told that ouro started anew.
 func TestServeKeepsTheSessions(t *testing.T) {
 	s := clitest.Settings(t)
 	config.Save(s.Home, clitest.NodeConfig(s))
-	n := clitest.Serve(t, s, again("/new/ouro"))
+	n := clitest.Serve(t, s)
 	app, _ := clitest.NewApp(t, s, "")
 	sessions, _ := cli.Service[plugin.Sessions](app)
-	if reply, err := plugin.Await(context.Background(), sessions, "c1", "!again"); err != nil || !strings.Contains(reply, "starting anew") {
+	if reply, err := plugin.Await(context.Background(), sessions, "c1", "hello"); err != nil || !strings.Contains(reply, "hello") {
 		t.Fatalf("got %q, %v", reply, err)
 	}
-	err := n.Wait()
-	r, ok := errors.AsType[*plugin.Restarting](err)
-	if !ok || r.Exe != "/new/ouro" {
-		t.Fatalf("got %v", err)
-	}
-	for _, kv := range r.Env {
-		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "OURO_") {
-			t.Setenv(k, v)
-		}
+	if err := n.Stop(); err != nil {
+		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Join(home.Dir(s.Home).History(), "ouroboros.sqlite")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("the session archived: %v, %v", info, err)
 	}
+
 	next := clitest.Serve(t, s)
-	if list, err := sessions.List(context.Background()); err != nil || len(list) != 1 || list[0].ID != "c1" || list[0].Title != "!again" {
+	if list, err := sessions.List(context.Background()); err != nil || len(list) != 1 || list[0].ID != "c1" || list[0].Title != "hello" {
 		t.Fatalf("the new node has %+v, %v", list, err)
 	}
 	reply, err := plugin.Await(context.Background(), sessions, "c1", "and now?")
-	if err != nil || !strings.Contains(reply, "turns=5 last=[A note of ouro, which the owner did not write: ouro started anew since the last answer of this conversation, less than a minute ago.") ||
+	if err != nil || !strings.Contains(reply, "turns=3 last=[A note of ouro, which the owner did not write: ouro started anew since the last answer of this conversation, less than a minute ago.") ||
 		!strings.HasSuffix(reply, "]\n\nand now?") {
 		t.Fatalf("the agent of the new node should remember: %q, %v", reply, err)
 	}
@@ -370,17 +349,17 @@ func TestServeKeepsTheSessions(t *testing.T) {
 			asked = append(asked, e.Text)
 		}
 	}
-	if err != nil || !slices.Equal(asked, []string{"!again", "and now?"}) || past[len(past)-1].Kind != plugin.SessionAnswer {
+	if err != nil || !slices.Equal(asked, []string{"hello", "and now?"}) || past[len(past)-1].Kind != plugin.SessionAnswer {
 		t.Fatalf("past %+v, %v", past, err)
 	}
-	if reply, err := plugin.Await(context.Background(), sessions, "c1", "still there?"); err != nil || !strings.Contains(reply, "turns=7 last=[A note of ouro, which the owner did not write: ") {
+	if reply, err := plugin.Await(context.Background(), sessions, "c1", "still there?"); err != nil || !strings.Contains(reply, "turns=5 last=[A note of ouro, which the owner did not write: ") {
 		t.Fatalf("got %q, %v", reply, err)
 	}
 }
 
-// A session that asked to go on by itself once ouro runs anew is told so by
+// A session whose answer was interrupted when the node stopped is told so by
 // the node that starts next, and answers without the owner.
-func TestServeGoesOnWithTheSessionsThatAsked(t *testing.T) {
+func TestServeResumesInterruptedSessions(t *testing.T) {
 	s := clitest.Settings(t)
 	config.Save(s.Home, clitest.NodeConfig(s))
 	n := clitest.Serve(t, s)
@@ -393,7 +372,7 @@ func TestServeGoesOnWithTheSessionsThatAsked(t *testing.T) {
 	if err := n.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	if err := history.Open(home.Dir(s.Home).History()).GoOn(history.Owner("c1")); err != nil {
+	if err := history.Open(home.Dir(s.Home).History()).BeginAnswer(history.Owner("c1")); err != nil {
 		t.Fatal(err)
 	}
 	clitest.Serve(t, s)
@@ -405,7 +384,7 @@ func TestServeGoesOnWithTheSessionsThatAsked(t *testing.T) {
 	}
 	wentOn := func(e plugin.SessionEvent) bool {
 		return e.Kind == plugin.SessionAnswer && strings.HasPrefix(e.Text, "[gpt-4o] turns=3 ") &&
-			strings.Contains(e.Text, "[Not from the owner: ouro runs the build you asked for now. Go on with what you were doing.]") &&
+			strings.Contains(e.Text, "[Not from the owner: this answer was stopped in the middle when ouro started anew") &&
 			strings.Contains(e.Text, `This chat is "c1" in the history archive.`) &&
 			strings.Contains(e.Text, "build it")
 	}

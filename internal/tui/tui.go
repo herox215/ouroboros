@@ -9,7 +9,7 @@
 // keys and the messages on to that screen. Each screen is a type of its own
 // with its state, its keys and its view: modelScreen (/model),
 // settingsScreen (/settings), sessionsScreen (/session), contextScreen
-// (/context), requestsScreen (/suggestions), pluginScreen (what plugins added),
+// (/context), pluginScreen (what plugins added),
 // splashScreen, and onboarding for the setup. A method of a screen takes the
 // Model for what it shares.
 package tui
@@ -18,7 +18,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ import (
 	"ouroboros/plugin"
 )
 
-// refreshInterval is how often node status, suggestions and the
+// refreshInterval is how often node status and the
 // screen of a plugin that is open are checked. Tests shorten it.
 var refreshInterval = 10 * time.Second
 
@@ -45,18 +44,6 @@ type Fallback = plugin.Fallback
 // Models are the models of one access of the node, as Models of a Backend
 // lists them for the model screen (/model).
 type Models = plugin.AccessModels
-
-// Contacts is the backend contacts snapshot. Legacy approval data is ignored
-// by the TUI; only Suggestions are displayed and decided here.
-type Contacts struct {
-	Incoming    []plugin.Request
-	Outgoing    []plugin.Request
-	Proposals   []plugin.Proposal
-	Suggestions []plugin.Suggestion
-}
-
-// waiting is how many entries wait for a decision.
-func (c Contacts) waiting() int { return len(c.Suggestions) }
 
 // Backend is what the UI controls.
 type Backend interface {
@@ -114,12 +101,6 @@ type Backend interface {
 	Services(ctx context.Context) ([]plugin.ServiceInfo, error)
 	// StopService stops the service id.
 	StopService(ctx context.Context, id string) error
-	Contacts() (Contacts, error)
-	// TakeSuggestion and DropSuggestion decide on a change of ouro the
-	// review of an answer suggested: either drops it from those that wait,
-	// and TakeSuggestion returns it, for the agent to make.
-	TakeSuggestion(id string) (plugin.Suggestion, error)
-	DropSuggestion(id string) error
 	// UndoRemembered takes back the memory the review of an answer kept,
 	// as the Args of a plugin.SessionRemembered tell it.
 	UndoRemembered(args json.RawMessage) error
@@ -162,9 +143,8 @@ type Backend interface {
 	// of the node tells much more of every call of the LLM. Status says
 	// whether it is on.
 	SetDebug(on bool) error
-	// SetMode makes mode the mode of the node, one of "off", "yolo" or
-	// "cyberpsycho": yolo and cyberpsycho exclude each other. Status says
-	// which one is on.
+	// SetMode makes mode the mode of the node, one of "off" or "yolo".
+	// Status says which one is on.
 	SetMode(mode string) error
 	// SetWebPassword makes password what the page of the thread on the
 	// network asks for, and "" what it has none: without one it is served to
@@ -204,7 +184,7 @@ type Backend interface {
 type Event struct {
 	Kind plugin.SessionKind
 	// Text is the message, what the agent said along with the tools it asks
-	// for, the answer, why it failed, or the binary ouro starts anew from.
+	// for, the answer, or why it failed.
 	// Of a call of a tool it is what is shown of it, like "asking beta", ""
 	// for nothing; once Done, it may say more, like how long the call took.
 	// For kind "directory", it is the absolute project path, or empty to use
@@ -240,13 +220,12 @@ type Event struct {
 	Remembered json.RawMessage
 }
 
-// screen is the top-level view: the chat, the suggestions dialog, the list
-// of the commands or a screen a plugin contributed.
+// screen is the top-level view: the chat, the list of the commands, or a
+// screen a plugin contributed.
 type screen int
 
 const (
 	screenChat screen = iota
-	screenSuggestions
 	screenHelp
 	screenPlugin // the one of Model.screens that is open
 	screenModel  // the models of the provider, for /model
@@ -270,9 +249,6 @@ type entry struct {
 	// task is the report of a task the agent delegated, which its answer
 	// takes like a message of the owner: text is its line.
 	task bool
-	// suggestion is what the review of the answer before it proposes to
-	// change of ouro: text is its line.
-	suggestion bool
 	// picture is a picture the agent showed as the answer went on: text is
 	// the name the window and the page serve it under.
 	picture bool
@@ -326,7 +302,6 @@ type conversation struct {
 	thread    thread              // how far its newest word is drawn in, see advance
 	pending   bool                // request submitted or answer on its way: what is sent meanwhile is queued
 	queued    []string            // the messages that wait for the answer on its way to take them
-	awaiting  *awaitingSend       // a message the node refused while it starts anew, see retryAwaiting
 	running   bool                // the node has said an answer is on its way
 	doing     string              // what the agent is waiting for, like "asking beta"
 	asking    *asking             // what the agent asks the owner and waits for; nil without a question
@@ -399,10 +374,6 @@ type Model struct {
 	notice    string
 	noticeErr bool
 
-	resuming     *conversation // the resumed chat waits for its history before showing empty artwork
-	restarts     string        // the binary the UI quit for ouro to start anew from
-	restartFrame int           // ASCII transition before handing over the process
-
 	sessions sessionsScreen // the list of the sessions, for /session
 	ticks    int            // of the spinner, which the sessions screen animates with
 
@@ -422,14 +393,13 @@ type Model struct {
 	frameOK    bool
 	reuseFrame bool
 
-	suggestionRequests requestsScreen // reviews awaiting a decision
-	screen             screen
-	commands           []command    // of the UI, then of the plugins
-	suggest            int          // the command selected of those suggested while one is typed
-	entered            []string     // what the owner entered, the latest last, for up and down
-	recall             recall       // where up and down are in it
-	plugins            pluginScreen // the screens the plugins contributed, and the one that is open
-	choice             int          // the action selected: accept or reject, or one of a screen
+	screen   screen
+	commands []command    // of the UI, then of the plugins
+	suggest  int          // the command selected of those suggested while one is typed
+	entered  []string     // what the owner entered, the latest last, for up and down
+	recall   recall       // where up and down are in it
+	plugins  pluginScreen // the screens the plugins contributed, and the one that is open
+	choice   int          // the action selected on a plugin screen
 
 	picker   modelScreen  // the models of the accesses, for /model
 	effort   effortScreen // the slider of the effort, for /effort
@@ -562,10 +532,6 @@ type (
 		status Status
 		err    error
 	}
-	contactsMsg struct {
-		trust Contacts
-		err   error
-	}
 	// bodyMsg is what the screen of a plugin shows.
 	bodyMsg struct {
 		screen int
@@ -594,7 +560,7 @@ func (m *Model) Init() tea.Cmd {
 		m.openSetup(true)
 	}
 	m.splash.animating = true
-	return tea.Batch(m.goOnline, m.loadContacts, m.loadSessions, m.watch(m.chat), tick(), tea.RequestBackgroundColor, tea.Raw(terminalQuery), splashTick(), m.animate())
+	return tea.Batch(m.goOnline, m.loadSessions, m.watch(m.chat), tick(), tea.RequestBackgroundColor, tea.Raw(terminalQuery), splashTick(), m.animate())
 }
 
 func splashTick() tea.Cmd {
@@ -623,18 +589,13 @@ func (m *Model) goOnline() tea.Msg {
 	return m.refreshStatus()
 }
 
-func (m *Model) loadContacts() tea.Msg {
-	trust, err := m.backend.Contacts()
-	return contactsMsg{trust, err}
-}
-
-// refresh reloads the node status, the suggestions, the sessions
+// refresh reloads the node status, the sessions
 // and the screen of a plugin that is open.
 func (m *Model) refresh() tea.Cmd {
 	if m.screen == screenPlugin {
-		return tea.Batch(m.refreshStatus, m.loadContacts, m.loadSessions, m.plugins.load(m))
+		return tea.Batch(m.refreshStatus, m.loadSessions, m.plugins.load(m))
 	}
-	return tea.Batch(m.refreshStatus, m.loadContacts, m.loadSessions)
+	return tea.Batch(m.refreshStatus, m.loadSessions)
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -729,9 +690,6 @@ func (m *Model) animateSplash() tea.Cmd {
 // pictures and dots of a session at work, a name that is still coming in, or
 // what a dialog draws moving. Everything else stands until something changes.
 func (m *Model) moving() bool {
-	if m.restartFrame > 0 {
-		return false // the frames of the restart carry themselves
-	}
 	if m.splash.show {
 		return false // the splash has its own clock
 	}
@@ -750,8 +708,8 @@ func (m *Model) moving() bool {
 		if m.streaming {
 			return false // the frames of the answer draw the chat already
 		}
-		if m.chat.awaiting != nil || m.waiting() != "" {
-			return true // the frame of the restart, or the picture of the wait
+		if m.waiting() != "" {
+			return true // the picture of the wait
 		}
 		return m.sideWidth() > 0 && m.anyRunning()
 	case screenSessions:
@@ -762,8 +720,6 @@ func (m *Model) moving() bool {
 		return len(m.config.rows) == 0 && m.config.err == nil
 	case screenMemory:
 		return !m.memories.loaded && m.memories.err == nil
-	case screenMode:
-		return modeNames[m.mode.at] == "cyberpsycho"
 	case screenEffort:
 		return true // the signals run through the mesh
 	}
@@ -799,15 +755,6 @@ func (m *Model) watchRunning() tea.Cmd {
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.restartFrame > 0 {
-		switch msg := msg.(type) {
-		case restartFrameMsg:
-			return m, m.advanceRestart()
-		case tea.WindowSizeMsg:
-			m.width, m.height = msg.Width, msg.Height
-		}
-		return m, nil
-	}
 	defer func() {
 		if m.profiles == nil {
 			m.syncNameAnimation()
@@ -876,12 +823,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.renderHistory(true) // the empty chat names the agent
 			}
 		}
-	case contactsMsg:
-		if msg.err != nil {
-			m.setNotice("contacts: "+msg.err.Error(), true)
-		} else {
-			m.suggestionRequests.apply(m, Contacts{Suggestions: msg.trust.Suggestions})
-		}
 	case modelsMsg:
 		m.picker.loaded(m, msg)
 	case fallbacksMsg:
@@ -906,18 +847,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.unwatched(msg.id)
 	case rewatchMsg:
 		return m, m.watch(m.chats[msg.id])
-	case restartRetryMsg:
-		return m, m.retryRestarting()
-	case restartSentMsg:
-		return m, m.restartSent(msg)
 	case askedMsg:
 		return m, m.asked(msg)
-	case takenMsg:
-		return m, m.taken(msg)
 	case undoneMsg:
 		m.undone(msg)
-	case acceptedAllMsg:
-		return m, m.acceptedAll(msg)
 	case unsteeredMsg:
 		m.unsteered(msg)
 	case pastedMsg:
@@ -1081,8 +1014,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.leave()
 	}
 	switch m.screen {
-	case screenSuggestions:
-		return m.suggestionRequests.handleKey(m, msg)
 	case screenPlugin:
 		return m.plugins.handleKey(m, msg)
 	case screenModel:
@@ -1164,130 +1095,12 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// requestsScreen holds the suggestions awaiting a decision.
-type requestsScreen struct {
-	acceptingAll bool     // a bulk decision is on its way
-	trust        Contacts // what waits
-	sel          int      // the entry selected
-}
-
-// handleKey handles keys in the suggestions dialog: up and
-// down select an entry, left and right whether to accept or reject it, and
-// enter decides.
-func (r *requestsScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.String() {
-	case "esc":
-		m.screen = screenChat
-	case "up", "k":
-		r.selectAt(m, r.sel-1)
-	case "down", "j":
-		r.selectAt(m, r.sel+1)
-	case "left", "h":
-		m.choice = accept
-	case "right", "l":
-		m.choice = reject
-	case "a":
-		return r.acceptAll(m)
-	case "enter":
-		return r.decide(m, m.choice == accept)
-	}
-	return nil
-}
-
-// The choices for a suggestion.
-const (
-	accept = iota
-	reject
-)
-
 // leave quits the UI and stops its backend calls. Answers on their way
 // belong to the node: they go on.
 func (m *Model) leave() tea.Cmd {
 	m.closeSound()
 	m.quit()
 	return tea.Quit
-}
-
-func (m *Model) openSuggestions() tea.Cmd {
-	m.screen = screenSuggestions
-	m.suggestionRequests.sel, m.choice = 0, accept
-	return m.loadContacts
-}
-
-func (r *requestsScreen) selectAt(m *Model, i int) {
-	if i != r.sel {
-		m.choice = accept // what is decided is chosen anew for each entry
-	}
-	if r.trust.waiting() == 0 {
-		r.sel = 0
-		return
-	}
-	r.sel = cycle(i, 0, r.trust.waiting()+1) // the last entry accepts all
-}
-
-func (r *requestsScreen) decide(m *Model, accept bool) tea.Cmd {
-	if r.acceptingAll {
-		return nil
-	}
-	if r.trust.waiting() > 0 && r.sel == r.trust.waiting() {
-		return r.acceptAll(m)
-	}
-	if r.sel >= r.trust.waiting() {
-		return nil
-	}
-	return r.decideSuggestion(m, r.trust.Suggestions[r.sel], accept)
-}
-
-// decideSuggestion takes or drops a change of ouro a review suggested. One
-// that is taken is the task of a new conversation, see taken.
-func (r *requestsScreen) decideSuggestion(m *Model, s plugin.Suggestion, accept bool) tea.Cmd {
-	return func() tea.Msg {
-		if !accept {
-			if err := m.backend.DropSuggestion(s.ID); err != nil {
-				return actionMsg{err: err}
-			}
-			return actionMsg{done: "suggestion dropped"}
-		}
-		taken, err := m.backend.TakeSuggestion(s.ID)
-		return takenMsg{taken, err}
-	}
-}
-
-// takenMsg is a suggestion the owner took, for the agent to make.
-type takenMsg struct {
-	suggestion plugin.Suggestion
-	err        error
-}
-
-// taken has the agent make the suggestion the owner took, in a new
-// conversation: the one shown goes on.
-func (m *Model) taken(msg takenMsg) tea.Cmd {
-	if msg.err != nil {
-		m.setNotice(msg.err.Error(), true)
-		return m.refresh()
-	}
-	m.removeSuggestion(msg.suggestion.ID)
-	c := m.newChat()
-	c.pending, c.art = true, 1
-	text, id := plugin.SuggestedTask(msg.suggestion), c.contextID // c is replayed meanwhile
-	ask := func() tea.Msg {
-		return askedMsg{id: id, text: text, err: m.backend.Ask(plugin.WithMessageSource(m.ctx, plugin.MessageSource{Interface: "tui"}), id, text)}
-	}
-	m.setNotice(m.agentName()+" makes the suggestion in the background", false)
-	return tea.Batch(m.watch(c), ask, m.refresh())
-}
-
-func (r *requestsScreen) apply(m *Model, trust Contacts) {
-	trust = Contacts{Suggestions: trust.Suggestions}
-	// A removed item must not turn an individual decision into Accept all.
-	all := r.trust.waiting() > 0 && r.sel == r.trust.waiting()
-	if all {
-		r.sel = trust.waiting()
-	} else if r.sel >= trust.waiting() {
-		r.sel = 0
-	}
-	r.trust = trust
-	r.selectAt(m, r.sel)
 }
 
 // setup opens the setup of the node. The node keeps running until what the
@@ -1323,9 +1136,6 @@ func (m *Model) send() tea.Cmd {
 		m.input.Reset()
 		return m.choose(text)
 	}
-	// A message that waits for the node to come back goes out now if the
-	// node takes it: one that does not is held again, with a fresh wait.
-	c.awaiting = nil
 	id := c.contextID
 	if c.pending {
 		// The answer on its way takes it as soon as it can: until then it is
@@ -1357,8 +1167,6 @@ type askedMsg struct {
 
 // asked takes what the backend said to a message. One that is not on its
 // way goes back into the input, unless something else was typed meanwhile.
-// One the node refused because it starts anew with a new build waits there
-// and goes out by itself once the node is back, see retryAwaiting.
 func (m *Model) asked(msg askedMsg) tea.Cmd {
 	if msg.err == nil {
 		return nil
@@ -1366,22 +1174,6 @@ func (m *Model) asked(msg askedMsg) tea.Cmd {
 	c := m.chats[msg.id]
 	c.pending = c.running
 	c.asking.unsent()
-	if errors.Is(msg.err, plugin.ErrRestarting) {
-		typed := c.labelled(msg.text)
-		c.awaiting = &awaitingSend{text: msg.text, typed: typed, steer: msg.steer, since: m.now()}
-		if c == m.chat {
-			if m.input.Value() == "" {
-				m.input.SetValue(typed)
-			}
-			m.renderHistory(m.history.AtBottom())
-		} else {
-			if c.draft == "" {
-				c.draft = typed
-			}
-			m.setNotice("ouro restarts with the new build · the message in "+place(c)+" goes out when it is back", false)
-		}
-		return retryRestart()
-	}
 	if c == m.chat {
 		if m.input.Value() == "" {
 			m.input.SetValue(c.labelled(msg.text))
@@ -1455,76 +1247,6 @@ func (e *entry) waitingFor() string {
 // add appends an entry to the conversation.
 func (c *conversation) add(e entry) {
 	c.entries = append(c.entries, e)
-}
-
-// Restarts reports whether the UI quit for ouro to start anew, and from
-// which binary: the session it showed is Current, to go on with by Resume.
-func (m *Model) Restarts() (exe string, ok bool) {
-	if m.profiles != nil {
-		for _, model := range m.profiles.models {
-			if exe, ok := model.Restarts(); ok {
-				return exe, true
-			}
-		}
-		return "", false
-	}
-	return m.restarts, m.restarts != ""
-}
-
-// Current is the ID of the session the UI shows.
-// A conversation of a peer is none: then it is a new one.
-func (m *Model) Current() string {
-	if m.profiles != nil {
-		return m.profiles.current().Current()
-	}
-	if m.chat.peer != "" {
-		return plugin.NewID()
-	}
-	return m.chat.contextID
-}
-
-// Resume makes the UI show the session id, as another UI did before ouro
-// started anew, without the splash: it is to be called before the UI is
-// shown.
-func (m *Model) Resume(id string) {
-	if m.profiles != nil {
-		m.profiles.current().Resume(id)
-		return
-	}
-	delete(m.chats, m.chat.contextID)
-	m.chat = m.conversation(id)
-	m.chat.fresh = false
-	m.resuming = m.chat
-	m.splash.show = false
-	m.renderHistory(true)
-	m.setNotice("restarted with the new build", false)
-}
-
-// Draft is what is typed into the input and not sent yet: the text, and the
-// pictures and files that its labels stand for.
-type Draft struct {
-	Text   string   `json:"text"`
-	Images []string `json:"images,omitempty"`
-	Files  []string `json:"files,omitempty"`
-}
-
-// Draft returns what is typed into the input of the profile the UI shows.
-func (m *Model) Draft() Draft {
-	if m.profiles != nil {
-		return m.profiles.current().Draft()
-	}
-	return Draft{Text: m.input.Value(), Images: m.chat.images, Files: m.chat.files}
-}
-
-// SetDraft puts d back into the input of the profile the UI shows: what was
-// typed there before ouro started anew, to go on with.
-func (m *Model) SetDraft(d Draft) {
-	if m.profiles != nil {
-		m.profiles.current().SetDraft(d)
-		return
-	}
-	m.input.SetValue(d.Text)
-	m.chat.images, m.chat.files = d.Images, d.Files
 }
 
 // newConversation starts a new session and shows it. The session that was

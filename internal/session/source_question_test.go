@@ -65,12 +65,12 @@ func TestQuestionRepliesKeepExactValuesWithSource(t *testing.T) {
 func TestGeneratedInputHasNoInterfaceSource(t *testing.T) {
 	s := service(t, &fakeAgent{})
 	se := &session{id: "s1", watchers: map[chan Event]struct{}{}}
-	messages := s.taken(se, []queued{{text: goOnText, generated: true}, {text: "owner"}})
+	messages := s.taken(se, []queued{{text: interruptedText, generated: true}, {text: "owner"}})
 	if messages[0].Source != (MessageSource{}) || messages[1].Source.Interface != "unknown" {
 		t.Fatalf("sources: %+v", messages)
 	}
 	model := openai.MessagesForModel(messages)
-	if model[0].Content != goOnText {
+	if model[0].Content != interruptedText {
 		t.Fatalf("generated input mislabeled: %s", model[0].Content)
 	}
 }

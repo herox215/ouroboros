@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"ouroboros/internal/assistant"
 )
 
 type plainEffortAssistant struct {
@@ -73,13 +71,6 @@ func TestSessionCoverageEdges(t *testing.T) {
 		t.Fatalf("closed SetEffort: %v", err)
 	}
 
-	// session.go: take returns without starting when closed.
-	s.mu.Lock()
-	s.node.mu.Lock()
-	s.take(se, s.node, "queued change", false)
-	s.node.mu.Unlock()
-	s.mu.Unlock()
-
 	// session.go: effort falls back to Assistant.Effort when Assistant is not an efforter.
 	plainSvc := New(plainEffortAssistant{Assistant: &fakeAgent{effort: "medium"}})
 	defer plainSvc.Close()
@@ -89,40 +80,6 @@ func TestSessionCoverageEdges(t *testing.T) {
 	if got := plainSvc.effort(plainSe); got != "medium" {
 		t.Fatalf("plain effort: %q", got)
 	}
-}
-
-func TestTakenReviewAndParkedRoutedQuestion(t *testing.T) {
-	var s *Service
-	calls := make(chan string, 4)
-	s, _, _ = archived(t, &fakeAgent{run: func(ctx context.Context, text string, _ func(assistant.Step), _ func(string)) (string, error) {
-		calls <- text
-		if text == "first" {
-			assistant.Reviewer(ctx)(assistant.SuggestedTask("tighten check", nil))
-		}
-		if text == "park-routed" {
-			s.mu.Lock()
-			se := s.sessions["s2"]
-			se.parked = json.RawMessage(`{"question":"Proceed?"}`)
-			se.parkedRouted = true
-			s.mu.Unlock()
-		}
-		return "ok", nil
-	}}, t.TempDir(), time.Now())
-
-	ctx := context.Background()
-	if err := s.Ask(ctx, "s1", "first"); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		select {
-		case <-calls:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for taken review follow-up")
-		}
-	}
-
-	asked(t, s, "s2", "park-routed")
-	s.answers.Wait()
 }
 
 func TestThreadMessageAndTopicEvidenceEdges(t *testing.T) {

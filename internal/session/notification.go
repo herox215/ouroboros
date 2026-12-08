@@ -27,14 +27,8 @@ func (s *Service) Notify(ctx context.Context, name, text string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.node
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if s.closed {
 		return ErrStopped
-	}
-	if p.successor != "" {
-		return ErrRestarting
 	}
 	if err := ctx.Err(); err != nil {
 		return err

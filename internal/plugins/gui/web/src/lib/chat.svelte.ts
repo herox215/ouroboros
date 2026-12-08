@@ -221,7 +221,7 @@ export class Chat {
 
   /** The build of the page the node serves, once the node answers again: the
    * page kept the one it came with, and another one loads the page anew, so
-   * that a rebuild reaches the window that stayed open. */
+   * that a newer build reaches the window that stayed open. */
   private async assets(): Promise<void> {
     const read = this.#link.bridge.Assets;
     if (!read) return;
@@ -285,7 +285,7 @@ export class Chat {
           void this.assets();
           return;
         } catch {
-          // The node comes back after a rebuild; the next wait tries again.
+          // The node comes back after a restart; the next wait tries again.
         }
       }
       // The node did not come back: what was shown stays, and the owner may

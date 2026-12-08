@@ -162,7 +162,7 @@ func (c *conversations) receive(ctx context.Context, conn connection, msg incomi
 			if !event.Done && event.Message == "" {
 				pending = event
 			}
-		case plugin.SessionMessage, plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled, plugin.SessionRestart, plugin.SessionRestarted:
+		case plugin.SessionMessage, plugin.SessionAnswer, plugin.SessionFailed, plugin.SessionCanceled:
 			pending = nil
 		}
 	}
@@ -290,10 +290,6 @@ func presented(e plugin.SessionEvent) string {
 		return "The agent could not complete this answer. Check the local Ouro session for details."
 	case plugin.SessionCanceled:
 		return "Answer canceled."
-	case plugin.SessionRestart:
-		return "Restarting…"
-	case plugin.SessionRestarted:
-		return "Restarted."
 	case plugin.SessionAsked:
 		if e.Done {
 			return saidElsewhere(e)

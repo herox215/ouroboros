@@ -533,53 +533,6 @@ func TestTUIBackendSettings(t *testing.T) {
 	}
 }
 
-// The UI shows the connection requests in both directions.
-func TestTUIBackendContacts(t *testing.T) {
-	s := clitest.Settings(t)
-	u, store := backend(t, s), home.Dir(s.Home).Contacts()
-	store.AddIncoming("pk-in", "in", "", "")
-	store.AddOutgoing("pk-out", "out", "", "")
-	got, err := u.Contacts()
-	if err != nil || len(got.Incoming) != 1 || got.Incoming[0].Name != "in" || len(got.Outgoing) != 1 || got.Outgoing[0].Name != "out" || len(got.Proposals) != 0 {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-
-	// With them it shows what the agent proposed for the configuration.
-	cfg := clitest.NodeConfig(s)
-	if err := config.Save(s.Home, cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := home.Dir(s.Home).Proposals().Add(cfg, "name", []byte(`"omega"`), "a better name"); err != nil {
-		t.Fatal(err)
-	}
-	got, err = u.Contacts()
-	if err != nil || len(got.Incoming) != 1 || len(got.Proposals) != 1 || got.Proposals[0].Field != "name" || got.Proposals[0].Then != `"omega"` {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-	// What cannot be read is an error, not an empty list.
-	os.WriteFile(filepath.Join(s.Home, "proposals.json"), []byte("nope"), 0o600)
-	if got, err := u.Contacts(); err == nil || len(got.Incoming) != 0 {
-		t.Fatalf("unreadable proposals: %+v, %v", got, err)
-	}
-	os.Remove(filepath.Join(s.Home, "proposals.json"))
-	// And with them what the reviews suggested.
-	if _, _, err := home.Dir(s.Home).Suggestions().Add("add grep", nil, "s1"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := u.Contacts(); err != nil || len(got.Suggestions) != 1 || got.Suggestions[0].Text != "add grep" {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-	os.WriteFile(filepath.Join(s.Home, "suggestions.json"), []byte("nope"), 0o600)
-	if got, err := u.Contacts(); err == nil || len(got.Incoming) != 0 {
-		t.Fatalf("unreadable suggestions: %+v, %v", got, err)
-	}
-	os.Remove(filepath.Join(s.Home, "suggestions.json"))
-	os.WriteFile(filepath.Join(s.Home, "contacts.json"), []byte("nope"), 0o600)
-	if got, err := u.Contacts(); err == nil || len(got.Proposals) != 0 {
-		t.Fatalf("unreadable contacts: %+v, %v", got, err)
-	}
-}
-
 // key is the press of the key with the given letter.
 func key(letter rune) tea.Msg { return tea.KeyPressMsg{Code: letter, Text: string(letter)} }
 
@@ -710,15 +663,12 @@ func TestQuitLeavesTheAnswerToTheNode(t *testing.T) {
 	s := clitest.Settings(t)
 	config.Save(s.Home, clitest.NodeConfig(s))
 	started, letGo := make(chan struct{}), make(chan struct{})
-	n := clitest.Serve(t, s, waiting(started, letGo))
 	app, _ := clitest.NewAppOn(t, s, cli.Terminal{Interactive: true})
 	sessions, _ := cli.Service[plugin.Sessions](app)
-	// The UI of a process that started the node.
-	t.Setenv(tuiplugin.ResumeEnv, `{"session":"c1","was_running":false}`)
+	var wait func() error
 	tuiplugin.Use(t, func(m *tui.Model) error {
-		if m.Current() != "c1" {
-			t.Errorf("the UI shows %s", m.Current())
-		}
+		n := clitest.Serve(t, s, waiting(started, letGo))
+		wait = n.Wait
 		if err := sessions.Ask(context.Background(), "c1", "!wait"); err != nil {
 			t.Error(err)
 		}
@@ -732,7 +682,7 @@ func TestQuitLeavesTheAnswerToTheNode(t *testing.T) {
 		t.Fatalf("the answer should go on: %+v, %v", list, err)
 	}
 	close(letGo)
-	if err := n.Wait(); err != nil {
+	if err := wait(); err != nil {
 		t.Fatalf("the node should stop once the answer is given: %v", err)
 	}
 	logged, _ := os.ReadFile(home.Dir(s.Home).Service().LogFile)
@@ -741,108 +691,6 @@ func TestQuitLeavesTheAnswerToTheNode(t *testing.T) {
 	}
 	if archived, err := os.ReadDir(home.Dir(s.Home).History()); err != nil || len(archived) == 0 {
 		t.Fatalf("the history: %v, %v", archived, err)
-	}
-}
-
-// again is a plugin with a tool that asks for ouro to start anew from exe.
-func again(exe string) plugin.Plugin {
-	return plugin.New("again", func(ctx *plugin.Context, _ struct{}) error {
-		plugin.Add(ctx, plugin.NewTool("again", "starts ouro anew", nil, func(ctx context.Context, _ struct{}) (string, error) {
-			if !plugin.Restart(ctx, exe) {
-				return "", errors.New("nobody starts ouro anew")
-			}
-			return "starting anew", nil
-		}))
-		return nil
-	})
-}
-
-// When a tool asks for ouro to start anew, the node hands its sessions over
-// to the new build, and the UI quits once the answer is in: ouro ends with
-// plugin.Restarting. The UI of the new process shows the same session, and
-// the agent of the new node remembers it. A node that ran before stays
-// running.
-func TestRestartGoesOnWithTheConversation(t *testing.T) {
-	s := clitest.Settings(t)
-	config.Save(s.Home, clitest.NodeConfig(s))
-	old := clitest.Serve(t, s, again("/new/ouro"))
-	app, _ := clitest.NewAppOn(t, s, cli.Terminal{Interactive: true})
-
-	var shown string
-	tuiplugin.Use(t, func(m *tui.Model) error {
-		// Wide enough that a long working directory, as in the temporary tree of
-		// the pre-commit hook, leaves the model in the head.
-		m.Update(tea.WindowSizeMsg{Width: 320, Height: 30})
-		m.Update(key(' ')) // skips the splash
-		drive(t, m, m.Init(), func() bool { return strings.Contains(ansi.Strip(m.View().Content), "gpt-") })
-		drive(t, m, typed(m, "/new"), func() bool { return m.Current() != plugin.ThreadID }) // the thread hands on, and starts nothing anew
-		// A new conversation has no session at the node yet, so its watch fails
-		// until the first message made one, and the watch is started anew. Wait
-		// for that answer to show: then the conversation is watched, and the
-		// restart of the next answer comes as it happens. Asking it before the
-		// watch stands lets the answer pass, and a restart that is replayed with
-		// the rest is not acted on.
-		drive(t, m, typed(m, "hello"), func() bool { return strings.Contains(ansi.Strip(m.View().Content), "last=hello") })
-		drive(t, m, typed(m, "!again"), func() bool { _, ok := m.Restarts(); return ok })
-		shown = m.Current()
-		m.SetDraft(tui.Draft{Text: "half a thought", Images: []string{"/tmp/picture.png"}})
-		return nil
-	})
-	err := app.Run(context.Background(), nil)
-	r, ok := errors.AsType[*plugin.Restarting](err)
-	if !ok || r.Exe != "/new/ouro" || err.Error() != "ouro is to be started anew from /new/ouro" {
-		t.Fatalf("got %v", err)
-	}
-	resume := `{"session":"` + shown + `","was_running":true,"draft":{"text":"half a thought","images":["/tmp/picture.png"]}}`
-	if !slices.Contains(r.Env, tuiplugin.ResumeEnv+"="+resume) {
-		t.Fatalf("the UI hands over %v", r.Env)
-	}
-
-	// The node is replaced by the new build: here a node in the same
-	// process, with what the old one handed over.
-	nr, ok := errors.AsType[*plugin.Restarting](old.Wait())
-	if !ok || nr.Exe != "/new/ouro" {
-		t.Fatalf("the node ended with %v", old.Wait())
-	}
-	for _, kv := range nr.Env {
-		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "OURO_") {
-			t.Setenv(k, v)
-		}
-	}
-	replaced := clitest.Serve(t, s)
-	t.Setenv(tuiplugin.ResumeEnv, resume)
-	app, _ = clitest.NewAppOn(t, s, cli.Terminal{Interactive: true})
-	tuiplugin.Use(t, func(m *tui.Model) error {
-		if m.Current() != shown {
-			t.Errorf("the UI shows %s, not %s", m.Current(), shown)
-		}
-		m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
-		drive(t, m, m.Init(), func() bool { return strings.Contains(ansi.Strip(m.View().Content), "starting anew") })
-		if d := m.Draft(); d.Text != "half a thought" || !slices.Equal(d.Images, []string{"/tmp/picture.png"}) {
-			t.Errorf("the draft is %+v", d)
-		}
-		return nil
-	})
-	if err := app.Run(context.Background(), nil); err != nil {
-		t.Fatal(err)
-	}
-	bot, _ := cli.Service[*plugin.Assistant](replaced.App)
-	if got := bot.Conversation(shown); !strings.Contains(string(got), "starting anew") {
-		t.Fatalf("the agent remembers %s", got)
-	}
-	if status, _ := (plugin.OwnerOf(home.Dir(s.Home), nil)).Status(); !status.Running {
-		t.Fatal("the node ran before the restart and should run on")
-	}
-	if _, ok := os.LookupEnv(tuiplugin.ResumeEnv); ok {
-		t.Fatal("the node started later should not see the variable")
-	}
-
-	// What cannot be read as a session to go on with is said so.
-	for _, v := range []string{"{", `{"session":""}`} {
-		t.Setenv(tuiplugin.ResumeEnv, v)
-		if err := app.Run(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "the conversation to go on with") {
-			t.Fatalf("%s: got %v", v, err)
-		}
 	}
 }
 

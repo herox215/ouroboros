@@ -37,9 +37,7 @@ func TestSQLMigrationRestartDeletion(t *testing.T) {
 	legacy(t, dir, "owner/old.title", "Saved title")
 	legacy(t, dir, "owner/old.effort", "")
 	legacy(t, dir, "owner/old.directory", "/project")
-	legacy(t, dir, "owner/old.goon", "")
 	legacy(t, dir, "owner/unanswered.directory", "")
-	legacy(t, dir, "owner/unanswered.goon", "")
 	legacy(t, dir, "owner/empty.jsonl", "")
 	// What the archive did not write itself is left alone.
 	legacy(t, dir, "owner/notes.txt", "")
@@ -95,15 +93,6 @@ func TestSQLMigrationRestartDeletion(t *testing.T) {
 	}
 	if v, ok, err := a.Directory("owner/old"); v != "" || !ok || err != nil {
 		t.Fatalf("reset lost: %q %v %v", v, ok, err)
-	}
-	if ids, err := a.GoingOn(); err != nil || strings.Join(ids, ",") != "owner/old,owner/unanswered" {
-		t.Fatalf("goon: %v %v", ids, err)
-	}
-	a.Close()
-	a = Open(dir)
-	defer a.Close()
-	if ids, err := a.GoingOn(); err != nil || len(ids) != 0 {
-		t.Fatalf("replayed goon: %v %v", ids, err)
 	}
 	if err := a.Delete("owner/old"); err != nil {
 		t.Fatal(err)

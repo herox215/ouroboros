@@ -15,7 +15,7 @@ import (
 // Every permission stays open past the former 30-second limit. Waiting is
 // not approval: refusal still runs nothing, and only AllowAlways is kept.
 func TestPermissionWaitsForOwner(t *testing.T) {
-	for _, name := range []string{ToolBash, ToolRebuild, "delete"} {
+	for _, name := range []string{ToolBash, "delete"} {
 		t.Run(name, func(t *testing.T) {
 			for _, answer := range []string{AllowOnce, AllowAlways, AllowNot} {
 				t.Run(answer, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPermissionWaitsForOwner(t *testing.T) {
 }
 
 func TestPermissionKeepsEarlierCancellation(t *testing.T) {
-	for _, name := range []string{ToolBash, ToolRebuild, "delete"} {
+	for _, name := range []string{ToolBash, "delete"} {
 		t.Run(name, func(t *testing.T) {
 			for _, deadline := range []bool{false, true} {
 				synctest.Test(t, func(t *testing.T) {

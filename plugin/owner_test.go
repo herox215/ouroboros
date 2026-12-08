@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/assistant"
 	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
@@ -725,49 +724,6 @@ func TestEffortOfACall(t *testing.T) {
 	}
 }
 
-// What the reviews suggested waits until the owner takes or drops it, and
-// either is in the log.
-func TestOwnerDecidesOnSuggestions(t *testing.T) {
-	s := clitest.Settings(t)
-	o := owner(t, s)
-	if list, err := o.Suggestions(); err != nil || len(list) != 0 {
-		t.Fatalf("nothing suggested: %+v, %v", list, err)
-	}
-	store := home.Dir(s.Home).Suggestions()
-	a, _, _ := store.Add("let bash run long commands as jobs", []string{"bash took 42s"}, "s1")
-	b, _, _ := store.Add("say which files are near", nil, "s2")
-	if list, err := o.Suggestions(); err != nil || len(list) != 2 || list[0].ID != a.ID || list[1].ID != b.ID {
-		t.Fatalf("waiting: %+v, %v", list, err)
-	}
-	got, err := o.TakeSuggestion(a.ID)
-	if err != nil || got.Text != a.Text || got.Signals[0] != "bash took 42s" {
-		t.Fatalf("taken %+v, %v", got, err)
-	}
-	// The agent is asked to make what the owner took, with what was measured.
-	if task := plugin.SuggestedTask(got); task != assistant.SuggestedTask(a.Text, a.Signals) ||
-		!strings.Contains(task, "\n\nlet bash run long commands as jobs\n\nWhat was measured of that answer: bash took 42s.") {
-		t.Fatalf("task %q", task)
-	}
-	if err := o.DropSuggestion(b.ID); err != nil {
-		t.Fatal(err)
-	}
-	if list, err := o.Suggestions(); err != nil || len(list) != 0 {
-		t.Fatalf("still waiting: %+v, %v", list, err)
-	}
-	if _, err := o.TakeSuggestion(a.ID); !errors.Is(err, plugin.ErrNoSuggestion) {
-		t.Fatalf("taken twice: %v", err)
-	}
-	if err := o.DropSuggestion("gone"); !errors.Is(err, plugin.ErrNoSuggestion) {
-		t.Fatalf("dropped what is none: %v", err)
-	}
-	logged, _ := os.ReadFile(home.Dir(s.Home).Service().LogFile)
-	for _, want := range []string{`the owner took a suggestion: "let bash run long commands as jobs"`, `the owner dropped a suggestion: "say which files are near"`} {
-		if !strings.Contains(string(logged), want) {
-			t.Fatalf("the log lacks %q: %s", want, logged)
-		}
-	}
-}
-
 // What the review of an answer remembered the owner can take back: a new
 // memory is forgotten, one it replaced is as it was. What changed since, or
 // is no memory, is not taken back, and what is taken back is in the log.
@@ -892,8 +848,8 @@ func TestOwnerListsTheMemories(t *testing.T) {
 	}
 }
 
-// The owner sets the mode of the node, and one mode leaves the other: the
-// log says which one is on. A mode that cannot be written fails.
+// The owner sets the mode of the node, and the log says which one is on. A
+// mode that cannot be written fails.
 func TestOwnerSetsMode(t *testing.T) {
 	s := clitest.Settings(t)
 	clitest.Env(t, s)
@@ -902,23 +858,14 @@ func TestOwnerSetsMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want home.Mode
-	}{{"yolo", home.ModeYolo}, {"cyberpsycho", home.ModeCyberpsycho}, {"off", home.ModeOff}} {
+	}{{"yolo", home.ModeYolo}, {"off", home.ModeOff}} {
 		if err := o.SetMode(tc.name); err != nil || dir.Mode() != tc.want {
 			t.Fatalf("set %q: %v, mode %q", tc.name, err, dir.Mode())
 		}
 	}
-	if err := o.SetMode("yolo"); err != nil {
-		t.Fatal(err)
-	}
-	if err := o.SetMode("cyberpsycho"); err != nil || !dir.Cyberpsycho() || dir.Yolo() {
-		t.Fatalf("cyberpsycho after yolo: %v, mode %q", err, dir.Mode())
-	}
 	log, _ := os.ReadFile(dir.Service().LogFile)
-	if !strings.Contains(string(log), "mode yolo") || !strings.Contains(string(log), "mode cyberpsycho") {
+	if !strings.Contains(string(log), "mode yolo") || !strings.Contains(string(log), "mode off") {
 		t.Fatalf("the log:\n%s", log)
-	}
-	if err := o.SetMode("off"); err != nil {
-		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.Home, "mode", "in"), 0o700); err != nil {
 		t.Fatal(err)
@@ -986,7 +933,7 @@ func TestOwnerPicksModelsForSessionsAndTheThread(t *testing.T) {
 	}
 }
 
-func TestOwnerWebPasswordModeAndChanges(t *testing.T) {
+func TestOwnerWebPasswordAndMode(t *testing.T) {
 	s := clitest.Settings(t)
 	clitest.Env(t, s)
 	if err := config.Save(s.Home, clitest.NodeConfig(s)); err != nil {
@@ -1013,7 +960,6 @@ func TestOwnerWebPasswordModeAndChanges(t *testing.T) {
 	if err := o.SetMode("not-a-mode"); err == nil {
 		t.Fatal("expected invalid mode error")
 	}
-	_, _ = o.Changes()
 
 	broken := clitest.Settings(t)
 	if err := os.WriteFile(filepath.Join(broken.Home, "config.json"), []byte("{"), 0o600); err != nil {

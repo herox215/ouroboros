@@ -77,9 +77,6 @@ func (s *Service) generated(ctx context.Context, se *session, text, input, direc
 	if s.closed {
 		return "", nil, ErrStopped
 	}
-	if p.successor != "" {
-		return "", nil, ErrRestarting
-	}
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}

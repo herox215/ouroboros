@@ -211,7 +211,7 @@ func TestClientKeep(t *testing.T) {
 	s := service(t, &fakeAgent{})
 	n := serve(t, Handler(s))
 	stops := make(chan struct{}, 8)
-	s.Attach(func() { stops <- struct{}{} }, nil)
+	s.Attach(func() { stops <- struct{}{} })
 	c := NewClient(n.dir)
 	ctx := context.Background()
 	if err := c.Keep(ctx); err != nil {
@@ -243,7 +243,7 @@ func TestClientRelease(t *testing.T) {
 			<-read
 			n.stop()
 		}()
-	}, nil)
+	})
 	c := NewClient(n.dir)
 	ctx := context.Background()
 	_, live, _ := c.Watch(ctx, "s1")
@@ -273,7 +273,7 @@ func TestClientRelease(t *testing.T) {
 	// One that is released and stops now is waited for, but not forever.
 	idle := service(t, &fakeAgent{})
 	slow := serve(t, Handler(idle))
-	idle.Attach(func() { go func() { time.Sleep(100 * time.Millisecond); slow.stop() }() }, nil)
+	idle.Attach(func() { go func() { time.Sleep(100 * time.Millisecond); slow.stop() }() })
 	waiting := NewClient(slow.dir)
 	if err := waiting.Release(ctx); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestClientRelease(t *testing.T) {
 		t.Fatal("the node should have stopped")
 	}
 	stuck := service(t, &fakeAgent{})
-	stuck.Attach(func() {}, nil)
+	stuck.Attach(func() {})
 	impatient := NewClient(serve(t, Handler(stuck)).dir)
 	impatient.Patience = 100 * time.Millisecond
 	if err := impatient.Release(ctx); err == nil || err.Error() != "the node did not stop in time" {

@@ -7,24 +7,20 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The dialog of the modes stays quiet at off and yolo, and comes apart a
-// little while it is at cyberpsycho: the glitch stands in the dialog then,
-// and the row keeps the width its clicks have without it.
-func TestModeDialogCyberpsychoGlitch(t *testing.T) {
+// The dialog of the modes shows off and yolo with click targets matching each
+// option's rendered width.
+func TestModeDialogChoices(t *testing.T) {
 	m, _ := newModel(t)
 	m.screen = screenMode
-	for _, tt := range []struct {
-		at     int
-		glitch bool
-	}{{0, false}, {1, false}, {2, true}} {
-		m.mode.at = tt.at
+	for at := range modeNames {
+		m.mode.at = at
 		view, hits := m.mode.view(m)
 		plain := ansi.Strip(view)
-		if got := strings.Contains(plain, "▓"); got != tt.glitch {
-			t.Errorf("%s: glitch %v, want %v:\n%s", modeNames[tt.at], got, tt.glitch, plain)
+		if !strings.Contains(plain, modeNames[at]) {
+			t.Errorf("%s: missing from dialog:\n%s", modeNames[at], plain)
 		}
-		if want := len(modeNames[tt.at]) + 2; hits[tt.at].to-hits[tt.at].from != want {
-			t.Errorf("%s: the click is %d cells wide, want %d", modeNames[tt.at], hits[tt.at].to-hits[tt.at].from, want)
+		if want := len(modeNames[at]) + 2; hits[at].to-hits[at].from != want {
+			t.Errorf("%s: the click is %d cells wide, want %d", modeNames[at], hits[at].to-hits[at].from, want)
 		}
 	}
 }

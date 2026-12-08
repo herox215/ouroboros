@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 )
 
@@ -48,9 +47,6 @@ func TestSQLMissingArchiveReads(t *testing.T) {
 	}
 	if err := a.Delete("owner/missing"); !errors.Is(err, ErrNotArchived) {
 		t.Fatalf("delete: %v", err)
-	}
-	if ids, err := a.GoingOn(); err != nil || len(ids) != 0 {
-		t.Fatalf("going on: %v %v", ids, err)
 	}
 	if err := a.EndAnswer("owner/missing"); err != nil {
 		t.Fatalf("end answer: %v", err)
@@ -126,43 +122,5 @@ func TestSQLMetadataOnlyListRestart(t *testing.T) {
 	}
 	if list, err := a.List(); err != nil || len(list) != 0 {
 		t.Fatalf("deleted metadata: %v %v", list, err)
-	}
-}
-
-func TestSQLConcurrentGoingOn(t *testing.T) {
-	dir := t.TempDir()
-	a := Open(dir)
-	defer a.Close()
-	if err := a.GoOn("owner/draft"); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	results := make(chan []string, 4)
-	errs := make(chan error, 4)
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			b := Open(dir)
-			defer b.Close()
-			ids, err := b.GoingOn()
-			results <- ids
-			errs <- err
-		}()
-	}
-	wg.Wait()
-	close(results)
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Error(err)
-		}
-	}
-	var ids []string
-	for got := range results {
-		ids = append(ids, got...)
-	}
-	if len(ids) != 1 || ids[0] != "owner/draft" {
-		t.Fatalf("marks not consumed exactly once: %v", ids)
 	}
 }

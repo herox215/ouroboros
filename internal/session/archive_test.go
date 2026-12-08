@@ -189,7 +189,6 @@ func TestArchiveFails(t *testing.T) {
 	}
 	s.GoOn() // what cannot be read of a start anew is logged, not fatal
 	for _, want := range []string{
-		"which sessions go on by themselves cannot be read",
 		"which answers were interrupted cannot be read",
 		"which tasks ended with the node cannot be read",
 		"which reports of tasks wait for the agent cannot be read",
@@ -258,34 +257,6 @@ func TestResumeWithoutEvents(t *testing.T) {
 	s, _, _ := archived(t, &fakeAgent{}, dir, time.Now())
 	if past, _, err := s.Watch(context.Background(), "s1"); err != nil || len(past) != 0 {
 		t.Fatalf("past %+v, %v", past, err)
-	}
-}
-
-// A restart that another build completed is told to the session it belongs
-// to when the service is given the archive again, once it holds it: the
-// session is loaded already, and finds its completion as it happened.
-func TestRestartCompletedWhileLoaded(t *testing.T) {
-	dir := t.TempDir()
-	if err := history.Open(dir).Append(history.Who{Session: "s1"}, []openai.Message{{Role: "user", Content: "hi"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	s, arch, l := archived(t, &fakeAgent{}, dir, time.Now())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	_, live, err := s.Watch(ctx, "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := arch.PendingRestart("owner/s1", "previous-image", "restart-id", "/new/ouro"); err != nil {
-		t.Fatal(err)
-	}
-	s.Archive(arch, l.log, func(string) string { return "" })
-	got := until(t, live, Restarted)
-	if last := got[len(got)-1]; last.Text != "/new/ouro" || last.PresentationID != "restart-id" || last.At.IsZero() {
-		t.Fatalf("restarted %+v", last)
-	}
-	if len(l.lines) != 0 {
-		t.Fatalf("log %v", l.lines)
 	}
 }
 

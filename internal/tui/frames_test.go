@@ -83,8 +83,6 @@ func TestMovingStates(t *testing.T) {
 			m.width = 60
 			m.conversation("other").pending = true
 		}, false},
-		{"the restart's message", func(m *Model) { m.chat.awaiting = &awaitingSend{} }, true},
-		{"the frames of a restart", func(m *Model) { m.restartFrame = 1 }, false},
 		{"the splash", func(m *Model) { m.splash.show = true }, false},
 		{"the snake of the setup", func(m *Model) {
 			m.onboard = &onboarding{at: at}
@@ -115,9 +113,6 @@ func TestMovingStates(t *testing.T) {
 		{"memories that failed", func(m *Model) {
 			m.screen, m.memories.err = screenMemory, errNoNode
 		}, false},
-		{"the cyberpsycho mode", func(m *Model) {
-			m.screen, m.mode.at = screenMode, 2
-		}, true},
 		{"another mode", func(m *Model) { m.screen = screenMode }, false},
 		{"the effort, whose mesh thinks", func(m *Model) { m.screen = screenEffort }, true},
 	} {

@@ -179,7 +179,7 @@ func TestFinishedTopicIsReviewed(t *testing.T) {
 	a, log := recorded(t, ownerConfig(), llm)
 	a.builder = a.builder.WithMemories(opened(store))
 	got := make(chan Remembered, 4)
-	ctx := WithRemembered(WithReview(context.Background(), func(string) {}), func(r Remembered) { got <- r })
+	ctx := WithRemembered(context.Background(), func(r Remembered) { got <- r })
 	long := strings.Repeat(" and more", 10) // no follow-up
 	for _, text := range []string{"first" + long, "second" + long, "third" + long} {
 		if _, err := a.Ask(ctx, "c", text, nil); err != nil {
@@ -225,7 +225,7 @@ func TestSweepWhenTheOwnerLeft(t *testing.T) {
 	a, _ := recorded(t, ownerConfig(), &learnLLM{})
 	a.builder = a.builder.WithMemories(opened(store))
 	a.idleAfter = 10 * time.Millisecond
-	ctx := WithReview(context.Background(), func(string) {})
+	ctx := WithRemembered(context.Background(), func(Remembered) {})
 	for range 2 {
 		if _, err := a.Ask(ctx, "c", "hi", nil); err != nil {
 			t.Fatal(err)
@@ -266,7 +266,7 @@ func TestFinishedTopicsInOrder(t *testing.T) {
 	a, _ := recorded(t, ownerConfig(), llm)
 	a.builder = a.builder.WithMemories(opened(store))
 	for _, chat := range []string{"b", "a"} {
-		a.track(chat, "message from the owner: "+chat, []Signal{{SignalSlowTool, "x"}}, review{suggest: func(string) {}})
+		a.track(chat, "message from the owner: "+chat, []Signal{{SignalSlowTool, "x"}}, review{})
 	}
 	a.Stop()
 	a.finish(time.Now().Add(idleTime))
@@ -275,45 +275,23 @@ func TestFinishedTopicsInOrder(t *testing.T) {
 	}
 }
 
-// A memory of a state ends after the days the review says, at most maxDays,
-// and a change of a skill is a suggestion of its own, which asks the agent to
-// change the skill.
-func TestReviewOfStatesAndSkills(t *testing.T) {
+// A memory of a state ends after the days the review says, at most maxDays.
+func TestReviewOfStates(t *testing.T) {
 	reply := "REMEMBER: ouro | issue: working on issue 77 (for 3 days)\n" +
-		"REMEMBER: ouro | release: release on friday (for 99999999999999999999 days)\n" +
-		"SKILL: review: list the risks first\n"
+		"REMEMBER: ouro | release: release on friday (for 99999999999999999999 days)\n"
 	want := []lesson{{"ouro", "issue", "working on issue 77", 3}, {"ouro", "release", "release on friday", maxDays}}
 	if got := lessons(reply); !slices.Equal(got, want) {
 		t.Fatalf("lessons %+v", got)
-	}
-	if got := skillChange(reply); got != "In the skill review: list the risks first" {
-		t.Fatalf("skill %q", got)
-	}
-	for _, bad := range []string{"SKILL: : x", "SKILL: review", "SKILL: two words: x", "SKILL: a/b: x", ""} {
-		if got := skillChange(bad); got != "" {
-			t.Errorf("skill of %q: %q", bad, got)
-		}
-	}
-	task := SuggestedTask("In the skill review: list the risks first", []string{"x"})
-	if !strings.HasPrefix(task, skillIntro) || !strings.Contains(task, ToolSkillWrite) || !tasked(task) || !tasked(SuggestedTask("x", nil)) || tasked("x") {
-		t.Fatalf("task %q", task)
 	}
 
 	_, store := rawStore(t)
 	llm := &learnLLM{review: reply}
 	a, _ := recorded(t, ownerConfig(), llm)
 	a.builder = a.builder.WithMemories(opened(store))
-	skills := agent.NewTool(ToolSkill, "Load a skill. The skills:\n- review: How to review.", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	tools := a.builder.Tools
-	a.builder.Tools = func() []agent.Tool { return append(tools(), skills) }
-	var suggested []string
-	a.reviewed("c", nil, []string{"x"}, a.reviewTools(ownerConfig()), review{suggest: func(text string) { suggested = append(suggested, text) },
+	a.reviewed("c", nil, []string{"x"}, a.reviewTools(ownerConfig()), review{
 		memories: []string{"style: short"}, topics: "ouro (3) · general (1)", loaded: []string{"ouro"}})
-	if !slices.Equal(suggested, []string{"In the skill review: list the risks first"}) {
-		t.Fatalf("suggested %q", suggested)
-	}
 	asked := llm.reviewed[0][1].Content
-	if !strings.Contains(asked, "<skills>\n- review: How to review.\n</skills>") || !strings.Contains(asked, "<memories>\nstyle: short\n</memories>") ||
+	if !strings.Contains(asked, "<memories>\nstyle: short\n</memories>") ||
 		!strings.Contains(asked, "<topics>\ntopics: ouro (3) · general (1)\nloaded in this session: ouro\n</topics>") {
 		t.Fatalf("asked:\n%s", asked)
 	}

@@ -66,7 +66,7 @@ func TestTheThreadIsShownFirst(t *testing.T) {
 // either: only the session got the start directory.
 func TestThreadHasNoProject(t *testing.T) {
 	m, b := threadModel(t, "/start", nil)
-	m.Resume("s1")
+	m.chat = m.conversation("s1")
 	settle(m, m.watch(m.chat))
 	settle(m, run(m, "/thread"))
 	if m.chat.contextID != plugin.ThreadID || m.chat.directory != "" || b.calls != 0 || !m.chat.watching {

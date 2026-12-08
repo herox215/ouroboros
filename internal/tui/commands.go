@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -36,9 +35,7 @@ var own = []command{
 	{"context", "show what the LLM is sent in this conversation", (*Model).openContext},
 	{"memory", "show what ouro has remembered, and read one", (*Model).openMemory},
 	{"debug", "turn the debug mode on or off: the log of the node then tells much more", (*Model).toggleDebug},
-	{"mode", "choose off, yolo or cyberpsycho; /mode yolo sets one at once", (*Model).openMode},
-	{"changes", "show the uncommitted changes of the source of ouro", (*Model).showChanges},
-	{"suggestions", "review suggested changes of ouro", (*Model).openSuggestions},
+	{"mode", "choose off or yolo; /mode yolo sets it at once", (*Model).openMode},
 	{"undo", "take back the last memory ouro kept by itself here", (*Model).undo},
 	{"keys", "list the keys (ctrl+k does too)", (*Model).openKeys},
 	{"help", "list the commands", func(m *Model) tea.Cmd { m.screen = screenHelp; return nil }},
@@ -69,19 +66,15 @@ func (m *Model) runCommand(line string) tea.Cmd {
 		m.setNotice("type a command after the slash: /help lists them", true)
 		return nil
 	}
-	// /yolo and /cyberpsycho are the shortcuts of /mode that stay: they need
-	// no line of their own in the help, which has room for every command.
-	switch fields[0] {
-	case "yolo", "cyberpsycho":
+	// /yolo is the shortcut of /mode yolo that stays: it needs no line of
+	// its own in the help, which has room for every command.
+	if fields[0] == "yolo" {
 		if len(fields) > 1 {
-			m.setNotice("/"+fields[0]+" takes no arguments", true)
+			m.setNotice("/yolo takes no arguments", true)
 			return nil
 		}
 		m.input.Reset()
-		if fields[0] == "yolo" {
-			return m.toggleYolo()
-		}
-		return m.toggleCyberpsycho()
+		return m.toggleYolo()
 	}
 	for _, c := range m.commands {
 		if c.name != fields[0] {
@@ -208,46 +201,12 @@ func (m *Model) toggleDebug() tea.Cmd {
 
 // toggleYolo turns the yolo mode of the node on or off: in it, no rule of
 // the owner asks them before a tool call, so the call just runs. The head
-// shows it while it is on. It is one of the modes, so it leaves cyberpsycho.
+// shows it while it is on.
 func (m *Model) toggleYolo() tea.Cmd {
 	if m.status.Yolo {
 		return m.setMode("off")
 	}
 	return m.setMode("yolo")
-}
-
-// toggleCyberpsycho turns the cyberpsycho mode of the node on or off: in it
-// no rule of tools.ask asks, what the review of an answer proposes is made at
-// once, and the tests of a rebuild are a health reading. Nothing is committed
-// or pushed by it: the changes stay in the working tree. It is one of the
-// modes, so it leaves yolo.
-func (m *Model) toggleCyberpsycho() tea.Cmd {
-	if m.status.Cyberpsycho {
-		return m.setMode("off")
-	}
-	return m.setMode("cyberpsycho")
-}
-
-// showChanges says what the mode left in the working tree of the source of
-// ouro: those changes are in no commit.
-func (m *Model) showChanges() tea.Cmd {
-	return func() tea.Msg {
-		backend, ok := m.backend.(interface{ Changes() ([]string, error) })
-		if !ok {
-			return actionMsg{"this front end cannot read the changes of the source", nil}
-		}
-		changes, err := backend.Changes()
-		if err != nil {
-			return actionMsg{"", err}
-		}
-		switch {
-		case len(changes) == 0:
-			return actionMsg{"the working tree is clean", nil}
-		case len(changes) > 3:
-			return actionMsg{fmt.Sprintf("not committed: %s · and %d more", strings.Join(changes[:3], " · "), len(changes)-3), nil}
-		}
-		return actionMsg{"not committed: " + strings.Join(changes, " · "), nil}
-	}
 }
 
 // helpView lists the commands: a click on one runs it.

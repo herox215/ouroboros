@@ -34,7 +34,7 @@ const memoryWidth = 84
 // stays as it is, also when the wheel turns.
 func (m *Model) inDialog() bool {
 	switch m.screen {
-	case screenSuggestions, screenEffort, screenMode, screenJobs, screenPeers, screenModel, screenHelp, screenKeys, screenSettings, screenSessions, screenMemory:
+	case screenEffort, screenMode, screenJobs, screenPeers, screenModel, screenHelp, screenKeys, screenSettings, screenSessions, screenMemory:
 		return true
 	}
 	return false
@@ -43,7 +43,7 @@ func (m *Model) inDialog() bool {
 // dialogSize is how wide and how high a dialog may be in the body, with its
 // border and padding: it leaves a margin of the chat around it.
 func (m *Model) dialogSize() (width, height int) {
-	room := m.height - 4 - m.pendingRows() // a margin, and the line of the keys below the dialog
+	room := m.height - 4 // a margin, and the line of the keys below the dialog
 	width, height = dialogWidth, room
 	switch m.screen {
 	case screenHelp: // the commands, each with what it does: it takes one row of the margin, so that all of them fit
