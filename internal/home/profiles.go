@@ -194,16 +194,24 @@ func (d Dir) SelectProfile(target string) (Dir, error) {
 	return "", fmt.Errorf("%q starts the ID of several profiles: name one of them by more of it", target)
 }
 
+// WorkspacesEnv names the directory in which profile workspaces are kept; when
+// unset, they sit next to the root directory as "<root>-workspaces".
+const WorkspacesEnv = "OURO_WORKSPACES"
+
 // Workspace is the directory the agent of the profile works in: its
 // commands start there. It is outside the directory of the node, which no
-// tool for files changes, next to it: one for every profile, named after
-// its ID, however many the node has.
+// tool for files changes, next to it (or below OURO_WORKSPACES): one for every
+// profile, named after its ID, however many the node has.
 func (d Dir) Workspace() (string, error) {
 	id, err := d.Identity()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(string(d.Root())+"-workspaces", id.ID()), nil
+	root := strings.TrimSpace(os.Getenv(WorkspacesEnv))
+	if root == "" {
+		root = string(d.Root()) + "-workspaces"
+	}
+	return filepath.Join(root, id.ID()), nil
 }
 
 // WorkingDir is the Workspace of d, or "" while d has no key to name it

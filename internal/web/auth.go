@@ -42,6 +42,12 @@ const (
 // ErrPassword is why a password cannot be set.
 var ErrPassword = errors.New("the password is too short")
 
+// ErrHash is why a precomputed password hash cannot be set.
+var ErrHash = errors.New("the password hash is not a valid argon2id PHC string")
+
+// randRead reads cryptographic randomness; tests replace it to check failures.
+var randRead = rand.Read
+
 // Hash makes the password one that can be kept: an argon2id hash in the form
 // "argon2id$v=19$m=65536,t=3,p=2$<salt>$<key>", as PHC strings write it.
 func Hash(password string) (string, error) {
@@ -52,12 +58,20 @@ func Hash(password string) (string, error) {
 		return "", fmt.Errorf("%w: it has a null byte", ErrPassword)
 	}
 	salt := make([]byte, saltLen)
-	if _, err := rand.Read(salt); err != nil {
+	if _, err := randRead(salt); err != nil {
 		return "", fmt.Errorf("the salt of the password: %w", err)
 	}
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
+}
+
+// ValidHash reports whether encoded is an argon2id PHC hash that Verify accepts.
+func ValidHash(encoded string) error {
+	if _, _, _, _, _, ok := parseHash(encoded); !ok {
+		return ErrHash
+	}
+	return nil
 }
 
 // Verify reports whether password is the one encoded holds. A malformed
@@ -71,47 +85,8 @@ func Verify(encoded, password string) bool {
 // while it waits for its turn to hash does not take the turn at all, so a
 // client that hung up does not keep the machine busy behind the others.
 func VerifyContext(ctx context.Context, encoded, password string) bool {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 5 || parts[0] != "argon2id" {
-		return false
-	}
-	if parts[1] != "v="+strconv.Itoa(argon2.Version) {
-		return false
-	}
-	var memory, timeCost, threads uint32
-	for _, field := range strings.Split(parts[2], ",") {
-		name, value, ok := strings.Cut(field, "=")
-		if !ok {
-			return false
-		}
-		n, err := strconv.ParseUint(value, 10, 32)
-		if err != nil {
-			return false
-		}
-		switch name {
-		case "m":
-			memory = uint32(n)
-		case "t":
-			timeCost = uint32(n)
-		case "p":
-			threads = uint32(n)
-		default:
-			return false
-		}
-	}
-	// The parameters come from the file the owner keeps: bound them so that a
-	// damaged one costs seconds, not the machine. They are bounded as the
-	// numbers the hash says, before they are narrowed to what argon2 takes: a
-	// "t=260" must not pass as the "t=4" a uint8 keeps of it.
-	if memory < 8 || memory > 1<<20 || timeCost < 1 || timeCost > 16 || threads < 1 || threads > 16 {
-		return false
-	}
-	salt, err := base64.RawStdEncoding.DecodeString(parts[3])
-	if err != nil || len(salt) < 8 {
-		return false
-	}
-	key, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil || len(key) == 0 || len(key) > 128 {
+	salt, key, memory, timeCost, threads, ok := parseHash(encoded)
+	if !ok {
 		return false
 	}
 	select {
@@ -120,8 +95,56 @@ func VerifyContext(ctx context.Context, encoded, password string) bool {
 		return false
 	}
 	defer func() { <-verifySlots }()
-	got := argon2.IDKey([]byte(password), salt, timeCost, memory, uint8(threads), uint32(len(key)))
+	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(key)))
 	return subtle.ConstantTimeCompare(got, key) == 1
+}
+
+func parseHash(encoded string) (salt, key []byte, memory, timeCost uint32, threads uint8, ok bool) {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 5 || parts[0] != "argon2id" {
+		return nil, nil, 0, 0, 0, false
+	}
+	if parts[1] != "v="+strconv.Itoa(argon2.Version) {
+		return nil, nil, 0, 0, 0, false
+	}
+	var p uint32
+	for _, field := range strings.Split(parts[2], ",") {
+		name, value, found := strings.Cut(field, "=")
+		if !found {
+			return nil, nil, 0, 0, 0, false
+		}
+		n, err := strconv.ParseUint(value, 10, 32)
+		if err != nil {
+			return nil, nil, 0, 0, 0, false
+		}
+		switch name {
+		case "m":
+			memory = uint32(n)
+		case "t":
+			timeCost = uint32(n)
+		case "p":
+			p = uint32(n)
+		default:
+			return nil, nil, 0, 0, 0, false
+		}
+	}
+	// The parameters come from the file the owner keeps: bound them so that a
+	// damaged one costs seconds, not the machine. They are bounded as the
+	// numbers the hash says, before they are narrowed to what argon2 takes: a
+	// "t=260" must not pass as the "t=4" a uint8 keeps of it.
+	if memory < 8 || memory > 1<<20 || timeCost < 1 || timeCost > 16 || p < 1 || p > 16 {
+		return nil, nil, 0, 0, 0, false
+	}
+	var err error
+	salt, err = base64.RawStdEncoding.DecodeString(parts[3])
+	if err != nil || len(salt) < 8 {
+		return nil, nil, 0, 0, 0, false
+	}
+	key, err = base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(key) == 0 || len(key) > 128 {
+		return nil, nil, 0, 0, 0, false
+	}
+	return salt, key, memory, timeCost, uint8(p), true
 }
 
 // verifySlots bounds how many passwords are hashed at the same time: one
@@ -160,7 +183,7 @@ func NewSessions(ttl time.Duration) *Sessions {
 // characters of the URL alphabet.
 func Token() (string, error) {
 	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	if _, err := randRead(raw); err != nil {
 		return "", fmt.Errorf("a random name: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil

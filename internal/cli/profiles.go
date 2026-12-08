@@ -31,7 +31,11 @@ type profile struct {
 // newProfiles returns the app of the node of s, with the app of every
 // profile of it. Each has its workspace, once it has the key that names it.
 func newProfiles(s Settings, t Terminal) (*App, error) {
-	dirs, err := home.Dir(s.Home).Profiles()
+	root := home.Dir(s.Home)
+	if _, err := root.BootstrapFromEnv(); err != nil {
+		return nil, err
+	}
+	dirs, err := root.Profiles()
 	if err != nil {
 		return nil, err
 	}

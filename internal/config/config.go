@@ -100,6 +100,10 @@ type Config struct {
 	// Web is the page of the thread on the network, which asks for a user and
 	// a password on the way in: see Web.
 	Web Web `json:"web,omitzero"`
+	// Sandbox says how command sandboxing runs: "" or SandboxHost for the
+	// platform sandbox, SandboxContainer when an enclosing container isolates
+	// the node from the host.
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
 // What SelfImprove says.
@@ -570,6 +574,9 @@ func Load(dir string) (Config, error) {
 		if err := ValidPeerToolMax(*c.PeerToolMax); err != nil {
 			return c, fmt.Errorf("%s: %w", path, err)
 		}
+	}
+	if err := ValidSandbox(c.Sandbox); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
 }

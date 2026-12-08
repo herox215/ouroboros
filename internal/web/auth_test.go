@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -24,15 +26,29 @@ func TestHashAndVerify(t *testing.T) {
 	for _, broken := range []string{
 		"", "plain", "argon2id$v=19$m=65536,t=3,p=2$AAAA$", "bcrypt$v=19$m=65536,t=3,p=2$AAAA$AAAA",
 		"argon2id$v=18$m=65536,t=3,p=2$AAAA$AAAA", "argon2id$v=19$m=99999999,t=3,p=2$AAAA$AAAA",
+		"argon2id$v=19$m65536,t=3,p=2$AAAAAAAAAAA$AAAAAAAAAAA",
+		"argon2id$v=19$m=abc,t=3,p=2$AAAAAAAAAAA$AAAAAAAAAAA",
+		"argon2id$v=19$m=65536,t=3,p=2,x=1$AAAAAAAAAAA$AAAAAAAAAAA",
+		"argon2id$v=19$m=65536,t=3,p=2$%%%$AAAAAAAAAAA",
+		"argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAA$%%%",
 		// > 255 costs, narrowed to a uint8 it would pass as 4.
 		"argon2id$v=19$m=65536,t=260,p=2$AAAA$AAAA",
 	} {
 		if Verify(broken, "correct horse battery") {
 			t.Fatalf("%q verifies", broken)
 		}
+		if err := ValidHash(broken); err == nil {
+			t.Fatalf("ValidHash(%q) succeeded", broken)
+		}
+	}
+	if err := ValidHash(hash); err != nil {
+		t.Fatalf("ValidHash rejected a valid hash: %v", err)
 	}
 	if _, err := Hash("short"); err == nil {
 		t.Fatal("a short password is taken")
+	}
+	if _, err := Hash("null\x00byte!"); err == nil {
+		t.Fatal("a password with a null byte is taken")
 	}
 }
 
@@ -190,4 +206,125 @@ func TestThrottlePruneKeepsCounts(t *testing.T) {
 	if _, ok := th.byKey["junk-0"]; ok {
 		t.Fatal("a key nobody tried for hours is kept")
 	}
+}
+
+func TestRandomFailureAndVerifyCancellation(t *testing.T) {
+	hash, err := Hash("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fill verifySlots so VerifyContext must wait and observe ctx.Done().
+	filled := cap(verifySlots)
+	for range filled {
+		verifySlots <- struct{}{}
+	}
+	func() {
+		defer func() {
+			for range filled {
+				<-verifySlots
+			}
+		}()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if VerifyContext(ctx, hash, "correct horse battery") {
+			t.Fatal("VerifyContext verified with a canceled context while slots were full")
+		}
+	}()
+
+	old := randRead
+	t.Cleanup(func() { randRead = old })
+	boom := errors.New("no entropy")
+	randRead = func([]byte) (int, error) { return 0, boom }
+
+	if _, err := Hash("correct horse battery"); !errors.Is(err, boom) {
+		t.Fatalf("Hash without randomness: %v", err)
+	}
+	if _, err := Token(); !errors.Is(err, boom) {
+		t.Fatalf("Token without randomness: %v", err)
+	}
+	if _, err := NewSessions(time.Hour).Issue(); !errors.Is(err, boom) {
+		t.Fatalf("Sessions.Issue without randomness: %v", err)
+	}
+}
+
+func TestSessionsRevokeAndPrune(t *testing.T) {
+	now := time.Now()
+	s := NewSessions(time.Hour)
+	s.now = func() time.Time { return now }
+
+	tok, err := s.Issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Revoke(tok)
+	if s.Valid(tok) {
+		t.Fatal("a revoked session still holds")
+	}
+
+	// Issue 32 sessions that will expire and 32 that remain valid so pruneLocked
+	// runs when len(s.expires) >= 64 and exercises both branches.
+	var expired, active []string
+	for range 32 {
+		id, err := s.Issue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		expired = append(expired, id)
+	}
+	now = now.Add(30 * time.Minute)
+	for range 32 {
+		id, err := s.Issue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		active = append(active, id)
+	}
+	now = now.Add(31 * time.Minute)
+	extra, err := s.Issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range expired {
+		if s.Valid(id) {
+			t.Fatalf("expired session %q was not pruned", id)
+		}
+	}
+	for _, id := range append(active, extra) {
+		if !s.Valid(id) {
+			t.Fatalf("active session %q was lost during prune", id)
+		}
+	}
+}
+
+func TestThrottleEdgeCasesAndBlockCap(t *testing.T) {
+	now := time.Now()
+	th := NewThrottle(1, 2*time.Minute, 3*time.Minute)
+	th.now = func() time.Time { return now }
+
+	// Cancel on an unknown key does nothing.
+	th.Cancel("missing")
+
+	// Failed without a preceding Start records the attempt and caps at blockMax.
+	if wait := th.Failed("direct"); wait != 2*time.Minute {
+		t.Fatalf("first failure wait = %v, want 2m", wait)
+	}
+	// Second failure doubles 2m -> 4m, clamped down to blockMax (3m).
+	if wait := th.Failed("direct"); wait != 3*time.Minute {
+		t.Fatalf("second failure wait = %v, want 3m", wait)
+	}
+	// Third failure hits the loop break once wait >= blockMax (4m >= 3m).
+	if wait := th.Failed("direct"); wait != 3*time.Minute {
+		t.Fatalf("third failure wait = %v, want 3m", wait)
+	}
+
+	var none *Throttle
+	if wait, ok := none.Start("k"); !ok || wait != 0 {
+		t.Fatalf("nil throttle Start = %v, %v", wait, ok)
+	}
+	none.Cancel("k")
+	if wait := none.Failed("k"); wait != 0 {
+		t.Fatalf("nil throttle Failed = %v", wait)
+	}
+	none.Cleared("k")
 }
