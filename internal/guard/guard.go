@@ -97,20 +97,25 @@ type Guard struct {
 	// Toolchain returns the paths of the Go that builds ouro, which are
 	// read and never changed, each with everything below it. May be nil.
 	Toolchain func() []string
+	// ProtectedBases returns managed base repository checkouts that tools may
+	// read (or use via sibling git worktrees) but never write or delete inside.
+	// May be nil.
+	ProtectedBases func() []string
 }
 
 // Checker decides about paths for one call of a tool.
 type Checker struct {
-	access    Access
-	base      string // where a relative path starts, "" if it is refused
-	home      string
-	sockets   string // "" for none
-	userHome  string // "" if it is not known
-	secrets   []secret
-	toolchain []string
-	protected []rule
-	allow     []rule
-	deny      []rule
+	access         Access
+	base           string // where a relative path starts, "" if it is refused
+	home           string
+	sockets        string // "" for none
+	userHome       string // "" if it is not known
+	secrets        []secret
+	toolchain      []string
+	protectedBases []string
+	protected      []rule
+	allow          []rule
+	deny           []rule
 }
 
 // rule is a path of the configuration: as it is written there, where it
@@ -173,6 +178,15 @@ func (g *Guard) Checker(a Access) (*Checker, error) {
 			for _, follow := range []bool{false, true} {
 				if real, err := resolve(path, follow); err == nil {
 					c.toolchain = append(c.toolchain, real)
+				}
+			}
+		}
+	}
+	if g.ProtectedBases != nil {
+		for _, path := range g.ProtectedBases() {
+			for _, follow := range []bool{false, true} {
+				if real, err := resolve(path, follow); err == nil {
+					c.protectedBases = append(c.protectedBases, real)
 				}
 			}
 		}
@@ -247,6 +261,9 @@ func (g *Guard) Box(a Access, network bool) (sandbox.Policy, error) {
 	}
 	if g.Toolchain != nil {
 		p.ReadOnly = append(p.ReadOnly, g.Toolchain()...)
+	}
+	if g.ProtectedBases != nil {
+		p.ReadOnly = append(p.ReadOnly, g.ProtectedBases()...)
 	}
 	return p, nil
 }
@@ -330,6 +347,11 @@ func (c *Checker) refuses(op Op, real string) string {
 		for _, t := range c.toolchain {
 			if near(real, t) {
 				return "it is part of the Go that rebuild builds ouroboros with, which no tool changes"
+			}
+		}
+		for _, base := range c.protectedBases {
+			if near(real, base) {
+				return "it is inside a managed base repository checkout, which no tool modifies directly"
 			}
 		}
 	}

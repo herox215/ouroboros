@@ -106,8 +106,9 @@ const (
 	ruleState  = "it is in the directory of this node, where the node keeps its state: no tool changes it"
 	ruleRoot   = "the root of the file system and the home directory are never deleted"
 
-	ruleToolchain = "it is part of the Go that rebuild builds ouroboros with, which no tool changes"
-	ruleSSH       = `~/.ssh is in "protected" of the configuration, which no tool touches`
+	ruleToolchain     = "it is part of the Go that rebuild builds ouroboros with, which no tool changes"
+	ruleProtectedBase = "it is inside a managed base repository checkout, which no tool modifies directly"
+	ruleSSH           = `~/.ssh is in "protected" of the configuration, which no tool touches`
 )
 
 // For the owner a tool without settings goes everywhere, for a peer nowhere.
@@ -517,6 +518,34 @@ func TestToolchain(t *testing.T) {
 	w.file(w.home+"/notes.md", "a file")
 	w.refused(a, Write, "~/go/bin/go", ruleToolchain)
 	w.allowed(a, Write, "~/other", w.home+"/other")
+}
+
+func TestProtectedBases(t *testing.T) {
+	w := newWorld(t)
+	base := w.home + "/repos/app/repo"
+	wt := w.home + "/repos/app/worktrees/ticket-1"
+	w.file(base+"/main.go", "package main")
+	w.file(wt+"/main.go", "package main")
+	w.link(base, w.home+"/repos/app/base-link")
+	w.guard.ProtectedBases = func() []string {
+		return []string{base, w.home + "/repos/app/base-link"}
+	}
+	a := Access{Tool: "write"}
+	for _, op := range []Op{Write, Delete} {
+		w.refused(a, op, "~/repos/app/repo", ruleProtectedBase)
+		w.refused(a, op, "~/repos/app/repo/main.go", ruleProtectedBase)
+		w.refused(a, op, "~/repos/app/base-link/main.go", ruleProtectedBase)
+		w.allowed(a, op, "~/repos/app/worktrees/ticket-1/main.go", wt+"/main.go")
+	}
+	w.allowed(a, Read, "~/repos/app/repo/main.go", base+"/main.go")
+
+	p, err := w.guard.Box(Access{Tool: "bash"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(p.ReadOnly, base) {
+		t.Errorf("Box ReadOnly missing protected base %s: %v", base, p.ReadOnly)
+	}
 }
 
 func TestRefusalNamesTheRule(t *testing.T) {
