@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"ouroboros/internal/a2a"
+	"ouroboros/internal/board"
 	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
@@ -610,5 +611,30 @@ func TestWebSetupModeAndStatusCheck(t *testing.T) {
 	clitest.StartNode(t, nonWeb, clitest.NodeConfig(nonWeb))
 	if out, err := clitest.Run(t, nonWeb, "", "status", "--check"); err != nil || !strings.Contains(out, "model=gpt-4o") {
 		t.Fatalf("non-web status --check = %q, %v", out, err)
+	}
+}
+
+func TestBoardSocketMount(t *testing.T) {
+	// 1. With board plugin enabled, /boards on ouro.sock serves board.Service.
+	s := clitest.Settings(t)
+	clitest.StartNode(t, s, clitest.NodeConfig(s))
+	client := board.NewHTTPClient(home.Dir(s.Home).Socket())
+	ctx := context.Background()
+	if _, err := client.SaveBoard(ctx, board.BoardConfig{ID: "local", Name: "Local", Source: board.SourceLocal, ListenMentions: true}); err != nil {
+		t.Fatalf("SaveBoard over ouro.sock: %v", err)
+	}
+	boards, err := client.ListBoards(ctx)
+	if err != nil || len(boards) != 1 || boards[0].ID != "local" {
+		t.Fatalf("ListBoards over ouro.sock = %+v, %v", boards, err)
+	}
+
+	// 2. With board plugin disabled, /boards on ouro.sock returns 404.
+	s2 := clitest.Settings(t)
+	cfg2 := clitest.NodeConfig(s2)
+	cfg2.Plugins = &config.Plugins{Off: []string{"board"}}
+	clitest.StartNode(t, s2, cfg2)
+	client2 := board.NewHTTPClient(home.Dir(s2.Home).Socket())
+	if _, err := client2.ListBoards(ctx); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("expected 404 with board disabled, got %v", err)
 	}
 }

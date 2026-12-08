@@ -8,57 +8,90 @@ import (
 	"ouroboros/plugin"
 )
 
-// screen is /board in the terminal UI: the board by its columns, and below
-// it one ticket in full, which the actions choose. It reads the file of the
-// board, which the node writes: the UI need not be the process of the node.
-func (b *board) screen() plugin.Screen {
-	step := func(by int64) func(context.Context) (string, error) {
+// screen is /board in the terminal UI: multi-board view with dynamic lanes,
+// linked reviews, active worktrees/sessions, and full detail of the selected item.
+func (b *engine) screen() plugin.Screen {
+	stepTicket := func(by int64) func(context.Context) (string, error) {
 		return func(context.Context) (string, error) {
-			b.selected.Add(by)
-			snap, err := store.Read(b.path)
-			if err != nil || len(snap.Tickets) == 0 {
+			b.selectedItem.Add(by)
+			view, ok, err := b.selectedBoardView()
+			if err != nil || !ok || len(view.Items) == 0 {
 				return "", err
 			}
-			return fmt.Sprintf("ticket #%d", b.chosen(snap.Tickets).ID), nil
+			it := b.chosenItem(view)
+			return fmt.Sprintf("%s %s", it.Key, oneLine(it.Title)), nil
 		}
 	}
-	next, previous := step(1), step(-1)
+	nextBoard := func(context.Context) (string, error) {
+		b.selectedBoard.Add(1)
+		b.selectedItem.Store(0)
+		view, ok, err := b.selectedBoardView()
+		if err != nil || !ok {
+			return "", err
+		}
+		return fmt.Sprintf("board %s", view.Config.Name), nil
+	}
+	syncNow := func(ctx context.Context) (string, error) {
+		view, ok, err := b.selectedBoardView()
+		if err != nil || !ok {
+			return "", err
+		}
+		if _, err := b.svc.SyncBoard(ctx, view.Config.ID); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("synced %s", view.Config.Name), nil
+	}
+
 	return plugin.Screen{
 		Command: "board",
-		Title:   "Board",
+		Title:   "Boards",
 		Body: func(context.Context) (string, error) {
-			snap, err := store.Read(b.path)
+			view, ok, err := b.selectedBoardView()
 			if err != nil {
 				return "", err
 			}
-			return b.shown(snap), nil
+			if !ok {
+				return "No boards configured yet. Add a board or create a ticket to get started.", nil
+			}
+			return b.renderScreen(view), nil
 		},
-		Actions: []plugin.Action{{Name: "next ticket", Run: next}, {Name: "previous ticket", Run: previous}},
+		Actions: []plugin.Action{
+			{Name: "next board", Run: nextBoard},
+			{Name: "next ticket", Run: stepTicket(1)},
+			{Name: "previous ticket", Run: stepTicket(-1)},
+			{Name: "sync now", Run: syncNow},
+		},
 	}
 }
 
-// chosen is the ticket of tickets, which are some, that the screen shows in
-// full: the actions step through them in the order the columns list them.
-func (b *board) chosen(tickets []store.Ticket) store.Ticket {
-	listed := inOrder(tickets)
+func (b *engine) selectedBoardView() (store.BoardView, bool, error) {
+	boards, err := b.svc.ListBoards()
+	if err != nil {
+		return store.BoardView{}, false, err
+	}
+	if len(boards) == 0 {
+		return store.BoardView{}, false, nil
+	}
+	n := int64(len(boards))
+	idx := ((b.selectedBoard.Load() % n) + n) % n
+	view, err := b.svc.GetBoard(boards[idx].ID)
+	if err != nil {
+		return store.BoardView{}, false, err
+	}
+	return view, true, nil
+}
+
+func (b *engine) chosenItem(view store.BoardView) store.Item {
+	listed := itemsInOrder(view.Lanes, view.Items)
 	n := int64(len(listed))
-	return listed[((b.selected.Load()%n)+n)%n]
+	return listed[((b.selectedItem.Load()%n)+n)%n]
 }
 
-// shown is what the screen shows of the board snap.
-func (b *board) shown(snap store.Snapshot) string {
-	if len(snap.Tickets) == 0 {
-		return "The board is empty. Ask your agent for something that is real work, and it puts a ticket here."
-	}
+func (b *engine) renderScreen(view store.BoardView) string {
 	now := b.now()
-	chosen := b.chosen(snap.Tickets)
-	text := overview(snap.Tickets, now, len(snap.Tickets), chosen.ID)
-	if n := len(snap.Looks); n > 0 {
-		look := snap.Looks[n-1]
-		text += fmt.Sprintf("\n\nThe orchestrator looked %s, in session %s: %s", ago(look.At, now), short(look.Session), look.Result)
+	if len(view.Items) == 0 {
+		return boardOverview(view, now, "")
 	}
-	if snap.Changes != snap.Seen {
-		text += "\n\nThe board changed since: the orchestrator looks within a minute."
-	}
-	return text + "\n\n" + detail(chosen, now, 0)
+	chosen := b.chosenItem(view)
+	return boardOverview(view, now, chosen.ID) + "\n\n" + itemDetail(chosen, view, now)
 }

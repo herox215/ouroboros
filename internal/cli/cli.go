@@ -99,6 +99,7 @@ import (
 	"ouroboros/internal/setup"
 	"ouroboros/internal/suggestion"
 	"ouroboros/internal/update"
+	"ouroboros/internal/worktree"
 	"ouroboros/plugin"
 )
 
@@ -185,11 +186,12 @@ func plugins(s Settings, t Terminal, p *profile) []plugin.Plugin {
 	// The frame, see the package comment.
 	dir := home.Dir(s.Home)
 	network := &peers.Network{Contacts: dir.Contacts(), Client: node.Local{Home: dir}.Client}
+	wt := worktree.New(filepath.Join(dir.WorkingDir(), ".ouro-boards"))
 	// What no tool for files does, whatever the configuration says.
 	files := &guard.Guard{Home: string(dir.Root()), Sockets: home.SocketDir(), Secrets: dir.Secrets(), Protected: func() ([]string, error) {
 		cfg, err := dir.Config()
 		return cfg.Protected(), err
-	}, Toolchain: update.GoPaths, Workspace: dir.WorkingDir()}
+	}, Toolchain: update.GoPaths, ProtectedBases: wt.ProtectedBases, Workspace: dir.WorkingDir()}
 	owner := plugin.OwnerOf(dir, network)
 	return plugin.Activate(owner, []plugin.Plugin{
 		base.Plugin(dir, t),
@@ -205,7 +207,7 @@ func plugins(s Settings, t Terminal, p *profile) []plugin.Plugin {
 		historyplugin.Plugin(dir),
 		memoryplugin.Plugin(dir),
 		scheduleplugin.Plugin(dir),
-		boardplugin.Plugin(dir),
+		boardplugin.Plugin(dir, wt),
 		skillsplugin.Plugin(dir),
 		openaiplugin.Plugin(openaiplugin.Offer{BaseURL: s.BaseURL, APIKey: s.APIKey}),
 		deepseekplugin.Plugin(deepseekplugin.Options{APIKey: s.DeepSeekKey}),

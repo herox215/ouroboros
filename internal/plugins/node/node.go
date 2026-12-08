@@ -9,15 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 
 	"ouroboros/internal/a2a"
 	"ouroboros/internal/assistant"
+	"ouroboros/internal/board"
 	"ouroboros/internal/home"
 	"ouroboros/internal/node"
 	"ouroboros/internal/openai"
@@ -95,7 +98,12 @@ func Plugin(dir home.Dir, o Options) plugin.Plugin {
 				},
 				Methods:  func() []a2a.Method { return plugin.All[plugin.Method](ctx) },
 				Channels: func() []a2a.ChannelHandler { return plugin.All[plugin.ChannelHandler](ctx) },
-				Local:    session.Handler(n.Sessions),
+				Local: localMux(session.Handler(n.Sessions), func() *board.Service {
+					if all := plugin.All[*board.Service](ctx); len(all) > 0 {
+						return all[0]
+					}
+					return nil
+				}),
 				OnStop: func() {
 					// The answers on their way are stopped with the node,
 					// and the log says what they waited for.
@@ -124,6 +132,28 @@ func Plugin(dir home.Dir, o Options) plugin.Plugin {
 		}
 		return nil
 	})
+}
+
+// localMux routes /boards and /accounts requests on ouro.sock to the profile's
+// board.Service when the board plugin is active, and all other requests to the
+// session handler.
+func localMux(sessions http.Handler, boardSvc func() *board.Service) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isBoardRoute(r.URL.Path) {
+			if svc := boardSvc(); svc != nil {
+				svc.Handler().ServeHTTP(w, r)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
+		sessions.ServeHTTP(w, r)
+	})
+}
+
+func isBoardRoute(path string) bool {
+	return path == "/boards" || strings.HasPrefix(path, "/boards/") ||
+		path == "/accounts" || strings.HasPrefix(path, "/accounts/")
 }
 
 // conversation is what the agent remembers the conversation contextID of the

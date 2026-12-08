@@ -7,18 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"ouroboros/internal/agents"
 	store "ouroboros/internal/board"
 )
 
-// How the board is told in words: to the agents that read it with their
-// tools, and to the owner on the screen of the board.
-
-// short is the ID of a session as the board shows it: what tells the
-// sessions of a day apart, as the thread is told them.
 func short(id string) string { return id[:min(len(id), 8)] }
 
-// clip is text with at most max bytes of it, and a mark where more was.
 func clip(text string, max int) string {
 	if len(text) <= max {
 		return text
@@ -26,11 +19,17 @@ func clip(text string, max int) string {
 	return strings.ToValidUTF8(text[:max], "") + " […]"
 }
 
-// oneLine is text on one line.
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-// ago is how long before now at was, in a word.
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return clip(line, 300)
+}
+
 func ago(at, now time.Time) string {
+	if at.IsZero() {
+		return "never"
+	}
 	d := now.Sub(at)
 	if d < time.Minute {
 		return "just now"
@@ -44,136 +43,125 @@ func ago(at, now time.Time) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d ago"
 }
 
-// agentLabel is how the board names the agent a: by its ID, and by its
-// name where it has one.
-func agentLabel(a agents.Agent) string {
-	if a.Name == "" {
-		return a.ID
+func itemsInLane(items []store.Item, laneID string) []store.Item {
+	var out []store.Item
+	for _, it := range slices.Backward(items) {
+		if it.LaneID == laneID {
+			out = append(out, it)
+		}
 	}
-	return fmt.Sprintf("%s (%s)", strconv.Quote(a.Name), a.ID)
+	return out
 }
 
-// as is how the board names the agent the session of run runs as, after
-// what it does: "" for a session from before the board knew it.
-func as(run store.Run) string {
-	switch {
-	case run.AgentName != "":
-		return " as " + strconv.Quote(run.AgentName)
-	case run.Agent != "":
-		return " as " + run.Agent
+func itemsInOrder(lanes []store.Lane, items []store.Item) []store.Item {
+	var out []store.Item
+	seen := make(map[string]struct{}, len(items))
+	for _, l := range lanes {
+		for _, it := range itemsInLane(items, l.ID) {
+			out = append(out, it)
+			seen[it.ID] = struct{}{}
+		}
 	}
-	return ""
+	for _, it := range items {
+		if _, ok := seen[it.ID]; !ok {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
-// line is the ticket t in one line: its number and title, and what holds
-// for it now.
-func line(t store.Ticket, now time.Time) string {
+func itemLine(it store.Item, view store.BoardView, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s", t.ID, strconv.Quote(oneLine(t.Title)))
-	if run, ok := t.Active(); ok {
-		fmt.Fprintf(&b, " · %s by session %s%s since %s", run.Role, short(run.Session), as(run), ago(run.Began, now))
+	key := it.Key
+	if key == "" {
+		key = "#" + it.ID
 	}
-	if t.Column == store.Blocked {
-		fmt.Fprintf(&b, " · from %s: %s", t.From, clip(oneLine(t.Reason), 120))
+	fmt.Fprintf(&b, "%s %s", key, strconv.Quote(oneLine(it.Title)))
+	if len(it.Reviews) > 0 {
+		r := it.Reviews[0]
+		fmt.Fprintf(&b, " · PR#%d (%s/%s)", r.Number, r.State, r.CheckState)
 	}
-	if t.Told {
-		b.WriteString(" · thread told")
+	if wt, ok := view.Worktrees[it.ID]; ok {
+		fmt.Fprintf(&b, " · wt:%s", wt.Branch)
+		if wt.Protected {
+			b.WriteString(" [protected]")
+		}
 	}
-	b.WriteString(" · changed " + ago(t.Changed, now))
+	for _, sess := range view.Sessions {
+		if sess.ItemID == it.ID && sess.Active {
+			fmt.Fprintf(&b, " · active:%s(%s)", sess.AgentID, short(sess.SessionID))
+		}
+	}
+	if !it.Updated.IsZero() {
+		b.WriteString(" · updated " + ago(it.Updated, now))
+	}
 	return b.String()
 }
 
-// inColumn are those of tickets that are in column, the latest first: they
-// come by number.
-func inColumn(tickets []store.Ticket, column string) []store.Ticket {
-	var in []store.Ticket
-	for _, t := range slices.Backward(tickets) {
-		if t.Column == column {
-			in = append(in, t)
-		}
-	}
-	return in
-}
-
-// inOrder are tickets in the order overview lists them.
-func inOrder(tickets []store.Ticket) []store.Ticket {
-	var all []store.Ticket
-	for _, column := range store.Columns {
-		all = append(all, inColumn(tickets, column)...)
-	}
-	return all
-}
-
-// overview is the board by its columns, a line a ticket, the latest first;
-// of Done at most done of them. The ticket marked is marked, if it is listed.
-func overview(tickets []store.Ticket, now time.Time, done, marked int) string {
+func boardOverview(view store.BoardView, now time.Time, markedID string) string {
 	var b strings.Builder
-	for _, column := range store.Columns {
-		in := inColumn(tickets, column)
-		fmt.Fprintf(&b, "%s (%d)\n", strings.ToUpper(column), len(in))
-		for i, t := range in {
-			if column == store.Done && i >= done {
-				fmt.Fprintf(&b, "  … and %d older\n", len(in)-i)
-				break
-			}
+	fmt.Fprintf(&b, "Board %q (%s, %s)", view.Config.Name, view.Config.ID, view.Config.Source)
+	if !view.LastSync.IsZero() {
+		fmt.Fprintf(&b, " · synced %s", ago(view.LastSync, now))
+	}
+	b.WriteString("\n")
+	if len(view.Items) == 0 {
+		b.WriteString("\nNo items on this board.")
+		return b.String()
+	}
+	for _, lane := range view.Lanes {
+		in := itemsInLane(view.Items, lane.ID)
+		fmt.Fprintf(&b, "\n%s (%d)\n", strings.ToUpper(lane.Name), len(in))
+		for _, it := range in {
 			mark := "  "
-			if t.ID == marked {
+			if it.ID == markedID {
 				mark = "> "
 			}
-			b.WriteString(mark + line(t, now) + "\n")
+			b.WriteString(mark + itemLine(it, view, now) + "\n")
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// detail is all the board keeps of the ticket t; with notes > 0 only that
-// many of its notes, the latest, and of its texts the start, for a reader
-// that looks at many tickets.
-func detail(t store.Ticket, now time.Time, notes int) string {
-	body := func(text string) string {
-		if notes > 0 {
-			return clip(text, 600)
-		}
-		return text
-	}
+func itemDetail(it store.Item, view store.BoardView, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Ticket #%d: %s\nColumn: %s", t.ID, oneLine(t.Title), t.Column)
-	if t.Column == store.Blocked {
-		fmt.Fprintf(&b, " (from %s)\nBlocked because: %s", t.From, body(t.Reason))
+	key := it.Key
+	if key == "" {
+		key = "#" + it.ID
 	}
-	if t.Told {
-		b.WriteString("\nThe thread was told of this.")
+	fmt.Fprintf(&b, "Item %s: %s\nLane: %s", key, oneLine(it.Title), it.LaneID)
+	if it.Author != "" {
+		fmt.Fprintf(&b, "\nAuthor: %s", it.Author)
 	}
-	if t.Directory != "" {
-		b.WriteString("\nProject directory: " + t.Directory)
+	if len(it.Labels) > 0 {
+		fmt.Fprintf(&b, "\nLabels: %s", strings.Join(it.Labels, ", "))
 	}
-	fmt.Fprintf(&b, "\nCreated %s, changed %s.\n\n%s", ago(t.Created, now), ago(t.Changed, now), body(t.Text))
-	if t.Result != "" {
-		b.WriteString("\n\nResult: " + body(t.Result))
+	if it.URL != "" {
+		fmt.Fprintf(&b, "\nURL: %s", it.URL)
 	}
-	if len(t.Runs) > 0 {
-		b.WriteString("\n\nSessions:")
-		for _, run := range t.Runs {
-			how := "works on it since " + ago(run.Began, now)
-			if !run.Ended.IsZero() {
-				how = "ended " + ago(run.Ended, now) + ": " + run.Outcome
-			}
-			fmt.Fprintf(&b, "\n- %s%s, %s, %s", short(run.Session), as(run), run.Role, how)
+	if wt, ok := view.Worktrees[it.ID]; ok {
+		fmt.Fprintf(&b, "\nWorktree: %s (branch %s)", wt.Path, wt.Branch)
+		if wt.Protected {
+			fmt.Fprintf(&b, " [protected: %s]", wt.ProtectionReason)
 		}
 	}
-	shown := t.Notes
-	if notes > 0 && len(shown) > notes {
-		fmt.Fprintf(&b, "\n\nNotes, the last %d of %d:", notes, len(shown))
-		shown = shown[len(shown)-notes:]
-	} else if len(shown) > 0 {
-		b.WriteString("\n\nNotes:")
+	if !it.Created.IsZero() || !it.Updated.IsZero() {
+		fmt.Fprintf(&b, "\nCreated %s, updated %s.", ago(it.Created, now), ago(it.Updated, now))
 	}
-	for _, n := range shown {
-		by := n.By
-		if id, ok := strings.CutPrefix(by, store.BySession("")); ok {
-			by = store.BySession(short(id))
+	if strings.TrimSpace(it.Body) != "" {
+		b.WriteString("\n\n" + it.Body)
+	}
+	if len(it.Reviews) > 0 {
+		b.WriteString("\n\nLinked Reviews:")
+		for _, r := range it.Reviews {
+			fmt.Fprintf(&b, "\n- [%s] #%d %s (%s, checks: %s, %s -> %s)", r.ID, r.Number, oneLine(r.Title), r.State, r.CheckState, r.HeadBranch, r.BaseBranch)
 		}
-		fmt.Fprintf(&b, "\n- %s, %s: %s", ago(n.At, now), by, body(n.Text))
+	}
+	if len(it.Comments) > 0 {
+		b.WriteString("\n\nComments:")
+		for _, c := range it.Comments {
+			fmt.Fprintf(&b, "\n- %s, %s: %s", ago(c.Created, now), c.Author, c.Body)
+		}
 	}
 	return b.String()
 }
