@@ -14,8 +14,6 @@ import (
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
-	"ouroboros/internal/peers"
 	"ouroboros/plugin"
 )
 
@@ -41,7 +39,7 @@ func built(t *testing.T, cfg config.Config) (*plugin.Owner, string, []string) {
 	if err := config.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
-	o := plugin.OwnerOf(home.Dir(dir), nil)
+	o := plugin.OwnerOf(home.Dir(dir))
 	var names []string
 	for _, p := range plugin.Activate(o, []plugin.Plugin{maker, user, free, frame}, fixed) {
 		names = append(names, p.Name)
@@ -91,7 +89,7 @@ func TestActivate(t *testing.T) {
 	// A configuration that cannot be read turns nothing off.
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600)
-	o = plugin.OwnerOf(home.Dir(dir), nil)
+	o = plugin.OwnerOf(home.Dir(dir))
 	if got := plugin.Activate(o, []plugin.Plugin{maker, free}, nil); len(got) != 2 {
 		t.Fatalf("running %v", got)
 	}
@@ -100,8 +98,7 @@ func TestActivate(t *testing.T) {
 	}
 }
 
-// The tools of the tests: read takes settings, list_peers none, and build is
-// for a peer only in a list of its own.
+// The tools of the tests: read takes settings, plain and build do not.
 func tools() []plugin.Tool {
 	type settings struct {
 		Allow []string `json:"allow"`
@@ -110,10 +107,9 @@ func tools() []plugin.Tool {
 		func(settings) (plugin.RunFunc, error) {
 			return func(context.Context, json.RawMessage) (string, error) { return "", nil }, nil
 		})
-	list := plugin.NewTool("list_peers", "List the peers.", nil, func(context.Context, struct{}) (string, error) { return "", nil })
+	plain := plugin.NewTool("plain", "Plain tool.", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	build := plugin.NewTool("build", "Build it.", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	build.Trusted = true
-	return []plugin.Tool{read, list, build}
+	return []plugin.Tool{read, plain, build}
 }
 
 var providers = []plugin.ContextProvider{{Name: "compact"}, {Name: "compact"}, {Name: "other"}}
@@ -122,8 +118,7 @@ var providers = []plugin.ContextProvider{{Name: "compact"}, {Name: "compact"}, {
 func TestSettings(t *testing.T) {
 	cfg := clitest.NodeConfig(clitest.Settings(t))
 	cfg.APIKey, cfg.ContextProvider = "sk-secret", "compact"
-	cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "*"}, {Tool: "read", Settings: json.RawMessage(`{}`)}},
-		A2A: []config.Entry{{Tool: "read", Settings: json.RawMessage(`{"allow":["~/share"]}`)}}}
+	cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "*"}, {Tool: "read", Settings: json.RawMessage(`{}`)}}}
 	o, _, _ := built(t, cfg)
 	s, err := o.Settings(tools(), providers)
 	if err != nil {
@@ -139,36 +134,18 @@ func TestSettings(t *testing.T) {
 		!s.ProtectedDefault || !slices.Equal(s.Protected, config.DefaultProtected()) {
 		t.Fatalf("settings %+v", s)
 	}
-	owner, peers := s.Tools[plugin.ForOwner], s.Tools[plugin.ForPeers]
+	owner := s.Tools
 	if !owner.All || owner.Unset || len(owner.Tools) != 8 {
 		t.Fatalf("owner %+v", owner)
 	}
-	if build := owner.Tools[2]; build.Name != "build" || !build.Trusted || !build.Allowed {
+	if build := owner.Tools[2]; build.Name != "build" || !build.Allowed {
 		t.Errorf("build for the owner %+v", build)
-	}
-	if build := s.Tools[plugin.ForPeers].Tools[2]; build.Name != "build" || !build.Trusted || build.Allowed {
-		t.Errorf("build for peers %+v", build)
 	}
 	if read := owner.Tools[0]; read.Name != "read" || !read.Allowed || !read.Listed || !read.Configurable || read.Settings != "" || read.Description != "Read a file. Really." {
 		t.Errorf("read for the owner %+v", read)
 	}
-	if config := owner.Tools[5]; config.Name != "get_config" || !config.OwnerOnly || !config.Allowed {
-		t.Errorf("get_config for the owner %+v", config)
-	}
-	if peers.All || peers.Unset {
-		t.Fatalf("peers %+v", peers)
-	}
-	if read := peers.Tools[0]; !read.Allowed || !read.Listed || read.Settings != `{"allow":["~/share"]}` {
-		t.Errorf("read for peers %+v", read)
-	}
-	if list := peers.Tools[1]; list.Allowed || list.Configurable {
-		t.Errorf("list_peers for peers %+v", list)
-	}
-	cfg.Tools.A2A = config.Named("*")
-	o, _, _ = built(t, cfg)
-	s, _ = o.Settings(tools(), nil)
-	if peers := s.Tools[plugin.ForPeers]; !peers.All || !peers.Tools[1].Allowed || peers.Tools[2].Allowed {
-		t.Errorf("all tools for peers %+v", peers)
+	if cfgTool := owner.Tools[5]; cfgTool.Name != "get_config" || !cfgTool.OwnerOnly || !cfgTool.Allowed {
+		t.Errorf("get_config for the owner %+v", cfgTool)
 	}
 }
 
@@ -202,14 +179,9 @@ func TestChange(t *testing.T) {
 			t.Errorf("%+v changed the configuration", s)
 		}
 	}
-	entries := func(who plugin.Audience) string {
+	entries := func() string {
 		t.Helper()
-		cfg := read()
-		list := cfg.OwnerTools()
-		if who == plugin.ForPeers {
-			list = cfg.PeerTools()
-		}
-		b, _ := json.Marshal(list)
+		b, _ := json.Marshal(read().OwnerTools())
 		return string(b)
 	}
 
@@ -218,7 +190,7 @@ func TestChange(t *testing.T) {
 	}
 	refused(plugin.Setting{Kind: plugin.SetName, Value: " "}, "name cannot be empty")
 
-	if holds := change(plugin.Setting{Kind: plugin.SetDescription, Value: " knows the way "}); read().Description != "knows the way" || !strings.Contains(holds, "card of the node") {
+	if holds := change(plugin.Setting{Kind: plugin.SetDescription, Value: " knows the way "}); read().Description != "knows the way" || holds == "" {
 		t.Errorf("description: %q, %q", read().Description, holds)
 	}
 	if s, _ := o.Settings(tools(), nil); s.Description != "knows the way" || s.DescriptionDefault {
@@ -270,35 +242,29 @@ func TestChange(t *testing.T) {
 		t.Errorf("forgotten: %+v", read().Plugins)
 	}
 
-	// A list that is not set is written out when it is changed.
-	change(plugin.Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers})
-	if read().Tools == nil || read().Tools.A2A == nil || entries(plugin.ForPeers) != `[]` {
-		t.Errorf("no tools for peers, written: %+v", read().Tools)
-	}
-
 	// The tools of the owner: all, and then all but read.
 	change(plugin.Setting{Kind: plugin.SetTool, Name: "read"})
-	if got := entries(plugin.ForOwner); got != `["list_peers","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
+	if got := entries(); got != `["plain","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
 		t.Errorf("all but read: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetTool, Name: "read", On: true})
 	change(plugin.Setting{Kind: plugin.SetTool, Name: "read", On: true}) // listed already
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{ "allow": ["~/x"] }`})
 	change(plugin.Setting{Kind: plugin.SetAllTools, On: true})
-	if got := entries(plugin.ForOwner); got != `["*",{"allow":["~/x"],"tool":"read"}]` {
+	if got := entries(); got != `["*",{"allow":["~/x"],"tool":"read"}]` {
 		t.Errorf("all again, settings kept: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetAllTools, On: true}) // on already
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{"allow":["~/y"]}`})
-	if got := entries(plugin.ForOwner); got != `["*",{"allow":["~/y"],"tool":"read"}]` {
+	if got := entries(); got != `["*",{"allow":["~/y"],"tool":"read"}]` {
 		t.Errorf("other settings under *: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: ""})
-	if got := entries(plugin.ForOwner); got != `["*"]` {
+	if got := entries(); got != `["*"]` {
 		t.Errorf("without settings under *: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: ""}) // none already
-	if got := entries(plugin.ForOwner); got != `["*"]` {
+	if got := entries(); got != `["*"]` {
 		t.Errorf("without settings again: %s", got)
 	}
 	// Also where the entry comes before "*" in a file written by hand.
@@ -308,52 +274,40 @@ func TestChange(t *testing.T) {
 		c.Tools = &tools
 		return nil
 	})
-	if got := entries(plugin.ForOwner); got != `[{"allow":["~/x"],"tool":"read"},"*"]` {
+	if got := entries(); got != `[{"allow":["~/x"],"tool":"read"},"*"]` {
 		t.Fatalf("written by hand: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: ""})
-	if got := entries(plugin.ForOwner); got != `["*"]` {
+	if got := entries(); got != `["*"]` {
 		t.Errorf("without settings before *: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetAllTools})
-	if got := entries(plugin.ForOwner); got != `["read","list_peers","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
+	if got := entries(); got != `["read","plain","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
 		t.Errorf("all named: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetAllTools}) // off already
 	// Turned on where it is listed first, it stays listed once.
 	change(plugin.Setting{Kind: plugin.SetTool, Name: "read", On: true})
-	if got := entries(plugin.ForOwner); got != `["read","list_peers","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
+	if got := entries(); got != `["read","plain","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
 		t.Errorf("listed first: %s", got)
 	}
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{"allow":["~/y"]}`})
 	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: "{}"})
-	if got := entries(plugin.ForOwner); got != `["read","list_peers","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
+	if got := entries(); got != `["read","plain","build","user_question","delegate","get_config","propose_config","withdraw_proposal"]` {
 		t.Errorf("settings taken away: %s", got)
 	}
+	// Turning a tool off when listed explicitly, then again when unlisted, and setting its settings while unlisted.
+	change(plugin.Setting{Kind: plugin.SetTool, Name: "read"})
+	change(plugin.Setting{Kind: plugin.SetTool, Name: "read"}) // not listed
+	change(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{"allow":["~/share"]}`})
+	if !strings.Contains(entries(), `{"allow":["~/share"],"tool":"read"}`) {
+		t.Errorf("settings on unlisted tool: %s", entries())
+	}
 
-	// The tools of peers: none, then some, and never one of the owner alone.
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers", On: true})
-	change(plugin.Setting{Kind: plugin.SetToolSettings, For: plugin.ForPeers, Name: "read", Value: `{"allow":["~/share"]}`})
-	if got := entries(plugin.ForPeers); got != `["list_peers",{"allow":["~/share"],"tool":"read"}]` {
-		t.Errorf("peers: %s", got)
-	}
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers"})
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers"}) // not listed
-	change(plugin.Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers, On: true})
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "read"})
-	if got := entries(plugin.ForPeers); got != `["list_peers"]` {
-		t.Errorf("peers, all but read: %s", got)
-	}
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers"})
-	if got := entries(plugin.ForPeers); got != `[]` {
-		t.Errorf("peers, none: %s", got)
-	}
-	refused(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "get_config", On: true}, "get_config is for your agent alone: no peer gets it")
-	refused(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "build", On: true}, "build is for a peer with a list of its own alone")
 	refused(plugin.Setting{Kind: plugin.SetTool, Name: "nope", On: true}, `there is no tool "nope"`)
 	refused(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: "allow ~/x"}, "the settings of a tool are a JSON object")
 	refused(plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{"deny": ["~/x"]}`}, "settings of the tool read")
-	refused(plugin.Setting{Kind: plugin.SetToolSettings, Name: "list_peers", Value: `{"allow": ["~/x"]}`}, "the tool list_peers takes no settings")
+	refused(plugin.Setting{Kind: plugin.SetToolSettings, Name: "plain", Value: `{"allow": ["~/x"]}`}, "the tool plain takes no settings")
 
 	// The paths no tool touches.
 	change(plugin.Setting{Kind: plugin.SetProtected, Value: "~/.ssh\n\n ~/keys \n~/.ssh\n"})
@@ -375,7 +329,7 @@ func TestChange(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(dir, "ouro.log"))
 	for _, want := range []string{
 		"the owner changed the settings: the name\n", "the owner changed the settings: the plugin free\n",
-		"the owner changed the settings: the settings of the tool read for peers\n", "the owner changed the settings: all tools of the owner\n",
+		"the owner changed the settings: the settings of the tool read\n", "the owner changed the settings: all tools\n",
 	} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("log lacks %q", want)
@@ -389,147 +343,18 @@ func TestChange(t *testing.T) {
 // The settings of a tool are shown one by one, as they are set.
 func TestSettingsOptions(t *testing.T) {
 	cfg := clitest.NodeConfig(clitest.Settings(t))
-	cfg.Tools = &config.Tools{A2A: []config.Entry{{Tool: "read", Settings: json.RawMessage(`{"allow":["~/share","~/x"]}`)}}}
+	cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "read", Settings: json.RawMessage(`{"allow":["~/share","~/x"]}`)}}}
 	o, _, _ := built(t, cfg)
 	s, err := o.Settings(tools(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Tools[plugin.ForPeers].Tools[0].Options; len(got) != 1 || got[0].Name != "allow" || got[0].Kind != plugin.OptionList ||
+	if got := s.Tools.Tools[0].Options; len(got) != 1 || got[0].Name != "allow" || got[0].Kind != plugin.OptionList ||
 		!got[0].Set || !slices.Equal(got[0].List, []string{"~/share", "~/x"}) || got[0].Value != "" {
-		t.Errorf("read for peers: %+v", got)
+		t.Errorf("read: %+v", got)
 	}
-	if got := s.Tools[plugin.ForOwner].Tools[0].Options; len(got) != 1 || got[0].Set || got[0].List != nil {
-		t.Errorf("read for the owner: %+v", got)
-	}
-	if got := s.Tools[plugin.ForOwner].Tools[1].Options; got != nil {
-		t.Errorf("list_peers takes no settings: %+v", got)
-	}
-}
-
-// A single peer gets a list of its own, starting as the one for peers, with
-// trusted tools in it by their name; without it, the one for peers applies.
-func TestPeerLists(t *testing.T) {
-	o, dir, _ := built(t, off())
-	const peer = "abcdefabcdef"
-	change := func(s plugin.Setting) {
-		t.Helper()
-		if _, err := o.Change(s, tools(), providers); err != nil {
-			t.Fatalf("%+v: %v", s, err)
-		}
-	}
-	lists := func() string {
-		t.Helper()
-		cfg, err := config.Load(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Tools == nil {
-			return "null"
-		}
-		b, _ := json.Marshal(cfg.Tools.Peers)
-		return string(b)
-	}
-	if _, err := o.Change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Peer: peer, Name: "read", On: true}, tools(), providers); err == nil {
-		t.Error("a tool for a peer without a list of its own")
-	}
-	if _, err := o.Change(plugin.Setting{Kind: plugin.SetPeerList, Peer: "luna", On: true}, tools(), providers); err == nil || !strings.Contains(err.Error(), "no ID of a node") {
-		t.Errorf("a peer by a name: %v", err)
-	}
-	change(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers", On: true})
-	change(plugin.Setting{Kind: plugin.SetPeerList, Peer: peer, On: true})
-	if got := lists(); got != `{"abcdefabcdef":["list_peers"]}` {
-		t.Fatalf("a list of its own: %s", got)
-	}
-	change(plugin.Setting{Kind: plugin.SetTool, Peer: peer, Name: "build", On: true})
-	change(plugin.Setting{Kind: plugin.SetToolSettings, Peer: peer, Name: "read", Value: `{"allow":["~/x"]}`})
-	change(plugin.Setting{Kind: plugin.SetAllTools, Peer: peer, On: true})
-	if got := lists(); got != `{"abcdefabcdef":["*","build",{"allow":["~/x"],"tool":"read"}]}` {
-		t.Fatalf("trusted, with settings, and all: %s", got)
-	}
-	s, err := o.Settings(tools(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(s.Peers) != 1 || s.Peers[0].ID != peer || !s.Peers[0].Own {
-		t.Fatalf("peers %+v", s.Peers)
-	}
-	l := s.Peers[0].List
-	if read, build := l.Tools[0], l.Tools[2]; !l.All || !read.Allowed || !read.Options[0].Set || !build.Allowed || build.Trusted {
-		t.Errorf("the list of the peer %+v", l)
-	}
-	change(plugin.Setting{Kind: plugin.SetTool, Peer: peer, Name: "build"})
-	if s, _ = o.Settings(tools(), nil); s.Peers[0].List.Tools[2].Allowed {
-		t.Errorf("build refused: %+v", s.Peers[0].List.Tools[2])
-	}
-	change(plugin.Setting{Kind: plugin.SetPeerList, Peer: peer})
-	if got := lists(); got != "null" {
-		t.Errorf("no list of its own: %s", got)
-	}
-	if s, _ = o.Settings(tools(), nil); len(s.Peers) != 0 {
-		t.Errorf("peers %+v", s.Peers)
-	}
-}
-
-// The trusted peers are listed with the tools they get, from the list for
-// peers or from one of their own, once each and by their name; a peer with a
-// list of its own that is not trusted is listed too, and contacts that
-// cannot be read are none.
-func TestTrustedPeerLists(t *testing.T) {
-	dir := home.Dir(t.TempDir())
-	luna, sol := identity.Generate(), identity.Generate()
-	cfg := off()
-	cfg.Tools = &config.Tools{A2A: config.Named("list_peers"), Peers: map[string][]config.Entry{luna.ID(): config.Named("build"), "abcdefabcdef": config.Named("read")}}
-	if err := config.Save(string(dir), cfg); err != nil {
-		t.Fatal(err)
-	}
-	trusted := dir.Contacts()
-	if err := trusted.AddTrusted(sol.Public(), "Sol", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := trusted.AddTrusted(luna.Public(), "Luna", ""); err != nil {
-		t.Fatal(err)
-	}
-	o := plugin.OwnerOf(dir, &peers.Network{Contacts: trusted})
-	s, err := o.Settings(tools(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	type peer struct {
-		ID, Name string
-		Own      bool
-		Allowed  []string
-	}
-	of := func(list []plugin.PeerTools) []peer {
-		var out []peer
-		for _, p := range list {
-			got := peer{ID: p.ID, Name: p.Name, Own: p.Own}
-			for _, tool := range p.List.Tools {
-				if tool.Allowed {
-					got.Allowed = append(got.Allowed, tool.Name)
-				}
-			}
-			out = append(out, got)
-		}
-		return out
-	}
-	want := []peer{
-		{sol.ID(), "Sol", false, []string{"list_peers"}},
-		{luna.ID(), "Luna", true, []string{"build"}},
-		{"abcdefabcdef", "", true, []string{"read"}},
-	}
-	if got := of(s.Peers); !reflect.DeepEqual(got, want) {
-		t.Fatalf("peers %+v, want %+v", got, want)
-	}
-
-	if err := os.WriteFile(filepath.Join(string(dir), "contacts.json"), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if s, err = o.Settings(tools(), nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := of(s.Peers); len(got) != 2 || got[0].Name != "" || got[1].Name != "" || !got[0].Own || !got[1].Own {
-		t.Fatalf("without contacts %+v", got)
+	if got := s.Tools.Tools[1].Options; got != nil {
+		t.Errorf("plain takes no settings: %+v", got)
 	}
 }
 
@@ -546,52 +371,47 @@ func TestSettingsOptionValues(t *testing.T) {
 		func(settings) (plugin.RunFunc, error) {
 			return func(context.Context, json.RawMessage) (string, error) { return "", nil }, nil
 		})
-	// For peers, the settings are of the wrong kinds: they are shown as
-	// they are written, a list as its items only where one is taken.
-	cfg := clitest.NodeConfig(clitest.Settings(t))
-	cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "tune", Settings: json.RawMessage(`{"mode":"fast","depth":3,"quiet":true,"allow":null}`)}},
-		A2A: []config.Entry{{Tool: "tune", Settings: json.RawMessage(`{"mode":["a","b"],"allow":"~/x"}`)}}}
-	o, _, _ := built(t, cfg)
-	s, err := o.Settings([]plugin.Tool{tune}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	type option struct {
 		Name, Value string
 		Set         bool
 		List        []string
 	}
-	for who, want := range map[plugin.Audience][]option{
-		plugin.ForOwner: {{"mode", "fast", true, nil}, {"depth", "3", true, nil}, {"quiet", "true", true, nil}, {"allow", "", false, nil}},
-		plugin.ForPeers: {{"mode", `["a","b"]`, true, []string{"a", "b"}}, {"depth", "", false, nil}, {"quiet", "", false, nil}, {"allow", "~/x", true, nil}},
+	for _, tc := range []struct {
+		raw  string
+		want []option
+	}{
+		{`{"mode":"fast","depth":3,"quiet":true,"allow":null}`, []option{{"mode", "fast", true, nil}, {"depth", "3", true, nil}, {"quiet", "true", true, nil}, {"allow", "", false, nil}}},
+		{`{"mode":["a","b"],"allow":"~/x"}`, []option{{"mode", `["a","b"]`, true, []string{"a", "b"}}, {"depth", "", false, nil}, {"quiet", "", false, nil}, {"allow", "~/x", true, nil}}},
 	} {
+		cfg := clitest.NodeConfig(clitest.Settings(t))
+		cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "tune", Settings: json.RawMessage(tc.raw)}}}
+		o, _, _ := built(t, cfg)
+		s, err := o.Settings([]plugin.Tool{tune}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var got []option
-		for _, o := range s.Tools[who].Tools[0].Options {
+		for _, o := range s.Tools.Tools[0].Options {
 			got = append(got, option{o.Name, o.Value, o.Set, o.List})
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("options for %v: %+v", who, got)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("options for %s: %+v", tc.raw, got)
 		}
 	}
 }
 
-// A change is logged by what it changes; one of a list of tools says whose
-// list it is.
+// A change is logged by what it changes.
 func TestSettingString(t *testing.T) {
 	for _, tt := range []struct {
 		s    plugin.Setting
 		want string
 	}{
 		{plugin.Setting{Kind: plugin.SetName}, "the name"},
-		{plugin.Setting{Kind: plugin.SetPlugin, Name: "free", Peer: "abc"}, "the plugin free"},
-		{plugin.Setting{Kind: plugin.SetAllTools}, "all tools of the owner"},
-		{plugin.Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers}, "all tools for peers"},
-		{plugin.Setting{Kind: plugin.SetAllTools, Peer: "abc"}, "all tools for the peer abc"},
-		{plugin.Setting{Kind: plugin.SetTool, Name: "read"}, "the tool read of the owner"},
-		{plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", For: plugin.ForPeers}, "the settings of the tool read for peers"},
-		{plugin.Setting{Kind: plugin.SetToolSettings, Name: "read", Peer: "abc"}, "the settings of the tool read for the peer abc"},
-		{plugin.Setting{Kind: plugin.SetProtected, Peer: "abc"}, "the protected paths"},
-		{plugin.Setting{Kind: plugin.SetPeerList, Peer: "abc"}, "the own list of tools of the peer abc"},
+		{plugin.Setting{Kind: plugin.SetPlugin, Name: "free"}, "the plugin free"},
+		{plugin.Setting{Kind: plugin.SetAllTools}, "all tools"},
+		{plugin.Setting{Kind: plugin.SetTool, Name: "read"}, "the tool read"},
+		{plugin.Setting{Kind: plugin.SetToolSettings, Name: "read"}, "the settings of the tool read"},
+		{plugin.Setting{Kind: plugin.SetProtected}, "the protected paths"},
 	} {
 		if got := tt.s.String(); got != tt.want {
 			t.Errorf("%+v is %q, want %q", tt.s, got, tt.want)

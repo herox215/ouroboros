@@ -8,19 +8,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"ouroboros/internal/a2a"
-	"ouroboros/internal/history"
 )
 
 // Job is a command a tool runs in the background for an answer on its way,
 // see API.Jobs.
 type Job struct {
-	// Session is the session of the answer, or the conversation of a peer
-	// as Peers names it; Peer is the peer of one, Title the title of the
-	// other.
 	Session string `json:"session"`
-	Peer    string `json:"peer,omitempty"`
 	Title   string `json:"title,omitempty"`
 	// N is the number of the job in its answer, Command the first line of
 	// its command.
@@ -63,8 +56,8 @@ type running struct {
 	stop func(n int) bool
 }
 
-// setJobs keeps what a tool told of the jobs of the answer in the session
-// or conversation of a peer id: none forgets them. s.mu is held.
+// setJobs keeps what a tool told of the jobs of the answer in session id:
+// none forgets them. s.mu is held.
 func (s *Service) setJobs(id string, jobs []Job, stop func(n int) bool) {
 	if len(jobs) == 0 {
 		delete(s.jobs, id)
@@ -82,30 +75,8 @@ func jobLines(jobs []Job) string {
 	return strings.Join(lines, "\n")
 }
 
-// peerJobs returns ctx in which the jobs of the answer to the peer of ctx in
-// its conversation contextID are kept, until forget is called.
-func (s *Service) peerJobs(ctx context.Context, contextID string) (context.Context, func()) {
-	origin, _ := a2a.OriginFrom(ctx)
-	id := history.Party(origin.PublicKey) + "/" + history.Name(contextID)
-	over := false
-	ctx = WithJobs(ctx, func(jobs []Job, stop func(int) bool) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !over {
-			s.setJobs(id, jobs, stop)
-		}
-	})
-	return ctx, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		over = true
-		delete(s.jobs, id)
-	}
-}
-
 // Jobs are the commands that run in the background for the answers on
-// their way, the oldest first: in sessions of the owner and in the
-// conversations of peers.
+// their way, the oldest first.
 func (s *Service) Jobs(context.Context) ([]Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,13 +84,7 @@ func (s *Service) Jobs(context.Context) ([]Job, error) {
 	for id, r := range s.jobs {
 		for _, j := range r.jobs {
 			j.Session = id
-			if peerID(id) {
-				party, _, _ := strings.Cut(id, "/")
-				j.Peer = party
-				if s.archive != nil {
-					j.Peer = cmp.Or(s.archive.peer(party), party)
-				}
-			} else if se := s.sessions[id]; se != nil && len(se.events) > 0 {
+			if se := s.sessions[id]; se != nil && len(se.events) > 0 {
 				j.Title = cmp.Or(se.title, se.events[0].Text)
 			}
 			all = append(all, j)

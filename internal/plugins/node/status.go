@@ -42,8 +42,8 @@ func (c *nodeCommands) status(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	fmt.Fprintf(c.term.Out, "● running  id=%s  name=%s  port=%d  model=%s\n",
-		s.ID, s.Name, s.Port, cmp.Or(s.Model, "(setup)"))
+	fmt.Fprintf(c.term.Out, "● running  id=%s  name=%s  model=%s\n",
+		s.ID, s.Name, cmp.Or(s.Model, "(setup)"))
 	return nil
 }
 

@@ -94,12 +94,8 @@ const about = "Memories of the owner, by named topic: what they asked to remembe
 
 const topicSchema = `"topic":{"type":"string","description":"the name of the topic, as the list in your prompt has it; names compare case-insensitively. core goes into every prompt, general holds what concerns no topic of its own"}`
 
-// trusted rejects peers even if a tool is called without the normal
-// filtering, and returns the owner conversation that calls.
+// trusted returns the owner conversation that calls.
 func trusted(ctx context.Context) (string, error) {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return "", errors.New("memories are owner-only")
-	}
 	session := plugin.ContextID(ctx)
 	if session == "" {
 		return "", errors.New("memories require an owner conversation")

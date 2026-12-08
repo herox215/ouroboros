@@ -25,7 +25,7 @@ func TestSettingsCategoryInfo(t *testing.T) {
 
 func TestSettingsInfoScroll(t *testing.T) {
 	s := someSettings()
-	s.Tools[0].Tools[0].Description = strings.Repeat("a long explanation ", 100) + "THE END"
+	s.Tools.Tools[0].Description = strings.Repeat("a long explanation ", 100) + "THE END"
 	m, _ := openSettings(t, s)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 16})
 	pick(t, m, ownerSection, "read", "Info")

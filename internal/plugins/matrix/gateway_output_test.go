@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/guard"
 	"ouroboros/plugin"
 )
@@ -46,13 +45,6 @@ func TestGatewayOutputImageDestination(t *testing.T) {
 	}
 	if len(conn.rooms) != 1 || conn.rooms[0] != "!b:test" || conn.peers[0] != "@other:test" || conn.names[0] != "chart.png" || !bytes.Equal(conn.data[0], picture) {
 		t.Fatalf("sent: %+v", conn)
-	}
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
-	if _, err := output.SendImage(peer, request); err == nil || !strings.Contains(err.Error(), "owner-only") {
-		t.Fatalf("peer image: %v", err)
-	}
-	if _, err := output.SetAvatar(peer, plugin.GatewayAvatarRequest{}); err == nil || !strings.Contains(err.Error(), "owner-only") {
-		t.Fatalf("peer avatar: %v", err)
 	}
 	if _, err := output.SetAvatar(context.Background(), plugin.GatewayAvatarRequest{Path: "chart.png", Attachment: 1}); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Fatalf("avatar arguments: %v", err)

@@ -66,7 +66,7 @@ func TestTheAgentAnswersThroughTheAccessTheOwnerPicks(t *testing.T) {
 	if strings.Join(names, ",") != "openai,deepseek,chatgpt,opencode-go,claude-code,counted,two" {
 		t.Fatalf("the providers of this ouro: %v", names)
 	}
-	owner := plugin.OwnerOf(dir, nil)
+	owner := plugin.OwnerOf(dir)
 	ctx := context.Background()
 	ask := func(text string) string {
 		t.Helper()

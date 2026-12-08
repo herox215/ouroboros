@@ -16,7 +16,6 @@ import (
 	"sync"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/guard"
@@ -519,12 +518,6 @@ func TestShowPictureAttachmentsOriginAndContextChecks(t *testing.T) {
 	}
 	sessions := &shownSessions{fakeSessions: &fakeSessions{}}
 	out := pictureOutput(sessions, files, store, func(context.Context) bool { return true })
-
-	// Peer origin is refused.
-	peerCtx := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
-	if _, err := out.SendImage(peerCtx, plugin.GatewayImageRequest{Path: "a.png"}); err == nil || !strings.Contains(err.Error(), "owner-only") {
-		t.Fatalf("peer SendImage = %v", err)
-	}
 
 	// Outside of an answer (empty ContextID) is refused.
 	if _, err := out.SendImage(context.Background(), plugin.GatewayImageRequest{Path: "a.png"}); err == nil || !strings.Contains(err.Error(), "while an answer is on its way") {

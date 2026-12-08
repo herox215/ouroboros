@@ -213,7 +213,7 @@ func TestPluginWithOwnerWiresProfileCapabilities(t *testing.T) {
 	if err := s.Save("one-large", "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	owner := plugin.OwnerOf(dir, nil)
+	owner := plugin.OwnerOf(dir)
 	files := &guard.Guard{Home: string(dir), Workspace: t.TempDir()}
 	var ctx *plugin.Context
 	k := kernel.New()

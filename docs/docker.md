@@ -80,7 +80,7 @@ volumes:
   - ./workspaces:/workspaces:Z
 ```
 
-## Networking: Gitea, LiteLLM & A2A Discovery
+## Networking: Gitea & LiteLLM
 
 - **Reaching host services (LiteLLM / Gitea):** `docker-compose.yml` maps
   `host.docker.internal` to `host-gateway`. Inside the container or Web-UI provider
@@ -91,12 +91,7 @@ volumes:
     automatically for both the Forge API and authenticated Git `clone`/`fetch`/
     `push` via Ouro's stored forge accounts, with no manual credential helper or
     SSH key setup required).
-- **A2A & UDP LAN Discovery:** Docker's default bridge network isolates Layer-2 UDP
-  broadcast discovery (`41338/udp`). Web-UI operation needs only TCP port `41340`.
-  If you want peer-to-peer A2A discovery across a LAN:
-  - publish TCP port `41337` (`41337:41337`) for direct/Tailscale A2A connections, or
-  - use `network_mode: host` on Linux if local UDP broadcast discovery on the LAN
-    is required.
+- **Web UI port:** Headless operation needs only TCP port `41340` (`OURO_WEB_PORT`).
 
 ## Multi-Board Workflows, Git Worktrees & Host Gitea
 
@@ -157,12 +152,11 @@ reference):
 ## Sandbox Behaviour in Containers (`OURO_SANDBOX`)
 
 - **Owner sessions & Board workers:** The `bash` and `service` tools in
-  `internal/plugins/shell` run only for the owner (never for peers, which fail
-  closed) and execute directly as the non-root `ouro` user inside the container.
+  `internal/plugins/shell` execute directly as the non-root `ouro` user inside the container.
 - **`OURO_SANDBOX=container` (default in Docker):** Declares that the Docker
   container itself provides host isolation. `ouro serve` logs an explicit notice at
   startup. In `internal/sandbox`, unrestricted container commands run directly,
-  while any restricted or network-isolated/peer sandbox policy **fails closed**
+  while any restricted or network-isolated sandbox policy **fails closed**
   (`sandbox.ErrRestricted`) rather than running unsandboxed.
 - **`OURO_SANDBOX=host` (nested `bubblewrap`):** `/usr/bin/bwrap` is preinstalled
   in the image. Because Docker's default seccomp/AppArmor profile blocks nested

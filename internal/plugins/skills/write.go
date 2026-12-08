@@ -43,9 +43,6 @@ func (l library) writeTool() plugin.Tool {
 		Description: "Create or update a skill file for the owner, only when the owner asks. The rest of the node directory stays protected. Start with SKILL.md: frontmatter between --- lines with name (matching the directory) and description, then instructions. Additional text files may follow. Existing files require overwrite: true; read them first. At most 256 KiB per file. New skills can be loaded immediately by name with skill; their descriptions are offered when the agent is built again. No deletion or execution.",
 		Schema:      `{"type":"object","properties":{"name":{"type":"string","description":"Skill name: lowercase letters, digits and single hyphens"},"file":{"type":"string","description":"Relative file path within the skill; defaults to SKILL.md"},"content":{"type":"string","description":"Complete UTF-8 text of the file"},"overwrite":{"type":"boolean","description":"Explicitly replace an existing file; defaults to false"}},"required":["name","content"]}`,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			if _, peer := plugin.OriginFrom(ctx); peer {
-				return "", errors.New("only the owner's agent may write skills")
-			}
 			var a writeArgs
 			if err := plugin.Decode(Write, raw, &a); err != nil {
 				return "", err

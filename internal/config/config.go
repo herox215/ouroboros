@@ -3,6 +3,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +18,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ouroboros/internal/identity"
 	"ouroboros/internal/printable"
 	"ouroboros/internal/safefile"
 )
@@ -36,11 +37,6 @@ type Config struct {
 	// model they answer with there.
 	Access string `json:"access,omitempty"`
 	Model  string `json:"model"`
-	// PeerAccess and PeerModel are the access and the model the agent answers
-	// peers with, if the owner chose others for them than for themselves.
-	// Without both, peers are answered with Access and Model: see PeerLLM.
-	PeerAccess string `json:"peer_access,omitempty"`
-	PeerModel  string `json:"peer_model,omitempty"`
 	// SessionAccess and SessionModel are the access and the model the agent
 	// answers the sessions of the owner with, if the owner chose others for
 	// them than for themselves. Without both, sessions are answered with
@@ -58,8 +54,7 @@ type Config struct {
 	// Without them, such an answer stops with why.
 	Fallbacks []Fallback `json:"fallbacks,omitempty"`
 	// Effort is how much the model thinks before it answers the owner, one
-	// of Efforts: "" leaves it to the model. Peers are answered as the model
-	// does by itself.
+	// of Efforts: "" leaves it to the model.
 	Effort string `json:"effort,omitempty"`
 	// BaseURL and APIKey are how a configuration from before there were
 	// accesses names its LLM: an OpenAI-compatible endpoint and the key for
@@ -68,24 +63,17 @@ type Config struct {
 	BaseURL string `json:"base_url,omitempty"`
 	APIKey  string `json:"api_key,omitempty"`
 	Name    string `json:"name"`
-	// Description is what the node says about itself in its agent card, ""
-	// for the default, see About.
+	// Description is what the node says about itself, "" for the default, see About.
 	Description string `json:"description,omitempty"`
 	// ThreadWindow is how long ago something must have happened in a session
 	// for the thread to hand messages to it, as a Go duration like "3h". A
 	// configuration that says nothing of it uses DefaultThreadWindow.
 	ThreadWindow *string `json:"thread_window,omitempty"`
-	// PeerToolMax is how many calls of the LLM, tool rounds, the agent of this
-	// node makes for one answer to a peer that addresses it. A configuration
-	// that says nothing of it uses DefaultPeerToolMax: see PeerRounds.
-	PeerToolMax *int `json:"peer_tool_max,omitempty"`
-	// PrivateKey is the base64 Ed25519 key that identifies this node to peers.
-	// It is generated on first use, so older configs may not have it yet.
-	// The ID of the node follows from it, see ID. Older configs also stored
-	// a random "id"; it is ignored and gone when the file is written again.
-	PrivateKey string `json:"private_key,omitempty"`
-	// Tools says which tools the agent may use, by who it is talking to, and
-	// how far they go. Without it the owner gets every tool and peers get none.
+	// NodeID is the 12-hex-digit ID of this node or profile. It is generated on
+	// first use, so older configs may not have it yet.
+	NodeID string `json:"id,omitempty"`
+	// Tools says which tools the agent may use and how far they go. Without it
+	// the owner gets every tool.
 	Tools *Tools `json:"tools,omitempty"`
 	// Plugins says which plugins of the build are turned off.
 	Plugins *Plugins `json:"plugins,omitempty"`
@@ -118,22 +106,15 @@ func (c Config) PluginsOff() []string {
 // AllTools in a list of tools allows every tool.
 const AllTools = "*"
 
-// Tools says what the agent may do, one list of tools per kind of
-// conversation. The names are those the tools are registered with.
+// Tools says what the agent may do. The names are those the tools are
+// registered with.
 type Tools struct {
 	// H2A (human to agent) applies when the owner asks. Missing or null
 	// allows every tool.
 	H2A []Entry `json:"h2a"`
-	// A2A (agent to agent) applies when a peer asks. Missing allows none.
-	A2A []Entry `json:"a2a"`
-	// Peers are lists of tools of single peers, by the ID of the node of
-	// each: the list of a peer here applies to it in place of A2A. Only such
-	// a list gives a peer a trusted tool, like bash.
-	Peers map[string][]Entry `json:"peers,omitempty"`
-	// Protected are paths no tool for files touches, for anybody. Missing (a
-	// configuration from before there were such tools) stands for
-	// DefaultProtected; an empty list is the owner's decision to protect
-	// nothing.
+	// Protected are paths no tool for files touches. Missing (a configuration
+	// from before there were such tools) stands for DefaultProtected; an empty
+	// list is the owner's decision to protect nothing.
 	Protected *[]string `json:"protected,omitempty"`
 	// Ask are the calls of tools the agent of the owner makes only once the
 	// owner allowed them, see Rule. Missing stands for DefaultAsk; an empty
@@ -242,12 +223,12 @@ func DefaultAsk() []Rule {
 	}
 }
 
-// DefaultTools is what the setup writes: every tool for the owner, none for
-// peers, and the paths that are protected and the calls that are asked
-// about, for the owner to see and change.
+// DefaultTools is what the setup writes: every tool for the owner, and the
+// paths that are protected and the calls that are asked about, for the owner
+// to see and change.
 func DefaultTools() *Tools {
 	protected, ask := DefaultProtected(), DefaultAsk()
-	return &Tools{H2A: Named(AllTools), A2A: []Entry{}, Protected: &protected, Ask: &ask}
+	return &Tools{H2A: Named(AllTools), Protected: &protected, Ask: &ask}
 }
 
 // OwnerTools are the tools the agent may use for its owner.
@@ -256,25 +237,6 @@ func (c Config) OwnerTools() []Entry {
 		return Named(AllTools)
 	}
 	return c.Tools.H2A
-}
-
-// PeerTools are the tools the agent may use for a peer.
-func (c Config) PeerTools() []Entry {
-	if c.Tools == nil {
-		return nil
-	}
-	return c.Tools.A2A
-}
-
-// ToolsOf are the tools the agent may use for the peer whose node has the
-// ID id, and whether they are the list of that peer alone, in Tools.Peers.
-func (c Config) ToolsOf(id string) ([]Entry, bool) {
-	if c.Tools != nil {
-		if entries, ok := c.Tools.Peers[id]; ok {
-			return entries, true
-		}
-	}
-	return c.PeerTools(), false
 }
 
 // Protected are the paths no tool for files touches.
@@ -368,14 +330,32 @@ func Files(dir string) []string {
 	return []string{filepath.Join(dir, fileName), filepath.Join(dir, lockName)}
 }
 
-// ID is the ID of the node: the fingerprint of its public key. A node
-// without a valid key has none yet.
-func (c Config) ID() string {
-	id, err := identity.FromPrivate(c.PrivateKey)
-	if err != nil {
-		return ""
+// NewID returns a random 12-hex-digit node or profile ID.
+func NewID() string {
+	var b [6]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// ValidID reports whether s is a valid node or profile ID: twelve lowercase hex digits.
+func ValidID(s string) bool {
+	if len(s) != 12 {
+		return false
 	}
-	return id.ID()
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// ID returns the ID of the node if valid, or "" if none has been assigned yet.
+func (c Config) ID() string {
+	if ValidID(c.NodeID) {
+		return c.NodeID
+	}
+	return ""
 }
 
 // DefaultThreadWindow is how long ago something must have happened in a
@@ -405,33 +385,6 @@ func (c Config) ThreadSessions() time.Duration {
 func ValidThreadWindow(value string) error {
 	if d, err := time.ParseDuration(strings.TrimSpace(value)); err != nil || d <= 0 {
 		return fmt.Errorf("thread_window is a duration like %q", "3h")
-	}
-	return nil
-}
-
-// DefaultPeerToolMax is how many tool rounds (calls of the LLM) the agent
-// makes for one answer to a peer, where the configuration says nothing of it.
-const DefaultPeerToolMax = 30
-
-// MaxPeerToolMax is the most peer_tool_max can be: the number of calls of the
-// LLM no answer exceeds.
-const MaxPeerToolMax = 100
-
-// PeerRounds is how many tool rounds the agent makes for one answer to a peer:
-// PeerToolMax, or DefaultPeerToolMax where the configuration has none that
-// holds.
-func (c Config) PeerRounds() int {
-	if c.PeerToolMax == nil || ValidPeerToolMax(*c.PeerToolMax) != nil {
-		return DefaultPeerToolMax
-	}
-	return *c.PeerToolMax
-}
-
-// ValidPeerToolMax reports whether n can be peer_tool_max: from 1 to
-// MaxPeerToolMax.
-func ValidPeerToolMax(n int) error {
-	if n < 1 || n > MaxPeerToolMax {
-		return fmt.Errorf("peer_tool_max is a number from 1 to %d", MaxPeerToolMax)
 	}
 	return nil
 }
@@ -476,13 +429,6 @@ var ErrIncomplete = errors.New("node is not configured")
 type Fallback struct {
 	Access string `json:"access"`
 	Model  string `json:"model"`
-}
-
-// PeerLLM returns the access and the model the agent answers peers with:
-// those the owner chose for them, which own reports, or else those it
-// answers the owner with.
-func (c Config) PeerLLM() (access, model string, own bool) {
-	return c.llm(c.PeerAccess, c.PeerModel)
 }
 
 // SessionLLM returns the access and the model the agent answers the sessions
@@ -542,11 +488,6 @@ func Load(dir string) (Config, error) {
 			return c, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	if c.PeerToolMax != nil {
-		if err := ValidPeerToolMax(*c.PeerToolMax); err != nil {
-			return c, fmt.Errorf("%s: %w", path, err)
-		}
-	}
 	if err := ValidSandbox(c.Sandbox); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -597,19 +538,17 @@ const (
 	FieldDescription = "description"
 	FieldModel       = "model"
 	FieldOwner       = "tools.h2a"
-	FieldPeers       = "tools.a2a"
 	FieldProtected   = "tools.protected"
 )
 
 // Fields are the fields the agent of the owner may propose a change of.
 func Fields() []string {
-	return []string{FieldName, FieldDescription, FieldModel, FieldOwner, FieldPeers, FieldProtected}
+	return []string{FieldName, FieldDescription, FieldModel, FieldOwner, FieldProtected}
 }
 
-// reserved are the fields no proposal changes: who the node is, and where the
-// conversations of the owner go. A proposal a peer slipped in must not send
-// them to another server.
-var reserved = []string{"private_key", "access", "api_key", "base_url"}
+// reserved are the fields no proposal changes: where the conversations of the
+// owner go.
+var reserved = []string{"access", "api_key", "base_url"}
 
 // field returns the value of the field path as it applies: one that is not
 // set has the default that holds for it.
@@ -623,8 +562,6 @@ func (c Config) field(path string) (any, error) {
 		return c.Model, nil
 	case FieldOwner:
 		return c.OwnerTools(), nil
-	case FieldPeers:
-		return append([]Entry{}, c.PeerTools()...), nil // none is an empty list, not null
 	case FieldProtected:
 		return c.Protected(), nil
 	}
@@ -658,7 +595,7 @@ func (c *Config) SetField(path string, value json.RawMessage) error {
 		tools []Entry
 		paths []string
 	)
-	into := map[string]any{FieldName: &text, FieldDescription: &text, FieldModel: &text, FieldOwner: &tools, FieldPeers: &tools, FieldProtected: &paths}[path]
+	into := map[string]any{FieldName: &text, FieldDescription: &text, FieldModel: &text, FieldOwner: &tools, FieldProtected: &paths}[path]
 	if err := json.Unmarshal(value, into); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
@@ -694,8 +631,6 @@ func (c *Config) SetField(path string, value json.RawMessage) error {
 		c.Model = text
 	case FieldOwner:
 		c.Tools.H2A = tools
-	case FieldPeers:
-		c.Tools.A2A = tools
 	case FieldProtected:
 		c.Tools.Protected = &paths
 	}
@@ -703,15 +638,11 @@ func (c *Config) SetField(path string, value json.RawMessage) error {
 }
 
 // Public is the configuration as the agent of the owner gets to see it:
-// without the key of the node and without its accesses, and with the defaults
-// that hold for what is not set. provider is what the access in use is
-// called, as the node tells it.
+// without its accesses, and with the defaults that hold for what is not set.
+// provider is what the access in use is called, as the node tells it.
 func (c Config) Public(provider string) json.RawMessage {
 	protected, ask := c.Protected(), c.AskRules()
-	tools := Tools{H2A: c.OwnerTools(), A2A: append([]Entry{}, c.PeerTools()...), Protected: &protected, Ask: &ask, Allowed: c.AllowedCalls()}
-	if c.Tools != nil {
-		tools.Peers = c.Tools.Peers
-	}
+	tools := Tools{H2A: c.OwnerTools(), Protected: &protected, Ask: &ask, Allowed: c.AllowedCalls()}
 	b, _ := json.MarshalIndent(struct {
 		ID          string `json:"id"`
 		Name        string `json:"name"`

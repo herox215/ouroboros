@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/openai"
@@ -53,7 +52,6 @@ func TestImageToolSendsToTheRoomOfTheOwner(t *testing.T) {
 			t.Fatalf("want %q, got %v", want, err)
 		}
 	}
-	run(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), args, "owner-only")
 	run(context.Background(), json.RawMessage(`{}`), "either a path or an attachment")
 	run(context.Background(), args, "not connected")
 	conn := &imageConnection{}

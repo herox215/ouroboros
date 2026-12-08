@@ -32,7 +32,7 @@ func TestArchivedStatisticsSurviveRestart(t *testing.T) {
 	a := &statisticsAgent{}
 	s := New(a)
 	t.Cleanup(s.Close)
-	s.Archive(history.Open(dir), t.Logf, func(string) string { return "" })
+	s.Archive(history.Open(dir), t.Logf)
 	past, _, err := s.Watch(context.Background(), "s1")
 	if err != nil {
 		t.Fatal(err)

@@ -3,14 +3,28 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
+	"ouroboros/internal/openai"
 	"ouroboros/internal/openai/openaitest"
 )
+
+var errTest = errors.New("test error")
+
+type promptLLM struct{}
+
+func (promptLLM) Complete(_ context.Context, _ string, msgs []openai.Message, tools []openai.Tool) (openai.Message, error) {
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = t.Function.Name
+	}
+	return openai.Message{Content: msgs[0].Content + "\ntools: " + strings.Join(names, ",")}, nil
+}
 
 func names(tools []agent.Tool) string {
 	var s []string
@@ -21,26 +35,31 @@ func names(tools []agent.Tool) string {
 }
 
 func TestPick(t *testing.T) {
-	all := PeerTools(nil, func() string { return "abc123" })
+	noop := func(context.Context, struct{}) (string, error) { return "", nil }
+	all := []agent.Tool{
+		agent.NewTool("read", "", nil, noop),
+		agent.NewTool("edit", "", nil, noop),
+		agent.NewTool("bash", "", nil, noop),
+	}
 	tests := []struct {
 		allowed []config.Entry
 		want    string
 	}{
 		{nil, ""},
 		{config.Named(), ""},
-		{config.Named(config.AllTools), "list_peers,ask_peer,answer_peer,tell_peer,ask_back,find_peer"},
-		{config.Named("ask_peer"), "ask_peer"},
-		{config.Named("ask_peer", "list_peers"), "list_peers,ask_peer"},
-		{config.Named(config.AllTools, "ask_peer"), "list_peers,ask_peer,answer_peer,tell_peer,ask_back,find_peer"},
+		{config.Named(config.AllTools), "read,edit,bash"},
+		{config.Named("edit"), "edit"},
+		{config.Named("edit", "read"), "read,edit"},
+		{config.Named(config.AllTools, "edit"), "read,edit,bash"},
 	}
 	for _, tt := range tests {
-		got, err := pick(all, tt.allowed, forOwner)
+		got, err := pick(all, tt.allowed)
 		if err != nil || names(got) != tt.want {
 			t.Errorf("pick(%v) = %q, %v", tt.allowed, names(got), err)
 		}
 	}
 	// A typo must not silently take a tool away.
-	if _, err := pick(all, config.Named("ask_peers"), forOwner); err == nil || !strings.Contains(err.Error(), `"ask_peers"`) {
+	if _, err := pick(all, config.Named("edits")); err == nil || !strings.Contains(err.Error(), `"edits"`) {
 		t.Fatalf("unknown tool: %v", err)
 	}
 }
@@ -74,7 +93,7 @@ func TestPickWithSettings(t *testing.T) {
 		{[]config.Entry{with("greet", `{}`), with("plain", `{}`)}, "plain,greet", "!"},
 		{[]config.Entry{with("plain", ``)}, "plain", ""},
 	} {
-		got, err := pick(all, tt.allowed, forOwner)
+		got, err := pick(all, tt.allowed)
 		if err != nil || names(got) != tt.names {
 			t.Errorf("pick(%s) = %q, %v", tt.allowed, names(got), err)
 			continue
@@ -101,35 +120,8 @@ func TestPickWithSettings(t *testing.T) {
 		{[]config.Entry{with("nope", `{}`)}, `unknown tool "nope" (there are: plain, greet)`},
 		{config.Named(""), `unknown tool "" (there are: plain, greet)`},
 	} {
-		if got, err := pick(all, tt.allowed, forOwner); err == nil || err.Error() != tt.want || got != nil {
+		if got, err := pick(all, tt.allowed); err == nil || err.Error() != tt.want || got != nil {
 			t.Errorf("pick(%s) = %q, %v; want %q", tt.allowed, names(got), err, tt.want)
-		}
-	}
-}
-
-// The agent that answers peers is told about its tools when it has some, and
-// about the rules for paths when it has a tool for files.
-func TestPeerPromptFollowsTheTools(t *testing.T) {
-	cfg := config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me"}
-	file := agent.NewTool("read", "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	bash := agent.NewTool(ToolBash, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
-	b := Builder{LLM: overHTTP, Tools: func() []agent.Tool { return append(PeerTools(nil, func() string { return "" }), file, bash) }}
-	for _, tt := range []struct {
-		tools []config.Entry
-		want  string
-	}{
-		{nil, `You are "me", an Ouroboros agent reachable via A2A. Be helpful and concise.`},
-		{config.Named(toolListPeers), `You are "me", an Ouroboros agent reachable via A2A. Be helpful and concise.` + toolsHint},
-		{config.Named("read"), `You are "me", an Ouroboros agent reachable via A2A. Be helpful and concise.` + toolsHint + peerFilesHint},
-		{config.Named("read", ToolBash), `You are "me", an Ouroboros agent reachable via A2A. Be helpful and concise.` + toolsHint + peerFilesHint + exploreHint},
-	} {
-		cfg.Tools = &config.Tools{A2A: tt.tools}
-		bot, err := b.ForPeers(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, err := bot.Respond(context.Background(), "chat", "?system"); err != nil || got != tt.want {
-			t.Errorf("with %s: %v\n got %q\nwant %q", tt.tools, err, got, tt.want)
 		}
 	}
 }
@@ -137,10 +129,6 @@ func TestPeerPromptFollowsTheTools(t *testing.T) {
 func TestUnknownToolFailsEarly(t *testing.T) {
 	cfg := config.Config{Access: "http://x", Model: "m", Name: "n"}
 	b := Builder{Tools: func() []agent.Tool { return nil }}
-	cfg.Tools = &config.Tools{A2A: config.Named("nope")}
-	if _, err := b.ForPeers(cfg); err == nil || !strings.Contains(err.Error(), "tools.a2a") {
-		t.Fatalf("ForPeers: %v", err)
-	}
 	cfg.Tools = &config.Tools{H2A: config.Named("nope")}
 	a := New(func() (config.Config, error) { return cfg, nil }, b, discard)
 	if err := a.Ready(); err == nil || !strings.Contains(err.Error(), "tools.h2a") {

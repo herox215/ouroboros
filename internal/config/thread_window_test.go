@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,30 +46,5 @@ func TestThreadWindowIsChecked(t *testing.T) {
 		if got := Span(tt.d); got != tt.want {
 			t.Errorf("Span(%v) = %q, want %q", tt.d, got, tt.want)
 		}
-	}
-}
-
-// peer_tool_max that is no number from 1 to MaxPeerToolMax is not read from
-// the file, and where one gets past that the default holds.
-func TestPeerToolMaxIsChecked(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, fileName)
-	for _, v := range []int{0, -3, MaxPeerToolMax + 1} {
-		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"name":"n","model":"m","access":"a","peer_tool_max":%d}`, v)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Load(dir); err == nil {
-			t.Errorf("peer_tool_max %d was read", v)
-		}
-		if got := (Config{PeerToolMax: &v}).PeerRounds(); got != DefaultPeerToolMax {
-			t.Errorf("%d holds as %d", v, got)
-		}
-	}
-	if got := (Config{}).PeerRounds(); got != DefaultPeerToolMax {
-		t.Errorf("without a value: %d", got)
-	}
-	v := 7
-	if got := (Config{PeerToolMax: &v}).PeerRounds(); got != 7 {
-		t.Errorf("7 holds as %d", got)
 	}
 }

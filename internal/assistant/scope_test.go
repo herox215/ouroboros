@@ -7,13 +7,12 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 )
 
 // Model tells the model of the scope: the one the owner chose for it, or
 // else their own.
 func TestModelOfAScope(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(),
 		SessionAccess: "b", SessionModel: "s", ThreadAccess: "c", ThreadModel: "t"}
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{}, discard)
 	if got := a.Model(false, ""); got != "s" {
@@ -27,7 +26,7 @@ func TestModelOfAScope(t *testing.T) {
 // Each scope has its own agent, built for its access and model, and kept
 // until its choice changes; the other scope is not built anew then.
 func TestAgentsOfScopes(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(),
 		SessionAccess: "b", SessionModel: "s", ThreadAccess: "c", ThreadModel: "t",
 		Fallbacks: []config.Fallback{{Access: "f", Model: "small"}}}
 	built := map[string]int{}
@@ -86,7 +85,7 @@ func TestAgentsOfScopes(t *testing.T) {
 // The thread that has no model of its own answers with the node's, even when
 // the sessions have one of theirs: its agent is kept apart.
 func TestThreadOfTheNode(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(),
 		SessionAccess: "b", SessionModel: "s"}
 	built := map[string]int{}
 	b := Builder{
@@ -117,7 +116,7 @@ func TestThreadOfTheNode(t *testing.T) {
 // sessions that cannot answer does not keep the thread from keeping what it
 // showed.
 func TestNoteFollowsTheScope(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(),
 		SessionAccess: "gone", SessionModel: "s", ThreadAccess: "c", ThreadModel: "t"}
 	b := Builder{
 		LLM: func(access string) (agent.LLM, error) {
@@ -140,7 +139,7 @@ func TestNoteFollowsTheScope(t *testing.T) {
 // Another access clears what the LLM thought in the conversations of its
 // scope alone: the other scope answers on with its own.
 func TestAccessChangeUnthinksItsScope(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(),
 		SessionAccess: "b", SessionModel: "s", ThreadAccess: "c", ThreadModel: "t"}
 	b := Builder{
 		LLM:   func(access string) (agent.LLM, error) { return &accessLLM{name: access}, nil },

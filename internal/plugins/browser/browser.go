@@ -261,9 +261,8 @@ type browser struct {
 // which it acts in the current one.
 type conversation struct {
 	mu      sync.Mutex // held while the conversation uses its tabs
-	peer    bool
-	proc    *process // the browser context is in, of a peer
-	context string   // the browser context of a peer
+	proc    *process   // the browser context is in, for remote CDP
+	context string     // the browser context for remote CDP
 	tabs    []*tab
 	current int
 	adopted *process // the browser whose startup tab it adopted
@@ -283,10 +282,6 @@ type tab struct {
 func (b *browser) run(ctx context.Context, s settings, a args) (string, error) {
 	if _, err := pageBudget(a.budget()); err != nil {
 		return "", err
-	}
-	origin, peer := plugin.OriginFrom(ctx)
-	if a.Visible != nil && peer {
-		return "", errors.New("only the owner decides whether the browser shows its window")
 	}
 	if !slices.Contains(actions, a.Action) {
 		return "", fmt.Errorf("there is no action %q: %s", a.Action, strings.Join(actions, ", "))
@@ -311,14 +306,14 @@ func (b *browser) run(ctx context.Context, s settings, a args) (string, error) {
 		return "", err
 	}
 	defer b.backendMu.RUnlock()
-	key := origin.PublicKey + "/" + plugin.ContextID(ctx)
+	key := "/" + plugin.ContextID(ctx)
 	if s.Provider == "camofox" {
 		return b.camo.run(ctx, key, target, a)
 	}
 	if a.Action == "close" {
 		return b.closeTab(key)
 	}
-	c, p, err := b.conversation(ctx, key, peer, s.Visible, a.Visible)
+	c, p, err := b.conversation(ctx, key, s.Visible, a.Visible)
 	if err != nil {
 		return "", err
 	}
@@ -472,7 +467,7 @@ func page(u string) (string, error) {
 // conversation returns the conversation key, locked, and the browser that
 // runs for it, started anew with a window if visible says so, or else as
 // the settings or the browser that runs say.
-func (b *browser) conversation(ctx context.Context, key string, peer, setting bool, visible *bool) (*conversation, *process, error) {
+func (b *browser) conversation(ctx context.Context, key string, setting bool, visible *bool) (*conversation, *process, error) {
 	b.mu.Lock()
 	if b.proc != nil && (b.proc.closed() || visible != nil && *visible != b.proc.visible) {
 		b.proc.end()
@@ -504,11 +499,11 @@ func (b *browser) conversation(ctx context.Context, key string, peer, setting bo
 	b.wake()
 	c := b.convs[key]
 	if c == nil {
-		c = &conversation{peer: peer}
+		c = &conversation{}
 		b.convs[key] = c
 	}
 	p := b.proc
-	if !peer && p.startup != "" && p.owner == nil {
+	if p.startup != "" && p.owner == nil {
 		p.owner = c
 	}
 	adopt := p.owner == c
@@ -542,7 +537,7 @@ func (c *conversation) readyAt(ctx context.Context, p *process, target string) (
 	if t.proc == p && !p.gone(t.session) {
 		return t, nil
 	}
-	if (c.peer || p.remote) && c.proc != p {
+	if p.remote && c.proc != p {
 		var created struct {
 			BrowserContextID string `json:"browserContextId"`
 		}

@@ -20,7 +20,7 @@ func TestInterruptedAnswerGoesOnInTheNextImage(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}})
-	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(history.Open(dir), func(string, ...any) {})
 	if err := s.Ask(context.Background(), "work", "long work"); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestInterruptedAnswerGoesOnInTheNextImage(t *testing.T) {
 		told <- text
 		return "went on", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	next.GoOn()
 	select {
 	case got := <-told:
@@ -63,7 +63,7 @@ func TestInterruptedAnswerGoesOnInTheNextImage(t *testing.T) {
 	}
 	l := &logs{}
 	stopped := service(t, &fakeAgent{})
-	stopped.Archive(history.Open(dir), l.log, func(string) string { return "" })
+	stopped.Archive(history.Open(dir), l.log)
 	stopped.Close()
 	stopped.GoOn()
 	if !l.has("the session owner/s2 does not go on by itself") {
@@ -77,7 +77,7 @@ func TestStoppedAnswerDoesNotGoOn(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}})
-	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(history.Open(dir), func(string, ...any) {})
 	if err := s.Ask(context.Background(), "work", "long work"); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestStoppedAnswerDoesNotGoOn(t *testing.T) {
 		told <- text
 		return "answered", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	next.GoOn()
 	select {
 	case got := <-told:
@@ -114,7 +114,7 @@ func TestScheduledAnswerIsNotInterrupted(t *testing.T) {
 		<-release
 		return "done", nil
 	}})
-	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(history.Open(dir), func(string, ...any) {})
 	if _, _, err := s.RunScheduled(context.Background(), "daily", "work", dir, "", false); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestScheduledAnswerIsNotInterrupted(t *testing.T) {
 		told <- text
 		return "answered", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	next.GoOn()
 	close(release)
 	select {

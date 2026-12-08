@@ -12,15 +12,8 @@
 # up as a survivor again and gets another look. A survivor that does change
 # behaviour does not belong here: it needs a test.
 
-internal/a2a/channel.go:240:17 CONDITIONALS_BOUNDARY  # a reason of exactly maxReason bytes cut to maxReason bytes is the same reason
 internal/agent/agent.go:1219:33 CONDITIONALS_BOUNDARY  # lastUsed comes from a clock that only counts up: two conversations never have the same
-internal/board/board.go:357:43 CONDITIONALS_BOUNDARY  # with exactly MaxNotes notes none is over: deleting the first zero of them deletes none
 internal/kernel/kernel.go:429:10 INCREMENT_DECREMENT  # the ID only tells items apart: counted down it is as unique as counted up
-internal/memory/archivist.go:75:82 CONDITIONALS_BOUNDARY  # only a memory written exactly staleAfter before the pass, to the nanosecond, tells >= from >: the clock goes on between writing it and the pass
-internal/memory/archivist.go:121:59 CONDITIONALS_BOUNDARY  # the candidates come from a map by ID: no two have the same ID, and of two different IDs < and <= say the same
-internal/memory/archivist.go:804:17 INVERT_LOGICAL  # with one of the sets empty no word is shared, and fewer than three shared words give 0 below all the same
-internal/memory/archivist.go:814:12 CONDITIONALS_BOUNDARY  # of two sets of the same size either is the smaller: least is the same
-internal/memory/list.go:28:25 CONDITIONALS_BOUNDARY  # a limit of exactly MaxList set to MaxList is the same limit
 internal/plugins/gui/window.go:368:23 INVERT_LOGICAL  # a call carries an error only once it ended: the session sets Err when it closes the call, so a step that is not done and names an error never comes
 internal/plugins/schedule/schedule.go:192:8 CONDITIONALS_BOUNDARY  # a delay equal to the one found is the same delay
 internal/plugins/schedule/schedule.go:196:11 CONDITIONALS_BOUNDARY  # a delay of exactly a millisecond raised to a millisecond stays the same
@@ -53,8 +46,6 @@ internal/agent/agent.go:604:32 CONDITIONALS_BOUNDARY  # without contributions th
 internal/cli/profiles.go:79:15 CONDITIONALS_BOUNDARY  # gui.Together of no profiles joins nothing: calling it with none changes no profile
 internal/openai/client.go:301:4 INVERT_LOOPCTRL  # nothing changes between the rounds of this loop once no parameter is refused: going on finds the same and ends with the loop
 internal/tui/wait.go:40:11 CONDITIONALS_BOUNDARY  # the noise of a cell is a fraction with many digits, never exactly 0.8
-internal/discovery/discovery.go:254:11 INVERT_LOGICAL  # the system gives every address of an interface as an *net.IPNet, so ok is always true and the mask decides alone
-internal/discovery/discovery.go:254:36 INVERT_LOGICAL  # the system gives an IPv4 address a mask of 4 bytes and an IPv6 address one of 16: both tests always agree
 internal/printable/printable.go:35:31 CONDITIONALS_BOUNDARY  # a line of exactly max characters cut to max characters is the same line
 internal/plugins/browser/browser.go:377:30 CONDITIONALS_BOUNDARY  # a new tab of a conversation without tabs is the empty first tab that ready gives it anyway
 internal/plugins/browser/browser.go:674:11 INVERT_LOGICAL  # not live, the context of a peer is of p only when p has gone, and a call of a browser that has gone fails at once and sends nothing
@@ -113,7 +104,6 @@ internal/tui/view.go:352:11 CONDITIONALS_BOUNDARY  # at the last frame every let
 internal/session/session.go:695:18 CONDITIONALS_BOUNDARY  # an answer always begins with at least one message, so inputs is never empty and both forms hold
 internal/storage/storage.go:233:17 ARITHMETIC_BASE  # 10/time.Millisecond is 0: the retries spin instead of sleeping, and the open still waits until the lock is free or the deadline passed
 internal/history/history.go:800:16 CONDITIONALS_BOUNDARY  # a title of exactly MaxTitle bytes cut to MaxTitle bytes stays as it is
-internal/a2a/dialog.go:145:61 CONDITIONALS_BOUNDARY  # a dialog that ended exactly dialogKept ago is forgotten with this request or with the next: no message tells the two apart
 internal/tui/tui.go:1107:21 CONDITIONALS_BOUNDARY  # with as many requests waiting as were seen, adding the difference adds nothing
 internal/tui/tui.go:1049:23 CONDITIONALS_BOUNDARY  # with nothing waiting acceptAll does nothing, as the check after it does: no decision either way
 internal/tui/session.go:725:16 CONDITIONALS_BOUNDARY  # without rows the selection is 0, as every change of the list sets it so, and a step in a list of none is 0 too
@@ -122,7 +112,6 @@ internal/tui/nav.go:11:7 CONDITIONALS_BOUNDARY  # with one entry, (at + by%1 + 1
 internal/tui/nav.go:14:8 CONDITIONALS_BOUNDARY  # at 0 set to 0 stays where it was
 internal/assistant/metrics.go:40:17 CONDITIONALS_BOUNDARY  # no tokens written in a time above zero are 0 tokens a second, which the TPS is set to before
 internal/openai/client.go:321:4 INVERT_LOOPCTRL  # an answer that is no bad request stays none for every effort that is left: going on asks nothing more and ends with the loop
-internal/discovery/discovery.go:255:5 INVERT_LOOPCTRL  # Linux lists the IPv4 addresses of an interface before those of IPv6, so nothing follows the address it stops at; on macOS, where IPv6 comes first, the tests notice
 internal/tui/logo.go:158:40 CONDITIONALS_BOUNDARY  # the center of a pixel is never exactly on the ellipse of the eye
 internal/tui/logo.go:159:30 CONDITIONALS_BOUNDARY  # the center of a pixel is never exactly 0.45 beside the middle of the eye
 internal/tui/logo.go:159:53 CONDITIONALS_BOUNDARY  # the center of a pixel is never exactly 1.2 above or below the middle of the eye

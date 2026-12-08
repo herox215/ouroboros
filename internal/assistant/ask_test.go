@@ -13,7 +13,6 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 	"ouroboros/internal/openai/openaitest"
 )
@@ -39,31 +38,18 @@ func (a *accesses) Secrets() []string      { return a.secrets }
 // endpoint of the API, which takes the key of the fake one.
 func overHTTP(access string) (agent.LLM, error) { return openai.New(access, openaitest.Key), nil }
 
-// shown is what the owner is shown of steps: of a call of ask_peer which peer
-// the assistant is waiting for, as the peers plugin contributes it, and
-// nothing of any other tool.
-func shown(steps []Step) []string {
-	var lines []string
-	for _, s := range steps {
-		if s.Tool == ToolAskPeer {
-			lines = append(lines, AskingPeer(s.Args))
-		}
-	}
-	return lines
-}
-
 // The assistant answers its owner with the LLM the node is configured for,
-// asks peers on the way and reports the tools it calls: of a peer it asks,
-// the owner is shown which one it is waiting for.
+// calls tools on the way and reports every tool call when it starts and ends.
 func TestAsk(t *testing.T) {
-	luna := serveNode(t, "luna")
-	s := newSelf(t, luna.Node)
-	s.found.nodes = append(s.found.nodes, s.node())
-	s.connect(t, luna)
-	cfg := config.Config{Access: openaitest.NewServer(t), Model: "gpt-4o", Name: "me", PrivateKey: s.id.Private()}
+	ping := agent.NewTool("ping", "", nil, func(_ context.Context, args struct {
+		Target string `json:"target"`
+	}) (string, error) {
+		return "pong: " + args.Target, nil
+	})
+	cfg := config.Config{Access: openaitest.NewServer(t), Model: "gpt-4o", Name: "me", NodeID: config.NewID()}
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{
 		LLM:   overHTTP,
-		Tools: func() []agent.Tool { return PeerTools(s.network, s.id.ID) },
+		Tools: func() []agent.Tool { return []agent.Tool{ping} },
 	}, discard)
 	if err := a.Ready(); err != nil {
 		t.Fatal(err)
@@ -77,41 +63,21 @@ func TestAsk(t *testing.T) {
 		t.Fatalf("got %q, %v with steps %+v", got, err, steps)
 	}
 
-	// The answer of the peer goes to the LLM; the owner sees who is asked.
-	got, err = a.Ask(ctx, "chat-1", "@luna how are you?", observe)
-	if err != nil || got != "[gpt-4o] turns=5 last=luna: how are you?" {
+	got, err = a.Ask(ctx, "chat-1", `!ping {"target":"world"}`, observe)
+	if err != nil || got != "[gpt-4o] turns=5 last=pong: world" {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	if len(steps) != 2 || steps[0].ID == "" || steps[1].ID != steps[0].ID {
 		t.Fatalf("direct call IDs: %+v", steps)
 	}
-	// The call is reported when it starts and when its result is in, with
-	// its arguments and without the answer of the peer.
-	asking := `{"message":"how are you?","peer":"luna"}`
-	if len(steps) != 2 || steps[0].Tool != toolAskPeer || string(steps[0].Args) != asking || steps[0].Done ||
-		steps[1].Tool != toolAskPeer || string(steps[1].Args) != asking || !steps[1].Done {
+	wantArgs := `{"target":"world"}`
+	if steps[0].Tool != "ping" || string(steps[0].Args) != wantArgs || steps[0].Done ||
+		steps[1].Tool != "ping" || string(steps[1].Args) != wantArgs || !steps[1].Done {
 		t.Fatalf("steps %+v", steps)
-	}
-	if !slices.Equal(shown(steps), []string{"asking luna", "asking luna"}) {
-		t.Fatalf("shown %q", shown(steps))
-	}
-	// The peer has one conversation per conversation of the owner.
-	if got, want := luna.messages(), "chat-1/"+luna.ID+": how are you?"; got != want {
-		t.Fatalf("luna got %q, want %q", got, want)
-	}
-
-	// Other tools are used without a word to the owner.
-	steps = nil
-	got, err = a.Ask(ctx, "chat-2", "@", observe)
-	if err != nil || got != "[gpt-4o] turns=3 last=luna (id "+luna.ID+", model gpt-luna, connected): knows the way" {
-		t.Fatalf("got %q, %v", got, err)
-	}
-	if len(steps) != 2 || steps[0].Tool != toolListPeers || steps[0].Done || steps[1].Tool != toolListPeers || !steps[1].Done || len(shown(steps)) != 0 {
-		t.Fatalf("steps %+v, shown %q", steps, shown(steps))
 	}
 
 	// Nobody has to watch.
-	if got, err := a.Ask(ctx, "chat-3", "@luna anyone?", nil); err != nil || got != "[gpt-4o] turns=3 last=luna: anyone?" {
+	if got, err := a.Ask(ctx, "chat-3", `!ping {"target":"again"}`, nil); err != nil || got != "[gpt-4o] turns=3 last=pong: again" {
 		t.Fatalf("unobserved: %q, %v", got, err)
 	}
 }
@@ -174,23 +140,22 @@ func TestAskWithoutTheModelOfTheAccess(t *testing.T) {
 	if got, err := a.Ask(context.Background(), "chat", "hello", nil); err == nil || got != "" || !strings.Contains(err.Error(), `access "gone": its provider is not part of this ouro`) {
 		t.Fatalf("Ask = %q, %v", got, err)
 	}
-	if _, err := b.ForPeers(cfg); err == nil {
-		t.Fatal("peers are answered without a model")
-	}
 }
 
 // The assistant remembers its conversations as long as the node is configured
 // the same, and is built anew for whatever changes of what it is built from.
 func TestAskRemembersAlsoWhenConfiguredAnew(t *testing.T) {
 	first, second := openaitest.NewServerWithKey(t, ""), openaitest.NewServerWithKey(t, "")
-	cfg := config.Config{Access: first, Model: "gpt-4o", Name: "me", PrivateKey: identity.Generate().Private()}
+	cfg := config.Config{Access: first, Model: "gpt-4o", Name: "me", NodeID: config.NewID()}
 	built := 0
 	var access string
 	known := &accesses{rev: "1"}
+	echoTool := agent.NewTool("echo", "", nil, func(context.Context, struct{}) (string, error) { return "echo", nil })
+	pingTool := agent.NewTool("ping", "", nil, func(context.Context, struct{}) (string, error) { return "pong", nil })
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{
 		LLM:      func(id string) (agent.LLM, error) { built++; access = id; return overHTTP(id) },
 		Accesses: known,
-		Tools:    func() []agent.Tool { return PeerTools(nil, func() string { return "" }) },
+		Tools:    func() []agent.Tool { return []agent.Tool{echoTool, pingTool} },
 	}, discard)
 	// What the LLM thought in a conversation, to see what becomes of it.
 	thought := func() string {
@@ -217,7 +182,7 @@ func TestAskRemembersAlsoWhenConfiguredAnew(t *testing.T) {
 	next()
 	next()
 	// What does not concern the agent leaves it alone.
-	cfg.Tools = &config.Tools{A2A: config.Named(config.AllTools)}
+	cfg.Description = "a note about this node"
 	if err := a.Ready(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,11 +199,11 @@ func TestAskRemembersAlsoWhenConfiguredAnew(t *testing.T) {
 		{"login", func(*config.Config) { known.rev = "2" }},
 		{"model", func(c *config.Config) { c.Model = "gpt-4o-mini" }},
 		{"name", func(c *config.Config) { c.Name = "you" }},
-		{"key of the node", func(c *config.Config) { c.PrivateKey = identity.Generate().Private() }},
+		{"id of the node", func(c *config.Config) { c.NodeID = config.NewID() }},
 		{"settings of a tool", func(c *config.Config) {
-			c.Tools = &config.Tools{H2A: []config.Entry{{Tool: toolListPeers, Settings: json.RawMessage(`{}`)}}}
+			c.Tools = &config.Tools{H2A: []config.Entry{{Tool: "echo", Settings: json.RawMessage(`{}`)}}}
 		}},
-		{"tools of the owner", func(c *config.Config) { c.Tools = &config.Tools{H2A: config.Named(toolListPeers)} }},
+		{"tools of the owner", func(c *config.Config) { c.Tools = &config.Tools{H2A: config.Named("echo")} }},
 	}
 	for i, tt := range changes {
 		tt.change(&cfg)
@@ -272,11 +237,11 @@ func TestAskRemembersAlsoWhenConfiguredAnew(t *testing.T) {
 
 	// The new agent is the one that is asked: it has the new model, name and tools.
 	got, err := a.Ask(ctx, "other", "?system", nil)
-	if err != nil || !strings.HasPrefix(got, `You are "you", the personal agent`) || !strings.Contains(got, ownerStyle+" Today is ") || strings.Contains(got, toolAskPeer) {
+	if err != nil || !strings.HasPrefix(got, `You are "you", the personal agent`) || !strings.Contains(got, ownerStyle+" Today is ") {
 		t.Fatalf("prompt: %q, %v", got, err)
 	}
-	if got, err := a.Ask(ctx, "other", "@luna hello", nil); err != nil || got != "[gpt-4o-mini] turns=3 last=@luna hello" {
-		t.Fatalf("without ask_peer: %q, %v", got, err)
+	if got, err := a.Ask(ctx, "other", "!ping {}", nil); err != nil || got != "[gpt-4o-mini] turns=3 last=!ping {}" {
+		t.Fatalf("without ping: %q, %v", got, err)
 	}
 
 	// A configuration that is wrong does not replace the agent by nothing...
@@ -285,21 +250,21 @@ func TestAskRemembersAlsoWhenConfiguredAnew(t *testing.T) {
 		t.Fatalf("unknown tool: %q, %v", got, err)
 	}
 	// ...and the conversation goes on when the mistake is undone.
-	cfg.Tools = &config.Tools{H2A: config.Named(toolListPeers)}
+	cfg.Tools = &config.Tools{H2A: config.Named("echo")}
 	next()
 }
 
-// The prompt of the owner's agent says how to use the tools it has, and what
-// to make of a peer that asks for a file.
+// The prompt of the owner's agent says how to use the tools it has.
 func TestOwnerPromptFollowsTheTools(t *testing.T) {
 	cfg := config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me"}
+	plain := agent.NewTool("plain", "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	file := agent.NewTool("edit", "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	search := agent.NewTool(toolSearch, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	bash := agent.NewTool(ToolBash, "", nil, func(context.Context, struct{}) (string, error) { return "", nil })
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{
 		LLM: overHTTP,
 		Tools: func() []agent.Tool {
-			return append(PeerTools(nil, func() string { return "" }), file, search, bash)
+			return []agent.Tool{plain, file, search, bash}
 		},
 	}, discard)
 	day := time.Date(2026, 10, 10, 23, 59, 0, 0, time.UTC)
@@ -313,17 +278,15 @@ func TestOwnerPromptFollowsTheTools(t *testing.T) {
 		want  string
 	}{
 		{config.Named(), start + end},
-		{config.Named(toolListPeers), start + end},
-		{config.Named(toolAskPeer), start + askHint + end},
+		{config.Named("plain"), start + end},
 		{config.Named("edit"), start + filesHint + workHint + end},
 		{config.Named("search"), start + filesHint + workHint + end},
 		{config.Named(ToolBash), start + workHint + bashHint + end},
 		{config.Named("edit", ToolBash), start + filesHint + workHint + bashHint + exploreHint + end},
 		{config.Named(toolSearch, ToolBash), start + filesHint + workHint + bashHint + exploreHint + end},
-		{config.Named(toolAskPeer, ToolBash), start + askHint + workHint + bashHint + claimHint + end},
 		{config.Named(ToolUserQuestion), start + questionHint + end},
 		{config.Named(ToolDelegate), start + delegateHint + end},
-		{config.Named("*"), start + askHint + filesHint + workHint + bashHint + exploreHint + claimHint + questionHint + delegateHint + end},
+		{config.Named("*"), start + filesHint + workHint + bashHint + exploreHint + questionHint + delegateHint + end},
 	} {
 		cfg.Tools = &config.Tools{H2A: tt.tools}
 		got, err := a.Ask(context.Background(), "chat", "?system", nil)
@@ -484,86 +447,6 @@ func TestPromptNamesTheWorkspace(t *testing.T) {
 	b.Workspace = ""
 	if got, err := New(load, b, discard).Ask(context.Background(), "chat", "?system", nil); err != nil || strings.Contains(got, "You work in") {
 		t.Errorf("without a workspace: %q, %v", got, err)
-	}
-}
-
-// ask_peer tells of answer_peer and tell_peer only where the agent has
-// them too, for the owner and for peers: the LLM is not told of a tool it
-// does not have.
-func TestAskPeerNamesOnlyTheToolsThereAre(t *testing.T) {
-	b := Builder{Tools: func() []agent.Tool { return PeerTools(nil, func() string { return "" }) }}
-	answer, tell := " "+companions[0].text, " "+companions[1].text
-	base := askPeer(nil, nil).Description
-	for _, tt := range []struct {
-		tools []config.Entry
-		want  string
-	}{
-		{config.Named(toolAskPeer), base},
-		{config.Named(toolAskPeer, toolAnswer), base + answer},
-		{config.Named(toolAskPeer, toolTellPeer), base + tell},
-		{config.Named("*"), base + answer + tell},
-	} {
-		cfg := config.Config{Tools: &config.Tools{H2A: tt.tools, A2A: tt.tools}}
-		owner, err := b.ownerTools(cfg, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		peer, err := b.peerTools(cfg, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tools := range [][]agent.Tool{owner, peer} {
-			if i := slices.IndexFunc(tools, func(t agent.Tool) bool { return t.Name == toolAskPeer }); tools[i].Description != tt.want {
-				t.Errorf("with %s: %q", tt.tools, tools[i].Description)
-			}
-		}
-	}
-	if tools, err := b.ownerTools(config.Config{Tools: &config.Tools{H2A: config.Named(toolAnswer)}}, true); err != nil || len(tools) != 1 ||
-		tools[0].Description != answerPeer(nil).Description {
-		t.Fatalf("without ask_peer: %v, %v", tools, err)
-	}
-}
-
-// The owner is shown which peer the assistant waits for, and nothing of what
-// it says to the peer.
-func TestAskingPeer(t *testing.T) {
-	args := func(v any) json.RawMessage {
-		b, _ := json.Marshal(v)
-		return b
-	}
-	if ToolAskPeer != "ask_peer" {
-		t.Fatalf("the tool that asks a peer is called %q", ToolAskPeer)
-	}
-	tests := []struct {
-		name string
-		args json.RawMessage
-		want string
-	}{
-		{"asking", args(askPeerArgs{Peer: "luna", Message: "how are you?"}), "asking luna"},
-		{"no peer", args(askPeerArgs{Message: "anyone?"}), ""},
-		{"no arguments", nil, ""},
-		{"arguments that are no text", json.RawMessage(`{"peer": 1}`), ""},
-	}
-	for _, tt := range tests {
-		if got := AskingPeer(tt.args); got != tt.want {
-			t.Errorf("%s: AskingPeer = %q, want %q", tt.name, got, tt.want)
-		}
-	}
-
-	// A peer named by its ID is shown by the name the owner knows it by.
-	nameOf := func(peer string) string {
-		if peer == "f0217e5a032d" {
-			return "luna"
-		}
-		return ""
-	}
-	for peer, want := range map[string]string{"f0217e5a032d": "asking luna", "beta": "asking beta"} {
-		if got := AskingPeerAs(nameOf)(args(askPeerArgs{Peer: peer})); got != want {
-			t.Errorf("%s: AskingPeerAs = %q, want %q", peer, got, want)
-		}
-	}
-	if got := AskingPeerAs(nameOf)(nil); got != "" {
-		t.Errorf("no arguments: AskingPeerAs = %q", got)
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"ouroboros/internal/agent"
 	"ouroboros/internal/agents"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 )
 
@@ -22,10 +21,10 @@ func (l *effortLLM) Complete(ctx context.Context, _ string, _ []openai.Message, 
 }
 
 // The model answers the owner with the effort of the configuration, as it
-// is when the message comes, and peers with its own.
+// is when the message comes.
 func TestEffortIsTheOwners(t *testing.T) {
 	llm := &effortLLM{}
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(), Effort: "high"}
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(), Effort: "high"}
 	read := func() (config.Config, error) { return cfg, nil }
 	b := Builder{LLM: func(string) (agent.LLM, error) { return llm, nil }, Tools: func() []agent.Tool { return nil }}
 	a := New(read, b, discard)
@@ -33,9 +32,7 @@ func TestEffortIsTheOwners(t *testing.T) {
 	a.Ask(ctx, "chat", "hi", nil)
 	cfg.Effort = ""
 	a.Ask(ctx, "chat", "again", nil)
-	cfg.Effort = "max"
-	b.Peers(read, nil).Respond(ctx, "peer", "hi")
-	if len(llm.efforts) != 3 || llm.efforts[0] != "high" || llm.efforts[1] != "" || llm.efforts[2] != "" {
+	if len(llm.efforts) != 2 || llm.efforts[0] != "high" || llm.efforts[1] != "" {
 		t.Fatalf("efforts %q", llm.efforts)
 	}
 }
@@ -45,7 +42,7 @@ func TestEffortIsTheOwners(t *testing.T) {
 // is that of the configuration.
 func TestEffortOfASession(t *testing.T) {
 	llm := &effortLLM{}
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(), Effort: "high"}
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(), Effort: "high"}
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{LLM: func(string) (agent.LLM, error) { return llm, nil }, Tools: func() []agent.Tool { return nil }}, discard)
 	effort := "low"
 	ctx := openai.WithEffortOf(context.Background(), func() string { return effort })
@@ -67,7 +64,7 @@ func TestEffortOfASession(t *testing.T) {
 // Model is the model of the configuration as it is now, and "" if the
 // configuration cannot be read.
 func TestModel(t *testing.T) {
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private()}
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID()}
 	a := New(func() (config.Config, error) { return cfg, nil }, Builder{}, discard)
 	if got := a.Model(false, ""); got != "m" {
 		t.Fatalf("model %q", got)
@@ -90,7 +87,7 @@ func TestEffortOfAnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	llm := &effortLLM{}
-	cfg := config.Config{Access: "a", Model: "m", Name: "me", PrivateKey: identity.Generate().Private(), Effort: "high"}
+	cfg := config.Config{Access: "a", Model: "m", Name: "me", NodeID: config.NewID(), Effort: "high"}
 	b := Builder{LLM: func(string) (agent.LLM, error) { return llm, nil }, Tools: func() []agent.Tool { return nil }, agents: store}
 	a := New(func() (config.Config, error) { return cfg, nil }, b, discard)
 	for id, want := range map[string]string{agents.Archivist: "max", agents.Thread: "high", "": "high", "agent-0a1b2c3d": "high"} {

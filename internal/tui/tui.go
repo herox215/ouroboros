@@ -74,28 +74,19 @@ type Backend interface {
 	// Sessions lists the sessions of the node that have a message, the one
 	// with the latest event first.
 	Sessions(ctx context.Context) ([]plugin.SessionInfo, error)
-	// Delete removes the session id from the node, with its history, or the
-	// conversation of a peer id as Peers names it. It fails with
-	// plugin.ErrBusy while an answer is on its way in it.
+	// Delete removes the session id from the node, with its history. It fails
+	// with plugin.ErrBusy while an answer is on its way in it.
 	Delete(ctx context.Context, id string) error
-	// Peers lists the conversations of peers with the agent of the node,
-	// the latest first: only to read and delete.
-	Peers(ctx context.Context) ([]plugin.SessionInfo, error)
 	// Find returns the sessions whose content holds query, ignoring case,
-	// as Sessions and Peers name them.
+	// as Sessions names them.
 	Find(ctx context.Context, query string) ([]string, error)
-	// Read returns what happened in the conversation of a peer id.
-	Read(ctx context.Context, id string) ([]Event, error)
 	// Contents returns what the next call of the LLM in the session id is
 	// sent, message by message. With an error it returns what it has of it.
 	Contents(ctx context.Context, id string) ([]Message, error)
-	// Nodes lists the peers: the nodes that are online and the trusted ones
-	// that are not, with the state of their connection, as list_peers shows.
-	Nodes(ctx context.Context) ([]PeerInfo, error)
 	// Jobs lists the commands that run in the background for the answers
-	// on their way, in the sessions and in the conversations of peers.
+	// on their way.
 	Jobs(ctx context.Context) ([]plugin.Job, error)
-	// StopJob stops the job n of the session or conversation of a peer id.
+	// StopJob stops the job n of the session id.
 	StopJob(ctx context.Context, id string, n int) error
 	// Services lists the services that run past the answers.
 	Services(ctx context.Context) ([]plugin.ServiceInfo, error)
@@ -128,10 +119,6 @@ type Backend interface {
 	// one: it returns them as they are then.
 	Fallbacks() ([]Fallback, error)
 	ToggleFallback(access, model string) ([]Fallback, error)
-	// SetPeerModel makes model of the access what the node answers peers
-	// with, whatever it answers the owner with; with the access "", what it
-	// answers the owner with again. Status says what it is.
-	SetPeerModel(access, model string) error
 	// SetSessionModel makes model of the access what the node answers its
 	// sessions with, whatever it answers the owner elsewhere; with the access
 	// "", what it answers the owner with again. Status says what it is.
@@ -236,7 +223,6 @@ const (
 	screenMode     // the modes of the node, for /mode
 	screenKeys     // the keys of the chat, for /keys and ctrl+k
 	screenJobs     // the commands that run in the background, for /jobs
-	screenPeers    // the peers of the node, for /peers
 	screenMemory   // what the agent has remembered, for /memory
 )
 
@@ -322,9 +308,6 @@ type conversation struct {
 	// directory is the absolute project path; empty uses the session workspace.
 	directory string
 	fresh     bool // created by this UI; its initial directory has not been stored yet
-	// peer is the peer a conversation of a peer with the agent is with: it
-	// is only to read. "" for a session of the owner.
-	peer string
 	// routed says that the answer on its way took what the thread handed
 	// on: the thread shows what comes of it, so the footer does not.
 	routed bool
@@ -401,11 +384,10 @@ type Model struct {
 	plugins  pluginScreen // the screens the plugins contributed, and the one that is open
 	choice   int          // the action selected on a plugin screen
 
-	picker   modelScreen  // the models of the accesses, for /model
-	effort   effortScreen // the slider of the effort, for /effort
-	mode     modeScreen   // the modes of the node, for /mode
-	jobs     jobsScreen   // the commands that run in the background, for /jobs
-	peerList peersScreen  // the peers of the node, for /peers
+	picker modelScreen  // the models of the accesses, for /model
+	effort effortScreen // the slider of the effort, for /effort
+	mode   modeScreen   // the modes of the node, for /mode
+	jobs   jobsScreen   // the commands that run in the background, for /jobs
 
 	memories memoryScreen // what the agent has remembered, for /memory
 	// thoughtsHidden is whether what the model thought is hidden in the
@@ -730,7 +712,7 @@ func (m *Model) moving() bool {
 // thread: what the sidebar and the sessions list draw moving.
 func (m *Model) anyRunning() bool {
 	for _, c := range m.chats {
-		if c.contextID != plugin.ThreadID && c.peer == "" && c.busy() {
+		if c.contextID != plugin.ThreadID && c.busy() {
 			return true
 		}
 	}
@@ -861,21 +843,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.deleted(msg)
 	case jobsMsg:
 		return m, m.jobsLoaded(msg)
-	case peersListMsg:
-		m.peersListed(msg)
-		return m, nil
 	case jobsTick:
 		return m, m.jobsTicked(msg)
 	case memoriesMsg:
 		return m, m.memoriesLoaded(msg)
 	case memorySavedMsg:
 		return m, m.memorySaved(msg)
-	case peersMsg:
-		m.sessions.peersLoaded(m, msg)
 	case findMsg:
 		m.sessions.found(m, msg)
-	case readMsg:
-		m.read(msg)
 	case bodyMsg:
 		if m.screen == screenPlugin && m.plugins.open == msg.screen {
 			m.plugins.body = msg.body
@@ -1030,8 +1005,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.mode.handleKey(m, msg)
 	case screenJobs:
 		return m.jobs.handleKey(m, msg)
-	case screenPeers:
-		return m.peerList.handleKey(m, msg)
 	case screenMemory:
 		return m.memories.handleKey(m, msg)
 	case screenHelp, screenKeys:
@@ -1123,10 +1096,6 @@ func (m *Model) send() tea.Cmd {
 	text = c.expand(strings.TrimPrefix(text, "/")) // of the two a message starts with; with the paths of its pictures
 	if !m.status.Configured {
 		m.setNotice("set up the node first: /setup", true)
-		return nil
-	}
-	if c.peer != "" {
-		m.setNotice("this is how "+c.peer+" and "+m.agentName()+" talked: it is only to read · /new", true)
 		return nil
 	}
 	// What is written while the agent asks and the row for own words is

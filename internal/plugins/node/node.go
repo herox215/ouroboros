@@ -3,9 +3,8 @@
 package node
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,15 +13,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 
-	"ouroboros/internal/a2a"
-	"ouroboros/internal/assistant"
 	"ouroboros/internal/board"
 	"ouroboros/internal/home"
 	"ouroboros/internal/node"
-	"ouroboros/internal/openai"
 	"ouroboros/internal/plugins/base"
 	"ouroboros/internal/session"
 	"ouroboros/plugin"
@@ -30,11 +25,8 @@ import (
 
 // Options are how the node runs.
 type Options struct {
-	HTTPPort  int       // A2A port; falls back to a free port if taken
-	DiscoPort int       // UDP discovery port
-	Version   string    // of ouro, as told in the agent card
-	Log       io.Writer // of the node that runs in the foreground
-	OnStop    func()    // called when the node in the foreground stops; may be nil
+	Log    io.Writer // of the node that runs in the foreground
+	OnStop func()    // called when the node in the foreground stops; may be nil
 	// Profile is handed the Profile of the node in dir once the plugin is
 	// started, for the frame of ouro to run the profiles of a node in one
 	// process; may be nil.
@@ -44,24 +36,13 @@ type Options struct {
 // needs are the services the plugin uses.
 type needs struct {
 	Console  *plugin.Console
-	Builder  assistant.Builder
 	Sessions *session.Service
 }
 
 // Plugin contributes the commands that start, stop and run the node in dir.
-// The node it runs answers peers with the agent of the assistant plugin,
-// serves every plugin.Method a plugin contributed and opens every
-// plugin.ChannelHandler. On its socket it serves the sessions of the owner,
-// whose answers it runs; when a tool asks for a new build, the new node goes
-// on with them from the archive.
-//
-// Who the node is and whom it trusts is read from dir by the node itself (see
-// node.Server): no plugin provides it, and none can put something in its
-// place.
+// On its local Unix socket it serves the sessions of the owner and board APIs.
 func Plugin(dir home.Dir, o Options) plugin.Plugin {
 	return plugin.New("node", func(ctx *plugin.Context, n needs) error {
-		// answering is what answers the peers, once the node runs.
-		var answering atomic.Pointer[assistant.Peers]
 		c := &nodeCommands{
 			term:     n.Console,
 			sessions: n.Sessions,
@@ -69,34 +50,7 @@ func Plugin(dir home.Dir, o Options) plugin.Plugin {
 			serving:  []func() []plugin.Serving{func() []plugin.Serving { return plugin.All[plugin.Serving](ctx) }},
 			wizard:   &wizard{term: n.Console, home: dir, providers: func() []plugin.Provider { return plugin.All[plugin.Provider](ctx) }},
 			server: node.Server{
-				Home: dir, HTTPPort: o.HTTPPort, DiscoPort: o.DiscoPort, Version: o.Version, Log: dir.LogTo(o.Log),
-				Responder: func(logf func(format string, args ...any)) (a2a.Responder, error) {
-					// The agent for the configuration as it is with every
-					// message: what the owner changes holds without a restart.
-					peers := n.Builder.Peers(dir.Config, logf)
-					if err := peers.Ready(); err != nil {
-						return nil, err
-					}
-					answering.Store(peers)
-					n.Sessions.ForgetPeers(peers.Forget) // a conversation the owner deletes
-					// A conversation goes on in a new build as it was.
-					peers.Recall(func(ctx context.Context, contextID string) []openai.Message {
-						origin, _ := a2a.OriginFrom(ctx)
-						return n.Sessions.Recall(origin.PublicKey, contextID)
-					})
-					return func(ctx context.Context, contextID, text string) (string, error) {
-						// An answer of a peer keeps the node as one of the owner does.
-						return n.Sessions.Peer(ctx, contextID, func(ctx context.Context) (string, error) {
-							return peers.Respond(ctx, conversation(ctx, contextID), text)
-						})
-					}, nil
-				},
-				// What a peer tells without asking is kept, and starts no agent.
-				Note: func(ctx context.Context, contextID, text string) error {
-					return answering.Load().Note(ctx, conversation(ctx, contextID), text)
-				},
-				Methods:  func() []a2a.Method { return plugin.All[plugin.Method](ctx) },
-				Channels: func() []a2a.ChannelHandler { return plugin.All[plugin.ChannelHandler](ctx) },
+				Home: dir, Log: dir.LogTo(o.Log),
 				Local: localMux(session.Handler(n.Sessions), func() *board.Service {
 					if all := plugin.All[*board.Service](ctx); len(all) > 0 {
 						return all[0]
@@ -155,16 +109,6 @@ func isBoardRoute(path string) bool {
 		path == "/accounts" || strings.HasPrefix(path, "/accounts/")
 }
 
-// conversation is what the agent remembers the conversation contextID of the
-// peer it answers by. The peer picks contextID, so that alone would let it
-// continue, and read, what another peer said: a conversation is one of the
-// peer whose key signed the message.
-func conversation(ctx context.Context, contextID string) string {
-	origin, _ := a2a.OriginFrom(ctx)
-	sum := sha256.Sum256([]byte(origin.PublicKey + "\n" + contextID))
-	return hex.EncodeToString(sum[:])
-}
-
 type nodeCommands struct {
 	term     *plugin.Console
 	sessions *session.Service
@@ -192,7 +136,7 @@ func (c *nodeCommands) start(ctx context.Context, args []string) error {
 		// wants it to run. A node of an older build knows no keeping, and
 		// runs as it did.
 		session.NewClient(c.local.Home).Keep(ctx)
-		fmt.Fprintf(c.term.Out, "● already running (pid %d, port %d)\n", p.PID, p.Port)
+		fmt.Fprintf(c.term.Out, "● already running (pid %d)\n", p.PID)
 		return nil
 	}
 	cfg, err := c.local.Home.Config()
@@ -204,16 +148,14 @@ func (c *nodeCommands) start(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	// A configuration from before nodes had keys gets its key, and its ID, here.
-	id, err := c.local.Home.Identity()
+	id, err := c.local.Home.ID()
 	if err != nil {
 		return err
 	}
-	p, err := c.local.Start()
-	if err != nil {
+	if _, err := c.local.Start(); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.term.Out, "● ouroboros %s (%s) online on :%d → %s\n", id.ID(), cfg.Name, p.Port, cfg.Model)
+	fmt.Fprintf(c.term.Out, "● ouroboros %s (%s) online → %s\n", id, cfg.Name, cmp.Or(cfg.Model, "(setup)"))
 	return nil
 }
 
@@ -280,9 +222,9 @@ type Profile struct {
 }
 
 // Join lets the node of p run the profile other in its process, with the
-// agent, the sessions and the plugins other was started with: on its port,
-// on its socket, among what it tells discovery, and stopping and starting
-// anew with it. It is to be called before the node runs.
+// agent, the sessions and the plugins other was started with: on its socket,
+// and stopping and starting anew with it. It is to be called before the node
+// runs.
 func (p *Profile) Join(other *Profile) {
 	p.commands.server.Profiles = append(p.commands.server.Profiles, other.commands.server)
 	if p.joined == nil {

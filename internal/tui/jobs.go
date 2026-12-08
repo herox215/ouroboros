@@ -113,8 +113,8 @@ func (s *jobsScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 func (s *jobsScreen) view(m *Model) (string, []hit) {
 	lines := []string{
 		boldStyle.Render("Jobs"), "",
-		mutedStyle.Render("The commands the agent runs in the background for the answers on their way:"),
-		mutedStyle.Render("in your sessions and in the conversations of peers. They end with their answer."), "",
+		mutedStyle.Render("The commands the agent runs in the background for the answers on their way."),
+		mutedStyle.Render("They end with their answer."), "",
 	}
 	// A click on a job or a service selects it, and on the one selected
 	// stops it.
@@ -133,9 +133,6 @@ func (s *jobsScreen) view(m *Model) (string, []hit) {
 	}
 	for i, j := range s.list {
 		where := "in “" + short(j.Title, 40) + "”"
-		if j.Peer != "" {
-			where = "for the peer " + j.Peer
-		}
 		mark, name := "  ", fmt.Sprintf("job %d · %s", j.N, j.Command)
 		if i == s.sel {
 			mark, name = "› ", boldStyle.Foreground(accent).Render(name)
@@ -149,15 +146,11 @@ func (s *jobsScreen) view(m *Model) (string, []hit) {
 			mutedStyle.Render("What runs past the answers, until it ends, is stopped, its time is up, or the node stops."), "")
 	}
 	for i, sv := range s.services {
-		whose := "yours"
-		if sv.PeerKey != "" {
-			whose = "for the peer " + sv.Peer
-		}
 		mark, name := "  ", "service "+sv.Name+" · "+sv.Command
 		if len(s.list)+i == s.sel {
 			mark, name = "› ", boldStyle.Foreground(accent).Render(name)
 		}
-		about := fmt.Sprintf("%s · for %s · until %s", whose, m.now().Sub(sv.Since).Round(time.Second), sv.Until.Format("15:04"))
+		about := fmt.Sprintf("for %s · until %s", m.now().Sub(sv.Since).Round(time.Second), sv.Until.Format("15:04"))
 		if sv.Port > 0 {
 			about += fmt.Sprintf(" · localhost:%d", sv.Port)
 		}

@@ -14,9 +14,6 @@ const outputInstructions = "Output for Matrix: Keep replies short and to the poi
 // latest input, not an older Matrix turn, so switching interfaces drops the rule.
 func outputHook() plugin.AnswerHook {
 	return plugin.AnswerHook{Name: "matrix-output", Before: func(_ context.Context, p plugin.Preparation) ([]openai.Message, error) {
-		if p.Conversation.Peer {
-			return nil, nil
-		}
 		for i := len(p.Messages) - 1; i >= 0; i-- {
 			m := p.Messages[i]
 			if m.Role != "user" {

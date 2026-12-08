@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/openai"
 	"ouroboros/internal/presentation"
 )
@@ -73,7 +72,7 @@ func TestNote(t *testing.T) {
 	hooks := []AnswerHook{
 		{Name: "before", Before: func(context.Context, Preparation) ([]openai.Message, error) { return nil, nil }},
 		{Name: "archive", After: func(_ context.Context, o AnswerOutcome) error {
-			told = append(told, fmt.Sprint(o.Conversation.ID, o.Conversation.Peer, o.Conversation.Origin.PublicKey, len(o.Messages), o.Messages[0].Content, o.Messages[0].PresentationID, o.Reply, o.Err))
+			told = append(told, fmt.Sprint(o.Conversation.ID, len(o.Messages), o.Messages[0].Content, o.Messages[0].PresentationID, o.Reply, o.Err))
 			if o.Messages[0].Content == "bad" {
 				return boom
 			}
@@ -84,14 +83,14 @@ func TestNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "luna"})
+	ctx := context.Background()
 	if err := a.Note(presentation.As(ctx, "shown"), "c1", "thanks"); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Note(ctx, "c1", "bad"); !errors.Is(err, boom) || err.Error() != "answer hook archive after: boom" {
 		t.Fatalf("a hook that fails: %v", err)
 	}
-	if len(told) != 2 || told[0] != "c1trueluna1thanksshown<nil>" || told[1] != "c1trueluna1bad<nil>" {
+	if len(told) != 2 || told[0] != "c11thanksshown<nil>" || told[1] != "c11bad<nil>" {
 		t.Fatalf("told %q", told)
 	}
 	if a.memory.history("c1") != nil || llm.msgs != nil {

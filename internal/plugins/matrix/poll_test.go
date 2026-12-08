@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/plugin"
 )
 
@@ -121,10 +120,6 @@ func TestGatewayPollVoteValidationAndOwner(t *testing.T) {
 		if result, err := output.VotePoll(context.Background(), request); err == nil || result != "" {
 			t.Fatalf("accepted invalid vote: %+v, %q %v", request, result, err)
 		}
-	}
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
-	if _, err := output.VotePoll(peer, plugin.GatewayPollVoteRequest{}); err == nil || !strings.Contains(err.Error(), "owner-only") {
-		t.Fatalf("peer vote: %v", err)
 	}
 	if conn.calls != 0 {
 		t.Fatalf("invalid vote reached transport: %d", conn.calls)

@@ -63,10 +63,6 @@ func (m *Model) changeDirectory(path string) tea.Cmd {
 	if path == "" {
 		return m.showDirectory()
 	}
-	if m.chat.peer != "" {
-		m.setNotice("the conversation of a peer is only to read", true)
-		return nil
-	}
 	backend, ok := m.backend.(directoryBackend)
 	if !ok {
 		m.setNotice("this backend does not support project directories", true)

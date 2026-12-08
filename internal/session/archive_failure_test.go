@@ -52,7 +52,7 @@ func TestGoOnWithUnreadableRecords(t *testing.T) {
 		return "went on", nil
 	}})
 	l := &logs{}
-	s.Archive(arch, l.log, func(string) string { return "" })
+	s.Archive(arch, l.log)
 	s.GoOn()
 	got := map[string]bool{}
 	for range 2 {

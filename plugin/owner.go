@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,13 +14,11 @@ import (
 
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/config"
-	"ouroboros/internal/contacts"
 	"ouroboros/internal/home"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/memory"
 	"ouroboros/internal/modelsdev"
 	"ouroboros/internal/node"
-	"ouroboros/internal/peers"
 	"ouroboros/internal/proposal"
 	"ouroboros/internal/safefile"
 	"ouroboros/internal/setup"
@@ -29,20 +26,18 @@ import (
 )
 
 // Owner is what the owner of the node does at a front end and nowhere else:
-// start and stop the node, set it up, and decide whom it trusts and which
-// change of the configuration its agent proposed is made.
+// start and stop the node, set it up, and decide which change of the
+// configuration its agent proposed is made.
 //
 // These are operations of the frame of ouro, so Owner is no service. A plugin
-// cannot declare it as a need: the kernel refuses that like it refuses the
-// contacts themselves, and a plugin that an agent wrote can therefore never
-// accept a connection request on its own. A front end takes the Owner as an
-// argument of the function that returns the plugin, and gets it where the
-// plugins are listed (Plugins in internal/cli): whoever adds a front end to
-// that list is the one who lets it act for the owner.
+// cannot declare it as a need, and a plugin that an agent wrote can therefore
+// never change the node configuration on its own. A front end takes the Owner
+// as an argument of the function that returns the plugin, and gets it where
+// the plugins are listed (Plugins in internal/cli): whoever adds a front end
+// to that list is the one who lets it act for the owner.
 //
-// It is narrow on purpose. It decides on the requests and proposals that are
-// waiting and shows them; the contacts, the key of the node and its
-// configuration are not to be had from it, and no change of the
+// It is narrow on purpose. It decides on the proposals that are waiting and
+// shows them; the configuration is not to be had from it, and no change of the
 // configuration but the model the owner picks in the model screen (/model),
 // one that was proposed, one the owner makes in the setup, or one the owner
 // makes in the settings (/settings, see Settings and Change), each checked
@@ -50,22 +45,19 @@ import (
 type Owner struct {
 	home    home.Dir
 	local   node.Local
-	net     *peers.Network
 	plugins catalog // of the build, see Activate
 	models  *modelsdev.Catalog
 }
 
-// OwnerOf returns what the owner of the node in dir does, on its network. It
-// is for the list of plugins.
-func OwnerOf(dir home.Dir, network *peers.Network) *Owner {
-	return &Owner{home: dir, local: node.Local{Home: dir}, net: network, models: modelsdev.Open(dir.Catalog(), dir.Log)}
+// OwnerOf returns what the owner of the node in dir does. It is for the list
+// of plugins.
+func OwnerOf(dir home.Dir) *Owner {
+	return &Owner{home: dir, local: node.Local{Home: dir}, models: modelsdev.Open(dir.Catalog(), dir.Log)}
 }
 
 type (
 	// NodeStatus describes the node of this host.
 	NodeStatus = node.Status
-	// Request is a connection request that waits for a decision.
-	Request = contacts.Request
 	// Setup is one run of the setup of the node, see Owner.Setup.
 	Setup = setup.Session
 	// SetupModels are the models an access offers, as Setup.Login lists them.
@@ -82,11 +74,6 @@ var (
 	// ErrNotSetUp means the node was not set up yet: Owner.SetupCommand is
 	// what does it.
 	ErrNotSetUp = config.ErrIncomplete
-	// ErrNotSaved means a decision on a connection request could not be
-	// stored. Nothing was decided: the request is still waiting.
-	ErrNotSaved = peers.ErrNotSaved
-	// ErrNoRequest means there is no such connection request to decide on.
-	ErrNoRequest = peers.ErrNoRequest
 	// ErrStale means a proposal was not applied, and dropped, because the
 	// configuration is no longer the one the change was proposed for.
 	ErrStale = proposal.ErrStale
@@ -103,7 +90,7 @@ var (
 // agent.
 type Proposal struct {
 	ID     string
-	Field  string // which field of the configuration, like "tools.a2a"
+	Field  string // which field of the configuration, like "tools.h2a"
 	Now    string // what the field is
 	Then   string // what it would be
 	Reason string // why, as the agent says
@@ -430,21 +417,6 @@ func (o *Owner) Efforts(providers []Provider) ([]string, bool) {
 	return s.Efforts(o.models)
 }
 
-// SetPeerModel makes model of the access what the agent of the node answers
-// peers with, whatever it answers the owner with: from the next message of a
-// peer on, without a restart. With the access "" peers are answered with what
-// the owner is again, as they are until the owner chooses for them.
-func (o *Owner) SetPeerModel(access, model string) error {
-	s, err := o.Setup(nil)
-	if err != nil {
-		return err
-	}
-	if err = s.PickForPeers(access, model); err == nil {
-		o.home.Log("the owner picked the model %q of the access %q for peers", model, access)
-	}
-	return err
-}
-
 // SetSessionModel makes model of the access what the agent of the node
 // answers the sessions with, whatever it answers the owner elsewhere: from
 // the next message of a session on, without a restart. With the access ""
@@ -505,41 +477,6 @@ func (o *Owner) ToggleFallback(access, model string) ([]Fallback, error) {
 // to by a provider that signs in. It fails where there is no browser to
 // start: show the URL either way.
 func Browse(url string) error { return llm.Browse(url) }
-
-// Requests returns the connection requests that wait for a decision: those
-// of other nodes and those the agent of this node proposed (Request.Proposed),
-// which the owner decides on, and those this node sent.
-func (o *Owner) Requests() (incoming, outgoing []Request, err error) {
-	data, err := o.net.Contacts.Snapshot()
-	return data.Incoming, data.Outgoing, err
-}
-
-// Accept trusts the peer with publicKey, which sent a connection request, and
-// tells it so. It fails with ErrNotSaved if the decision could not be stored.
-//
-// A request the agent proposed is none of the peer: accepting it asks the
-// peer to connect, and rejecting it drops it. This is the only way the node
-// asks another one to connect.
-func (o *Owner) Accept(ctx context.Context, publicKey string) error {
-	return o.decided("accept", publicKey, o.net.Accept(ctx, publicKey))
-}
-
-// Reject refuses the connection request of the peer with publicKey and tells
-// it so. Like Accept it fails with ErrNotSaved.
-func (o *Owner) Reject(ctx context.Context, publicKey string) error {
-	return o.decided("reject", publicKey, o.net.Reject(ctx, publicKey))
-}
-
-// decided hands on the outcome of a decision on the connection request of
-// publicKey. Of one that could not be stored the front end only learns that
-// it failed: the cause goes to the log of the node.
-func (o *Owner) decided(action, publicKey string, err error) error {
-	if errors.Is(err, ErrNotSaved) {
-		o.home.Log("%s the connection request of %s: %v", action, publicKey, err)
-		return ErrNotSaved
-	}
-	return err
-}
 
 // pasted is the directory of the workspace of a profile that keeps the
 // pictures its owner pasted into the chat.

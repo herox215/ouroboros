@@ -26,24 +26,20 @@ func TestToolDetails(t *testing.T) {
 		{Role: "assistant", ToolCalls: []openai.ToolCall{call(callID, "read", "raw arguments")}},
 		{Role: "tool", ToolCallID: callID, Content: "error: full output"},
 	}
-	for _, who := range []history.Who{{Session: "s"}, {Session: "p", Peer: "key"}} {
-		if err := a.Append(who, msgs, nil); err != nil {
-			t.Fatal(err)
-		}
+	if err := a.Append(history.Who{Session: "s"}, msgs, nil); err != nil {
+		t.Fatal(err)
 	}
 	n := serve(t, Handler(s))
 	client := NewClient(n.dir)
 	for _, api := range []ToolDetails{s, client} {
-		for _, id := range []string{"s", history.Party("key") + "/p"} {
-			out, err := api.ToolResult(ctx, id, callID)
-			if err != nil || out.Arguments != "raw arguments" || out.Content != "error: full output" || !out.Found {
-				t.Fatalf("%s: %+v %v", id, out, err)
-			}
+		out, err := api.ToolResult(ctx, "s", callID)
+		if err != nil || out.Arguments != "raw arguments" || out.Content != "error: full output" || !out.Found {
+			t.Fatalf("s: %+v %v", out, err)
 		}
 		if _, err := api.ToolResult(ctx, "missing", callID); !errors.Is(err, ErrNoSession) {
 			t.Fatal(err)
 		}
-		for _, id := range []string{"", "../s", "owner/s", "peer-invalid/../../s", "peer-invalid/p"} {
+		for _, id := range []string{"", "../s", "owner/s"} {
 			if _, err := api.ToolResult(ctx, id, callID); err == nil {
 				t.Fatalf("accepted %q", id)
 			}

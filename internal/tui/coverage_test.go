@@ -60,34 +60,6 @@ func TestModeCommandsDialogAndClicks(t *testing.T) {
 	}
 }
 
-// TestPeersDialogBranches covers loading, empty, and keyboard navigation states
-// of the /peers dialog.
-func TestPeersDialogBranches(t *testing.T) {
-	m, _ := newModel(t)
-	m.openPeers()
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "…") {
-		t.Fatalf("unloaded peers view:\n%s", plain)
-	}
-
-	m.Update(peersListMsg{})
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "No peers are online.") {
-		t.Fatalf("empty peers view:\n%s", plain)
-	}
-	if cmd := press(m, "enter"); cmd != nil || m.screen != screenPeers {
-		t.Fatalf("enter on empty peers: cmd %v, screen %v", cmd, m.screen)
-	}
-
-	m.Update(peersListMsg{list: []PeerInfo{{ID: "p1", Name: "one"}, {ID: "p2", Name: "two"}}})
-	press(m, "down")
-	if m.peerList.sel != 1 {
-		t.Fatalf("after down: %d", m.peerList.sel)
-	}
-	press(m, "up")
-	if m.peerList.sel != 0 {
-		t.Fatalf("after up: %d", m.peerList.sel)
-	}
-}
-
 // TestQuestionWaitsForThreadMessage covers a question delegated back to a
 // thread message, leaving no interactive prompt on the session itself.
 func TestQuestionWaitsForThreadMessage(t *testing.T) {
@@ -128,9 +100,10 @@ func TestComposerDragAndPasteSelectionClear(t *testing.T) {
 	}
 
 	tmp := t.TempDir()
-	pbpaste := filepath.Join(tmp, "pbpaste")
-	if err := os.WriteFile(pbpaste, []byte("#!/bin/sh\nprintf pasted\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, bin := range []string{"pbpaste", "xclip", "xsel", "wl-paste"} {
+		if err := os.WriteFile(filepath.Join(tmp, bin), []byte("#!/bin/sh\nprintf pasted\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
 	m.Update(textarea.Paste())
@@ -239,7 +212,7 @@ func TestSettingsWebSectionHostNameAndThreadOnlyTool(t *testing.T) {
 	}
 
 	s := someSettings()
-	s.Tools[plugin.ForOwner].Tools = append(s.Tools[plugin.ForOwner].Tools, plugin.ToolState{
+	s.Tools.Tools = append(s.Tools.Tools, plugin.ToolState{
 		Name: "command", Description: "Run a node command.", Allowed: true, ThreadOnly: true, OwnerOnly: true,
 	})
 	s.Web = plugin.WebSettings{Enabled: true, Port: 41340}

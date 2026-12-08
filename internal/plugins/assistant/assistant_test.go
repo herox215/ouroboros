@@ -2,16 +2,15 @@ package assistant_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/assistant"
+	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
 	"ouroboros/internal/history"
@@ -21,21 +20,27 @@ import (
 	assistantplugin "ouroboros/internal/plugins/assistant"
 )
 
-// A conversation of a peer is archived by its key: one without is not.
-func TestArchivedPeerWithoutKey(t *testing.T) {
-	hook := assistantplugin.Archived(history.Open(t.TempDir()))
-	err := hook.After(context.Background(), agent.AnswerOutcome{Processing: agent.Processing{Conversation: agent.Conversation{ID: "c", Peer: true}}})
-	if err == nil {
-		t.Error("a peer without its key should not be archived")
+// askWithPlugins starts the standard plugin stack for s and asks the owner's
+// assistant one message.
+func askWithPlugins(t *testing.T, s cli.Settings, message string) (string, error) {
+	t.Helper()
+	k := kernel.New()
+	if err := k.Start(cli.Plugins(s, cli.Terminal{})...); err != nil {
+		t.Fatal(err)
 	}
+	defer k.Stop()
+	a, ok := kernel.Service[*assistant.Assistant](k)
+	if !ok {
+		t.Fatal("no assistant service")
+	}
+	return a.Ask(context.Background(), "chat", message, nil)
 }
 
 // Statistics are archived with a conversation of the owner, where there are
-// any to ask for, and never with one of a peer.
+// any to ask for.
 func TestArchivedStatistics(t *testing.T) {
 	archive := history.Open(t.TempDir())
 	owner := agent.AnswerOutcome{Processing: agent.Processing{Conversation: agent.Conversation{ID: "mine"}}}
-	peer := agent.AnswerOutcome{Processing: agent.Processing{Conversation: agent.Conversation{ID: "theirs", Peer: true, Origin: a2a.Origin{PublicKey: "key"}}}}
 	ended := func(id string) history.Record {
 		t.Helper()
 		records, err := archive.Records(id)
@@ -56,9 +61,6 @@ func TestArchivedStatistics(t *testing.T) {
 	if err := counted.After(context.Background(), owner); err != nil || ended(history.Owner("mine")).Statistics == nil || ended(history.Owner("mine")).Statistics.Context != 42 {
 		t.Errorf("with statistics: %v, %+v", err, ended(history.Owner("mine")))
 	}
-	if err := counted.After(context.Background(), peer); err != nil || ended(history.Party("key")+"/theirs").Statistics != nil {
-		t.Errorf("a peer: %v, %+v", err, ended(history.Party("key")+"/theirs"))
-	}
 	if strings.Join(asked, ",") != "mine" {
 		t.Errorf("statistics were asked for %v", asked)
 	}
@@ -70,103 +72,57 @@ func TestOwnerToolsCanBeRestricted(t *testing.T) {
 	cfg := clitest.NodeConfig(s)
 	cfg.Tools = &config.Tools{H2A: config.Named()}
 	config.Save(s.Home, cfg)
-	out, err := clitest.Run(t, s, "", "chat", "@beta hello")
-	if err != nil || out != "[gpt-4o] turns=1 last=@beta hello\n" {
+	out, err := askWithPlugins(t, s, `!read {"path":"~/private.txt"}`)
+	if err != nil || out != `[gpt-4o] turns=1 last=!read {"path":"~/private.txt"}` {
 		t.Fatalf("without tools the message is just a message: %q, %v", out, err)
 	}
 
 	cfg.Tools = &config.Tools{H2A: config.Named("ask_peers")}
 	config.Save(s.Home, cfg)
-	if _, err := clitest.Run(t, s, "", "chat", "hi"); err == nil || !strings.Contains(err.Error(), "tools.h2a") {
+	if _, err := askWithPlugins(t, s, "hi"); err == nil || !strings.Contains(err.Error(), "tools.h2a") {
 		t.Fatalf("a typo should be reported: %v", err)
-	}
-	cfg.Tools = &config.Tools{A2A: config.Named("ask_peers")}
-	config.Save(s.Home, cfg)
-	if _, err := clitest.Run(t, s, "", "serve"); err == nil || !strings.Contains(err.Error(), "tools.a2a") {
-		t.Fatalf("a node with a typo should not start: %v", err)
 	}
 }
 
-// Direct tools use the owner and peer permissions of the node.
+// Direct tools use the owner permissions of the node.
 func TestDirectToolsUseTheToolsOfTheNode(t *testing.T) {
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	userHome, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
+	t.Setenv("HOME", userHome)
 	for name, content := range map[string]string{"share/a.txt": "alpha\n", "share/b.txt": "beta\n", "private.txt": "mine\n"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(home, name)), 0o755)
-		if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o644); err != nil {
+		os.MkdirAll(filepath.Dir(filepath.Join(userHome, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(userHome, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	beta := clitest.Settings(t)
-	cfg := clitest.NodeConfig(beta)
-	cfg.Name, cfg.Model = "beta", "gpt-4o-mini"
-	cfg.Tools = &config.Tools{A2A: []config.Entry{
-		{Tool: "read", Settings: json.RawMessage(`{"allow": ["~/share"]}`)},
-		{Tool: "list", Settings: json.RawMessage(`{"allow": ["~/share"]}`)},
-	}}
-	clitest.StartNode(t, beta, cfg)
 	alpha := clitest.Settings(t)
 	owner := clitest.NodeConfig(alpha)
 	owner.Tools = &config.Tools{Ask: &[]config.Rule{}} // nobody is there to allow a delete
-	clitest.StartNode(t, alpha, owner)
-	clitest.Finds(alpha, beta)
-	clitest.Trust(t, alpha, beta, "beta")
-	clitest.Trust(t, beta, alpha, "alpha")
+	config.Save(alpha.Home, owner)
 
 	for message, want := range map[string]string{
 		`!read {"path":"~/private.txt"}`: "mine\n",
 		`!list {"path":"~/share"}`:       "a.txt (6 bytes)\nb.txt (5 bytes)",
 	} {
-		out, err := clitest.Run(t, alpha, "", "chat", message)
-		if err != nil || out != "[gpt-4o] turns=3 last="+want+"\n" {
+		out, err := askWithPlugins(t, alpha, message)
+		if err != nil || out != "[gpt-4o] turns=3 last="+want {
 			t.Fatalf("owner %s: %q, %v", message, out, err)
-		}
-	}
-
-	// Each request is also nested in an owner ask_peer call: forwarding must
-	// preserve the peer allowlist and file settings, not the owner permissions.
-	for _, tt := range []struct{ message, want string }{
-		{`!read {"path":"~/share/a.txt"}`, "[gpt-4o-mini] turns=3 last=alpha\n"},
-		{`!list {"path":"~/share"}`, "[gpt-4o-mini] turns=3 last=a.txt (6 bytes)\nb.txt (5 bytes)"},
-		{`!read {"path":"~/private.txt"}`, `is refused: it is not in "allow" of the tool read`},
-		{`!list {"path":"~"}`, `is refused: it is not in "allow" of the tool list`},
-		{`!delete {"path":"~/share/b.txt"}`, `[gpt-4o-mini] turns=1 last=!delete {"path":"~/share/b.txt"}`},
-		{`!write {"path":"~/share/a.txt","content":"changed"}`, `[gpt-4o-mini] turns=1 last=!write`},
-		{`!ask_peer {"peer":"alpha","message":"hello"}`, `[gpt-4o-mini] turns=1 last=!ask_peer`},
-		{`!tools.delete {"path":"~/share/b.txt"}`, `[gpt-4o-mini] turns=1 last=!tools.delete`},
-	} {
-		for _, nested := range []bool{false, true} {
-			args := []string{"ask", "beta", tt.message}
-			if nested {
-				args = []string{"chat", "!ask_peer " + string(mustJSON(map[string]string{"peer": "beta", "message": tt.message}))}
-			}
-			out, err := clitest.Run(t, alpha, "", args...)
-			if err != nil || !strings.Contains(out, tt.want) {
-				t.Errorf("peer %s (nested=%v): %q, %v; want %q", tt.message, nested, out, err, tt.want)
-			}
-		}
-	}
-	for name, want := range map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"} {
-		got, err := os.ReadFile(filepath.Join(home, "share", name))
-		if err != nil || string(got) != want {
-			t.Fatalf("peer changed %s: %q, %v", name, got, err)
 		}
 	}
 
 	// Only the direct advertised name deletes; there is no tools namespace.
 	for _, message := range []string{`!tools.delete {"path":"~/share/b.txt"}`, `!delete {"path":"~/share/b.txt"}`} {
-		out, err := clitest.Run(t, alpha, "", "chat", message)
-		want := "[gpt-4o] turns=1 last=" + message + "\n"
+		out, err := askWithPlugins(t, alpha, message)
+		want := "[gpt-4o] turns=1 last=" + message
 		if strings.HasPrefix(message, "!delete ") {
-			want = "[gpt-4o] turns=3 last=deleted ~/share/b.txt\n"
+			want = "[gpt-4o] turns=3 last=deleted ~/share/b.txt"
 		}
 		if err != nil || out != want {
 			t.Fatalf("owner delete %s: %q, %v", message, out, err)
 		}
-		_, statErr := os.Stat(filepath.Join(home, "share/b.txt"))
+		_, statErr := os.Stat(filepath.Join(userHome, "share/b.txt"))
 		if strings.HasPrefix(message, "!delete ") {
 			if !os.IsNotExist(statErr) {
 				t.Fatalf("direct delete left file: %v", statErr)
@@ -175,11 +131,6 @@ func TestDirectToolsUseTheToolsOfTheNode(t *testing.T) {
 			t.Fatalf("unadvertised name changed file: %v", statErr)
 		}
 	}
-}
-
-func mustJSON(v any) []byte {
-	b, _ := json.Marshal(v)
-	return b
 }
 
 // Stopping the node closes the archive the answers went to: no file of it

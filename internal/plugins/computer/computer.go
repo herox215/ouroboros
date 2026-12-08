@@ -258,9 +258,6 @@ type window struct {
 
 // run does what a calls for.
 func (c *computer) run(ctx context.Context, s settings, a args) (string, error) {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return "", errors.New("the computer is for the owner alone")
-	}
 	if !slices.Contains(actions, a.Action) {
 		return "", fmt.Errorf("there is no action %q: %s", a.Action, strings.Join(actions, ", "))
 	}

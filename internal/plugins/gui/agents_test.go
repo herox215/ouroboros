@@ -13,7 +13,6 @@ import (
 	"ouroboros/internal/config"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/kernel"
 	"ouroboros/internal/web"
 	"ouroboros/plugin"
@@ -239,7 +238,7 @@ func TestPageListsAndRenamesAgents(t *testing.T) {
 // another profile of the node has is refused.
 func TestOwnerRenamesTheAgentOfTheThread(t *testing.T) {
 	dir := home.Dir(t.TempDir())
-	if err := config.Save(string(dir), config.Config{Name: "pythia", PrivateKey: identity.Generate().Private(), Access: "a", Model: "m"}); err != nil {
+	if err := config.Save(string(dir), config.Config{Name: "pythia", NodeID: config.NewID(), Access: "a", Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dir.AddProfile("hermes"); err != nil {
@@ -254,7 +253,7 @@ func TestOwnerRenamesTheAgentOfTheThread(t *testing.T) {
 	}
 	var ctx *plugin.Context
 	k := kernel.New()
-	if err := k.Start(sessionProvider(&fakeSessions{}), Plugin(plugin.OwnerOf(dir, nil), dir, &guard.Guard{Home: t.TempDir(), Workspace: t.TempDir()}), plugin.New("spy", func(c *plugin.Context, _ struct{}) error {
+	if err := k.Start(sessionProvider(&fakeSessions{}), Plugin(plugin.OwnerOf(dir), dir, &guard.Guard{Home: t.TempDir(), Workspace: t.TempDir()}), plugin.New("spy", func(c *plugin.Context, _ struct{}) error {
 		ctx = c
 		return nil
 	})); err != nil {

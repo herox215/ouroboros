@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"ouroboros/internal/a2a"
 )
 
 // supervisor is a supervisor of the services of w, which stops them all
@@ -122,7 +120,7 @@ func TestService(t *testing.T) {
 		!strings.Contains(got, fmt.Sprintf("localhost:%d", port)) {
 		t.Errorf("list: %q", got)
 	}
-	if list := sv.list(); len(list) != 1 || list[0].Name != "web" || list[0].Port != port || list[0].PeerKey != "" {
+	if list := sv.list(); len(list) != 1 || list[0].Name != "web" || list[0].Port != port {
 		t.Errorf("the list for the owner: %+v", list)
 	}
 	if got, _ := w.service(context.Background(), sv, "{}", map[string]any{"action": "status", "name": "web"}); !strings.HasPrefix(got, "service web runs, for ") ||
@@ -147,7 +145,7 @@ func TestService(t *testing.T) {
 	if len(pids) != 3 {
 		t.Fatalf("the processes it left: %v", pids)
 	}
-	tag := sv.find("", "leaves").tag
+	tag := sv.find("leaves").tag
 	got, err = w.service(context.Background(), sv, "{}", map[string]any{"action": "stop", "name": "leaves"})
 	if err != nil || !strings.HasPrefix(got, "service leaves was stopped after") || !strings.Contains(got, ": you stopped it") {
 		t.Errorf("stop: %q, %v", got, err)
@@ -221,7 +219,7 @@ func TestServiceEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := sv.launch("brief", "", "sleep 30", dir, 0, 300*time.Millisecond, settings{})
+	s, err := sv.launch("brief", "sleep 30", dir, 0, 300*time.Millisecond, settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +240,7 @@ func TestServiceOutlivesNoNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	pids := pidsIn(w.waitFor(sv, "orphan", "ready"))
-	s := sv.find("", "orphan")
+	s := sv.find("orphan")
 	s.watch.Close() // as the node's end of the pipe does, when it is gone
 	for _, pid := range append(pids, s.p.cmd.Process.Pid) {
 		if !gone(pid) {
@@ -322,28 +320,6 @@ func TestServicesStopWithTheNode(t *testing.T) {
 	}
 }
 
-// A peer starts no service, as there is no sandbox to hold it, and neither
-// sees nor stops those of the owner.
-func TestServicesOfPeers(t *testing.T) {
-	w := newWorld(t)
-	sv := w.supervisor()
-	owner := context.Background()
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer-key"})
-	if _, err := w.service(peer, sv, "{}", map[string]any{"action": "start", "name": "p", "command": "sleep 9"}); err == nil ||
-		err.Error() != "service runs no command of a peer: it runs in no sandbox" {
-		t.Errorf("a peer starts: %v", err)
-	}
-	if _, err := w.service(owner, sv, "{}", map[string]any{"action": "start", "name": "web", "command": "sleep 30"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := w.service(peer, sv, "{}", map[string]any{"action": "list"}); got != "no service runs" {
-		t.Errorf("the peer sees: %q", got)
-	}
-	if _, err := w.service(peer, sv, "{}", map[string]any{"action": "stop", "name": "web"}); err == nil {
-		t.Error("the peer stopped the owner's service")
-	}
-}
-
 // What a call asks for is checked before anything starts.
 func TestServiceArguments(t *testing.T) {
 	w := newWorld(t)
@@ -363,6 +339,9 @@ func TestServiceArguments(t *testing.T) {
 		if _, err := w.service(ctx, sv, "{}", a); err == nil || err.Error() != want {
 			t.Errorf("%s: %v, want %q", args, err, want)
 		}
+	}
+	if _, err := w.service(ctx, sv, "{}", map[string]any{"action": "start", "name": "web", "command": "x", "dir": "/no/such/ouro-service-dir"}); err == nil {
+		t.Error("starting a service in a missing directory should fail")
 	}
 	tool, err := ServiceTool(sv, w.guard).Configure(json.RawMessage("{}"))
 	if err != nil {
@@ -425,52 +404,42 @@ func TestServiceStartFails(t *testing.T) {
 	}
 }
 
-// No more services start than the limit of whom they run for: those of
-// others and those that ended do not count, and the name of one that ended
-// is free.
+// No more services start than the limit: those that ended do not count, and
+// the name of one that ended is free.
 func TestServiceAdmit(t *testing.T) {
 	ended := make(chan struct{})
 	close(ended)
-	svc := func(peer, name string, port int, running bool) *service {
+	svc := func(name string, port int, running bool) *service {
 		done := ended
 		if running {
 			done = make(chan struct{})
 		}
-		return &service{peer: peer, name: name, port: port, p: &process{done: done}}
+		return &service{name: name, port: port, p: &process{done: done}}
 	}
 	sv := &supervisor{all: []*service{
-		svc("", "a", 0, true), svc("", "b", 0, true), svc("", "c", 8080, true), svc("", "old", 0, false), svc("", "older", 0, false),
-		svc("peer", "a", 0, true), svc("peer", "b", 0, true),
+		svc("a", 0, true), svc("b", 0, true), svc("c", 8080, true), svc("old", 0, false), svc("older", 0, false),
 	}}
 	for _, tt := range []struct {
-		peer, name string
-		port       int
-		want       string
+		name string
+		port int
+		want string
 	}{
-		{"", "d", 0, ""},
-		{"", "old", 0, ""},
-		{"", "a", 0, "the service a runs already: stop it, or choose another name"},
-		{"", "d", 8080, "the service c listens on port 8080 already"},
-		{"other", "d", 9090, ""},
-		{"other", "a", 0, ""},
-		{"peer", "c", 0, "2 services run already: stop one first"},
-		{"peer", "d", 8080, "the service c listens on port 8080 already"},
+		{"d", 0, ""},
+		{"old", 0, ""},
+		{"a", 0, "the service a runs already: stop it, or choose another name"},
+		{"d", 8080, "the service c listens on port 8080 already"},
 	} {
-		limit := MaxServices
-		if tt.peer != "" {
-			limit = MaxPeerServices
-		}
-		err := sv.admit(tt.peer, tt.name, tt.port, limit)
+		err := sv.admit(tt.name, tt.port, MaxServices)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || err.Error() != tt.want) {
-			t.Errorf("%q of %q on %d: %v, want %q", tt.name, tt.peer, tt.port, err, tt.want)
+			t.Errorf("%q on %d: %v, want %q", tt.name, tt.port, err, tt.want)
 		}
 	}
-	sv.all = append(sv.all, svc("", "d", 0, true))
-	if err := sv.admit("", "e", 0, MaxServices); err == nil || err.Error() != "4 services run already: stop one first" {
+	sv.all = append(sv.all, svc("d", 0, true))
+	if err := sv.admit("e", 0, MaxServices); err == nil || err.Error() != "4 services run already: stop one first" {
 		t.Errorf("one more than the limit: %v", err)
 	}
 	sv.closed = true
-	if err := sv.admit("other", "e", 0, MaxPeerServices); err == nil || err.Error() != "the node stops: no service starts any more" {
+	if err := sv.admit("e", 0, MaxServices); err == nil || err.Error() != "the node stops: no service starts any more" {
 		t.Errorf("once the node stops: %v", err)
 	}
 }
@@ -529,7 +498,7 @@ func TestServiceNotNoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := sv.launch("quiet", "", "sleep 30", dir, 0, time.Hour, settings{})
+	s, err := sv.launch("quiet", "sleep 30", dir, 0, time.Hour, settings{})
 	if err != nil {
 		t.Fatal(err)
 	}

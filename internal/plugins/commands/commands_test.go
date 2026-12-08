@@ -32,7 +32,7 @@ func node(t *testing.T) (home.Dir, *plugin.Owner, credentials.Access) {
 	if err := os.WriteFile(filepath.Join(string(dir), "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return dir, plugin.OwnerOf(dir, nil), a
+	return dir, plugin.OwnerOf(dir), a
 }
 
 // quota lists the models and tells a balance, so that usage has something to
@@ -303,7 +303,7 @@ func (failing) SetEffort(context.Context, string, string) error { return session
 // session that refuses.
 func TestChangeEffortFails(t *testing.T) {
 	providers := func() []plugin.Provider { return nil }
-	bare := plugin.OwnerOf(home.Dir(t.TempDir()), nil)
+	bare := plugin.OwnerOf(home.Dir(t.TempDir()))
 	if _, err := changeEffort(context.Background(), bare, providers, nil, "", args{Effort: "low"}); err == nil {
 		t.Fatal("unconfigured node: want an error")
 	}
@@ -436,7 +436,7 @@ func TestChangeModelScopesAndErrors(t *testing.T) {
 	dir, owner, a := node(t)
 	tl := tool(owner, func() []plugin.Provider { return []plugin.Provider{quota()} }, nil)
 
-	for _, scope := range []string{"sessions", "thread", "peers"} {
+	for _, scope := range []string{"sessions", "thread"} {
 		in, _ := json.Marshal(map[string]string{"command": "change_model", "model": "new", "scope": scope})
 		out, err := tl.Run(context.Background(), in)
 		if err != nil || !strings.Contains(out, `"new"`) {
@@ -482,7 +482,7 @@ func TestChangeModelScopesAndErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(string(bareDir), "config.json"), []byte(`{"name":"bare"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bareOwner := plugin.OwnerOf(bareDir, nil)
+	bareOwner := plugin.OwnerOf(bareDir)
 	bareTool := tool(bareOwner, func() []plugin.Provider { return []plugin.Provider{quota()} }, nil)
 	if _, err := bareTool.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil || !strings.Contains(err.Error(), "no access is set up") {
 		t.Fatalf("no access set up: %v", err)

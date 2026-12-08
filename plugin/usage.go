@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ouroboros/internal/llm"
+	"ouroboros/internal/setup"
 )
 
 type (
@@ -35,12 +36,12 @@ type AccessUsage struct {
 
 // LLM is an access and a model the agent answers one scope with.
 type LLM struct {
-	Scope         string // "owner", "sessions", "thread" or "peers"
+	Scope         string // "owner", "sessions" or "thread"
 	Access, Model string
 }
 
 // CurrentLLMs returns the access and the model each scope of the node is
-// answered with now: the owner's, the sessions', the thread's and peers'.
+// answered with now: the owner's, the sessions' and the thread's.
 // A scope that follows another one is reported with the access and model it
 // follows.
 func (o *Owner) CurrentLLMs() ([]LLM, error) {
@@ -50,12 +51,10 @@ func (o *Owner) CurrentLLMs() ([]LLM, error) {
 	}
 	sa, sm, _ := cfg.SessionLLM()
 	ta, tm, _ := cfg.ThreadLLM()
-	pa, pm, _ := cfg.PeerLLM()
 	return []LLM{
 		{Scope: "owner", Access: cfg.Access, Model: cfg.Model},
 		{Scope: "sessions", Access: sa, Model: sm},
 		{Scope: "thread", Access: ta, Model: tm},
-		{Scope: "peers", Access: pa, Model: pm},
 	}, nil
 }
 
@@ -99,10 +98,7 @@ func (o *Owner) CurrentUsage(ctx context.Context, providers []Provider) ([]Acces
 	add("sessions", sa, sm)
 	add("thread", ta, tm)
 
-	s, err := o.Setup(providers)
-	if err != nil {
-		return nil, err
-	}
+	s := setup.New(o.home, func() []llm.Provider { return providers }, cfg)
 	accesses, err := s.Accesses()
 	if err != nil {
 		return nil, err

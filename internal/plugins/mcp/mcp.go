@@ -427,9 +427,8 @@ func (m *manager) tool(st *server, name string, t *mcpsdk.Tool) plugin.Tool {
 		Description: cmp.Or(t.Description, t.Name+" of the MCP server "+st.name) + untrusted,
 		Schema:      schema,
 		// A tool of a server reaches accounts and data outside this node: only
-		// the owner uses it, and a peer only where its own list names it.
+		// the owner's agent uses it.
 		OwnerOnly: true,
-		Trusted:   true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			return m.call(ctx, st, t.Name, raw)
 		},

@@ -3,7 +3,7 @@
 # the package. A change the tests do not notice is a surviving mutant.
 #
 #	scripts/mutation.sh              every production package
-#	scripts/mutation.sh DIR...       only these packages, e.g. internal/a2a
+#	scripts/mutation.sh DIR...       only these packages, e.g. internal/session
 #
 #	OURO_MUTATION_TIME=N   stop after N seconds and report what is done by then
 #	OURO_MUTATION_DIR=DIR  where the report goes (default: .mutation)

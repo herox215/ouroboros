@@ -23,7 +23,6 @@ func TestRunningSessions(t *testing.T) {
 		},
 		// A deliberately unusable archive catches accidental archive access.
 		archive: &archive{},
-		jobs:    map[string]running{"peer/conversation": {jobs: []Job{{Peer: "peer", Title: "peer secret"}}}},
 	}
 	want := []string{"Alpha", "Alpha", "Beta", "First message", "Unbenannte Sitzung", "Unbenannte Sitzung", "Zulu"}
 	for range 20 {

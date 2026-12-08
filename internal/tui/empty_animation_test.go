@@ -803,15 +803,13 @@ func TestNameAnimationIsDrawnWithTheTicks(t *testing.T) {
 
 // The name moves only in an empty chat of the owner that is on the screen:
 // not behind the splash or the setup, not on another screen, not before the
-// node is set up, not in a conversation of a peer, which is only to read,
-// and not once there is a message.
+// node is set up, and not once there is a message.
 func TestNameAnimationNeedsAnEmptyChatOnTheScreen(t *testing.T) {
 	for what, change := range map[string]func(m *Model) (undo func()){
 		"the splash":       func(m *Model) func() { m.splash.show = true; return func() { m.splash.show = false } },
 		"the setup":        func(m *Model) func() { m.onboard = &onboarding{}; return func() { m.onboard = nil } },
 		"another screen":   func(m *Model) func() { m.screen = screenSessions; return func() { m.screen = screenChat } },
 		"no configuration": func(m *Model) func() { m.status.Configured = false; return func() { m.status.Configured = true } },
-		"a peer":           func(m *Model) func() { m.chat.peer = "beta"; return func() { m.chat.peer = "" } },
 		"a message":        func(m *Model) func() { m.chat.entries = []entry{{text: "hi"}}; return func() { m.chat.entries = nil } },
 	} {
 		m, _ := newModel(t)

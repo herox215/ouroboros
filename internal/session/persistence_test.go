@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,7 +86,7 @@ func TestPersistenceEmptySessions(t *testing.T) {
 	}
 }
 
-func TestPersistenceProjectConversationAndPeerIsolation(t *testing.T) {
+func TestPersistenceProjectConversationIsolation(t *testing.T) {
 	ctx := context.Background()
 	root, project := t.TempDir(), canonicalTempDir(t)
 	s, arch, _ := archived(t, &fakeAgent{}, root, time.Now())
@@ -100,7 +99,7 @@ func TestPersistenceProjectConversationAndPeerIsolation(t *testing.T) {
 	if err := arch.SetTitle(history.Owner("same"), "Saved project"); err != nil {
 		t.Fatal(err)
 	}
-	for _, who := range []history.Who{{Session: "same"}, {Session: "same", Peer: "key"}} {
+	for _, who := range []history.Who{{Session: "same"}, {Session: "other"}} {
 		if err := arch.Append(who, []openai.Message{{Role: "user", Content: "unique persistence needle"}, {Role: "assistant", Content: "saved answer"}}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +112,7 @@ func TestPersistenceProjectConversationAndPeerIsolation(t *testing.T) {
 	}}
 	s, arch, _ = archived(t, a, root, time.Now())
 	list, err := s.List(ctx)
-	if err != nil || len(list) != 1 || list[0].Title != "Saved project" {
+	if err != nil || len(list) != 2 {
 		t.Fatalf("list %+v, %v", list, err)
 	}
 	past, _, err := s.Watch(ctx, "same")
@@ -124,37 +123,27 @@ func TestPersistenceProjectConversationAndPeerIsolation(t *testing.T) {
 	if result := <-got; result != project+":high" {
 		t.Fatalf("restored runtime settings %q", result)
 	}
-	peer := history.Party("key") + "/same"
 	hits, err := s.Find(ctx, "unique persistence needle")
-	if err != nil || !slices.Contains(hits, "same") || !slices.Contains(hits, peer) {
+	if err != nil || !slices.Contains(hits, "same") || !slices.Contains(hits, "other") {
 		t.Fatalf("find %v, %v", hits, err)
-	}
-	if err := s.Ask(ctx, peer, "not an owner session"); !errors.Is(err, ErrNoSession) {
-		t.Fatalf("peer ask %v", err)
 	}
 	if err := s.Delete(ctx, "same"); err != nil {
 		t.Fatal(err)
-	}
-	if events, err := s.Read(ctx, peer); err != nil || kinds(events) != "message answer" {
-		t.Fatalf("owner deletion affected peer: %+v, %v", events, err)
 	}
 	if _, ok, err := arch.Directory(history.Owner("same")); err != nil || ok {
 		t.Fatalf("deleted directory survived: %v, %v", ok, err)
 	}
 	hits, err = s.Find(ctx, "unique persistence needle")
-	if err != nil || !slices.Equal(hits, []string{peer}) {
+	if err != nil || !slices.Equal(hits, []string{"other"}) {
 		t.Fatalf("find after owner deletion %v, %v", hits, err)
 	}
-	if err := s.Delete(ctx, peer); err != nil {
+	if err := s.Delete(ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 	s, _, _ = archived(t, &fakeAgent{}, root, time.Now())
 	if list, _ := s.List(ctx); len(list) != 0 {
 		t.Fatalf("owner returned: %+v", list)
-	}
-	if peers, _ := s.Peers(ctx); len(peers) != 0 {
-		t.Fatalf("peer returned: %+v", peers)
 	}
 	if hits, err := s.Find(ctx, "unique persistence needle"); err != nil || len(hits) != 0 {
 		t.Fatalf("deleted history searchable: %v, %v", hits, err)
@@ -183,7 +172,7 @@ func TestPersistenceMetadataTitleWithoutMessages(t *testing.T) {
 
 func TestPersistenceNewFailure(t *testing.T) {
 	s := service(t, &fakeAgent{})
-	s.Archive(unavailableArchive(t), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(unavailableArchive(t), func(string, ...any) {})
 	if id, err := s.New(context.Background()); err == nil || id != "" {
 		t.Fatalf("new %q, %v", id, err)
 	}

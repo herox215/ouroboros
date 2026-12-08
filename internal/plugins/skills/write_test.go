@@ -59,10 +59,6 @@ func TestWriteAndLoad(t *testing.T) {
 	if !strings.Contains(configured(t, l, `{}`).Description, "demo: A harmless test.") {
 		t.Fatal("new description missing")
 	}
-	b, _ := json.Marshal(writeArgs{Name: "demo", Content: sample, Overwrite: true})
-	if _, err := tool.Run(peer, b); err == nil {
-		t.Fatal("peer wrote skill")
-	}
 }
 
 // Every file written is logged, by the skill and the file the call named.

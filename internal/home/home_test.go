@@ -13,72 +13,71 @@ import (
 
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
-	"ouroboros/internal/diagnosis"
 	"ouroboros/internal/openai"
 )
 
-func TestIdentityIsGeneratedOnce(t *testing.T) {
+func TestIDIsGeneratedOnce(t *testing.T) {
 	d := Dir(t.TempDir())
 	if err := d.SaveConfig(config.Config{Name: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := d.Identity()
-	if err != nil {
-		t.Fatal(err)
+	first, err := d.ID()
+	if err != nil || !config.ValidID(first) {
+		t.Fatalf("first ID = %q, %v", first, err)
 	}
-	second, err := d.Identity()
-	if err != nil || second.Public() != first.Public() {
-		t.Fatalf("identity changed: %v", err)
+	second, err := d.ID()
+	if err != nil || second != first {
+		t.Fatalf("ID changed: %q vs %q, %v", first, second, err)
 	}
-	if cfg, _ := d.Config(); cfg.Name != "alpha" || cfg.PrivateKey != first.Private() {
+	if cfg, _ := d.Config(); cfg.Name != "alpha" || cfg.NodeID != first {
 		t.Fatalf("config %+v", cfg)
 	}
 }
 
-func TestInvalidIdentity(t *testing.T) {
+func TestInvalidID(t *testing.T) {
 	d := Dir(t.TempDir())
-	d.SaveConfig(config.Config{PrivateKey: "nonsense"})
-	if _, err := d.Identity(); err == nil {
+	d.SaveConfig(config.Config{NodeID: "nonsense"})
+	if _, err := d.ID(); err == nil {
 		t.Fatal("want error")
 	}
 }
 
-// The node and the UI may both be the first to ask for the identity. They
+// The node and the UI may both be the first to ask for the ID. They
 // get the same one, and it is the one that is persisted.
-func TestIdentityIsTheSameForEveryone(t *testing.T) {
+func TestIDIsTheSameForEveryone(t *testing.T) {
 	d := Dir(t.TempDir())
-	keys := make([]string, 16)
+	ids := make([]string, 16)
 	var wg sync.WaitGroup
-	for i := range keys {
+	for i := range ids {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			id, err := d.Identity()
+			id, err := d.ID()
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			keys[i] = id.Private()
+			ids[i] = id
 		}()
 	}
 	wg.Wait()
 	cfg, err := d.Config()
-	if err != nil || cfg.PrivateKey == "" {
+	if err != nil || cfg.NodeID == "" {
 		t.Fatalf("config %+v, %v", cfg, err)
 	}
-	for i, key := range keys {
-		if key != cfg.PrivateKey {
-			t.Fatalf("caller %d got an identity that is not the persisted one", i)
+	for i, id := range ids {
+		if id != cfg.NodeID {
+			t.Fatalf("caller %d got an ID that is not the persisted one", i)
 		}
 	}
 }
 
-// A configuration that was read before the identity existed does not erase
-// the identity when it is saved, as the setup does on first run.
-func TestSaveConfigKeepsIdentity(t *testing.T) {
+// A configuration that was read before the ID existed does not erase
+// the ID when it is saved, as the setup does on first run.
+func TestSaveConfigKeepsID(t *testing.T) {
 	d := Dir(t.TempDir())
 	cfg, _ := d.Config()
-	id, err := d.Identity()
+	id, err := d.ID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,31 +85,31 @@ func TestSaveConfigKeepsIdentity(t *testing.T) {
 	if err := d.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := d.Config(); got.Name != "alpha" || got.PrivateKey != id.Private() {
+	if got, _ := d.Config(); got.Name != "alpha" || got.NodeID != id {
 		t.Fatalf("config %+v", got)
 	}
-	if again, err := d.Identity(); err != nil || again.Public() != id.Public() {
-		t.Fatalf("identity changed: %v", err)
+	if again, err := d.ID(); err != nil || again != id {
+		t.Fatalf("ID changed: %v", err)
 	}
 }
 
-func TestIdentityReportsErrors(t *testing.T) {
+func TestIDReportsErrors(t *testing.T) {
 	// A home below a file cannot be read.
 	file := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(file, nil, 0o600)
-	if _, err := Dir(filepath.Join(file, "home")).Identity(); err == nil {
+	if _, err := Dir(filepath.Join(file, "home")).ID(); err == nil {
 		t.Error("an unreadable home should fail")
 	}
 
-	// Without the lock no identity is made up: it could differ from the one
+	// Without the lock no ID is made up: it could differ from the one
 	// another process persists.
 	d := Dir(t.TempDir())
 	os.Mkdir(d.path("config.json.lock"), 0o700)
-	if _, err := d.Identity(); err == nil {
+	if _, err := d.ID(); err == nil {
 		t.Error("a home that cannot be locked should fail")
 	}
-	if cfg, _ := d.Config(); cfg.PrivateKey != "" {
-		t.Error("an identity was persisted without the lock")
+	if cfg, _ := d.Config(); cfg.NodeID != "" {
+		t.Error("an ID was persisted without the lock")
 	}
 }
 
@@ -138,14 +137,6 @@ func TestFiles(t *testing.T) {
 	if s.PIDFile != filepath.Join(string(d), "ouro.pid") || s.LogFile != filepath.Join(string(d), "ouro.log") ||
 		len(s.Env) != 1 || s.Env[0] != "OURO_HOME="+string(d) {
 		t.Errorf("service %+v", s)
-	}
-
-	d.Contacts().AddTrusted("key", "beta", "gpt")
-	if trusted, _, _ := d.Contacts().State("key"); !trusted {
-		t.Error("a contact should be kept")
-	}
-	if _, err := os.Stat(filepath.Join(string(d), "contacts.json")); err != nil {
-		t.Errorf("contacts: %v", err)
 	}
 
 	want := []string{"config.json", "config.json.lock", "credentials.json", "credentials.json.lock", "browser", "gateways"}
@@ -178,14 +169,6 @@ func TestFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(string(d), "proposals.json")); err != nil {
 		t.Errorf("proposals: %v", err)
-	}
-
-	d.Failures().Record(diagnosis.Entry{ID: "AAAA", Peer: "key"})
-	if _, ok, _ := d.Failures().Lookup("key", "AAAA"); !ok {
-		t.Error("a failed answer should be kept")
-	}
-	if _, err := os.Stat(filepath.Join(string(d), "failures.json")); err != nil {
-		t.Errorf("failures: %v", err)
 	}
 }
 
@@ -448,11 +431,11 @@ func TestModes(t *testing.T) {
 // the access, and holds no key any more.
 func TestConfigMovesTheKeyIntoTheCredentials(t *testing.T) {
 	d := Dir(t.TempDir())
-	old := `{"base_url": "http://localhost:11434/v1/", "api_key": "sk-old", "model": "m", "name": "n", "private_key": "key"}`
+	old := `{"base_url": "http://localhost:11434/v1/", "api_key": "sk-old", "model": "m", "name": "n", "id": "0123456789ab"}`
 	os.WriteFile(filepath.Join(string(d), "config.json"), []byte(old), 0o600)
 
 	cfg, err := d.Config()
-	if err != nil || cfg.Access != LegacyAccess || cfg.BaseURL != "" || cfg.APIKey != "" || cfg.Model != "m" || cfg.Name != "n" || cfg.PrivateKey != "key" || !cfg.Complete() {
+	if err != nil || cfg.Access != LegacyAccess || cfg.BaseURL != "" || cfg.APIKey != "" || cfg.Model != "m" || cfg.Name != "n" || cfg.NodeID != "0123456789ab" || !cfg.Complete() {
 		t.Fatalf("read as %+v, %v", cfg, err)
 	}
 	access, err := d.Credentials().Get(LegacyAccess)

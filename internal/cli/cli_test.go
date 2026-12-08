@@ -15,54 +15,37 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
-	"ouroboros/internal/contacts"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/node"
-	"ouroboros/internal/peers"
 	"ouroboros/plugin"
 )
 
 func TestSettingsFromEnv(t *testing.T) {
 	t.Setenv("OURO_HOME", "/tmp/ouro")
-	t.Setenv("OURO_PORT", "1234")
-	t.Setenv("OURO_DISCO_PORT", "")
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("OPENAI_API_KEY", "sk-env")
 	t.Setenv("DEEPSEEK_API_KEY", "sk-deepseek-env")
 	s, err := cli.SettingsFromEnv()
-	want := cli.Settings{Home: "/tmp/ouro", HTTPPort: 1234, DiscoPort: 41338, BaseURL: "https://api.openai.com/v1", APIKey: "sk-env", DeepSeekKey: "sk-deepseek-env"}
+	want := cli.Settings{Home: "/tmp/ouro", BaseURL: "https://api.openai.com/v1", APIKey: "sk-env", DeepSeekKey: "sk-deepseek-env"}
 	if err != nil || s != want {
 		t.Fatalf("got %+v, %v", s, err)
-	}
-	t.Setenv("OURO_PORT", "abc")
-	if _, err := cli.SettingsFromEnv(); err == nil || !strings.Contains(err.Error(), "OURO_PORT") {
-		t.Fatalf("invalid port: %v", err)
-	}
-	t.Setenv("OURO_PORT", "")
-	t.Setenv("OURO_DISCO_PORT", "x")
-	if _, err := cli.SettingsFromEnv(); err == nil || !strings.Contains(err.Error(), "OURO_DISCO_PORT") {
-		t.Fatalf("invalid discovery port: %v", err)
 	}
 }
 
 // Without OURO_HOME the node lives where the user keeps configurations.
 func TestDefaultHome(t *testing.T) {
 	t.Setenv("OURO_HOME", "")
-	t.Setenv("OURO_PORT", "")
-	t.Setenv("OURO_DISCO_PORT", "")
 	old := *cli.UserConfigDir
 	t.Cleanup(func() { *cli.UserConfigDir = old })
 
 	*cli.UserConfigDir = func() (string, error) { return "/home/me/.config", nil }
-	if s, err := cli.SettingsFromEnv(); err != nil || s.Home != "/home/me/.config/ouroboros" || s.HTTPPort != 41337 {
+	if s, err := cli.SettingsFromEnv(); err != nil || s.Home != "/home/me/.config/ouroboros" {
 		t.Fatalf("got %+v, %v", s, err)
 	}
 	nowhere := errors.New("no home")
@@ -85,7 +68,7 @@ func TestStandardOuro(t *testing.T) {
 	}
 	// The commands are listed in the order of the plugins.
 	at := -1
-	for _, command := range []string{"ouro start", "ouro stop", "ouro status", "ouro serve", "ouro list", "ouro chat", "ouro ask", "ouro tui", "ouro gui"} {
+	for _, command := range []string{"ouro start", "ouro stop", "ouro status", "ouro serve", "ouro tui", "ouro gui"} {
 		next := strings.Index(out.String(), command)
 		if next <= at {
 			t.Fatalf("%q is missing or out of order in:\n%s", command, out.String())
@@ -95,11 +78,11 @@ func TestStandardOuro(t *testing.T) {
 }
 
 // The owner turns plugins off in the configuration, but not those that are
-// ouro, and not one the others need.
+// ouro.
 func TestPluginsTurnedOff(t *testing.T) {
 	s := clitest.Settings(t)
 	cfg := clitest.NodeConfig(s)
-	cfg.Plugins = &config.Plugins{Off: []string{"talk", "tui", "gui", "gone"}}
+	cfg.Plugins = &config.Plugins{Off: []string{"history", "tui", "gui", "gone"}}
 	config.Save(s.Home, cfg)
 	names := func() []string {
 		var names []string
@@ -109,17 +92,11 @@ func TestPluginsTurnedOff(t *testing.T) {
 		return names
 	}
 	got := names()
-	if slices.Contains(got, "talk") || slices.Contains(got, "gui") || !slices.Contains(got, "tui") || !slices.Contains(got, "history") || !slices.Contains(got, "memory") {
+	if slices.Contains(got, "history") || slices.Contains(got, "gui") || !slices.Contains(got, "tui") || !slices.Contains(got, "memory") {
 		t.Fatalf("running %v", got)
 	}
-	if _, err := clitest.Run(t, s, "", "list"); err == nil {
+	if _, err := clitest.Run(t, s, "", "gui"); err == nil {
 		t.Error("the command of a plugin turned off runs")
-	}
-	// Without discovery, peers cannot start: everything runs.
-	cfg.Plugins.Off = []string{"discovery", "talk"}
-	config.Save(s.Home, cfg)
-	if got := names(); !slices.Contains(got, "discovery") || !slices.Contains(got, "talk") {
-		t.Fatalf("running %v", got)
 	}
 }
 
@@ -273,34 +250,22 @@ func TestOuroDoesNotStartIncomplete(t *testing.T) {
 	}
 }
 
-// The frame of ouro is no service. A plugin cannot ask for the key of the
-// node, its contacts or anything that holds them, cannot ask for a way to
+// The frame of ouro is no service. A plugin cannot ask for the home of the
+// node, its credentials or anything that holds them, cannot ask for a way to
 // them, and cannot offer something in their place.
 func TestFrameIsOutOfReach(t *testing.T) {
 	dir := home.Dir(t.TempDir())
 	for name, p := range map[string]plugin.Plugin{
-		"the identity":                 needing[*identity.Identity]("p"),
-		"the configuration":            needing[config.Config]("p"),
-		"the home":                     needing[home.Dir]("p"),
-		"the contacts":                 needing[*contacts.Store]("p"),
-		"trust":                        needing[a2a.Trust]("p"),
-		"the client that signs":        needing[*a2a.Client]("p"),
-		"the server that verifies":     needing[*a2a.Server]("p"),
-		"the node":                     needing[node.Server]("p"),
-		"the control of the node":      needing[node.Local]("p"),
-		"the network with its insides": needing[*peers.Network]("p"),
-		"a way to the identity":        needing[func() (*identity.Identity, error)]("p"),
-		"a way to the configuration":   needing[func() (config.Config, error)]("p"),
-		"an identity of its own":       providing("p", identity.Generate()),
-		"contacts of its own":          providing("p", dir.Contacts()),
-		"trust of its own":             providing[a2a.Trust]("p", dir.Contacts()),
-		"a home of its own":            providing("p", dir),
-		"a network of its own":         providing("p", &peers.Network{}),
-		"a client of its own":          providing("p", func() (*a2a.Client, error) { return nil, nil }),
+		"the configuration":          needing[config.Config]("p"),
+		"the home":                   needing[home.Dir]("p"),
+		"the node":                   needing[node.Server]("p"),
+		"the control of the node":    needing[node.Local]("p"),
+		"a way to the configuration": needing[func() (config.Config, error)]("p"),
+		"a home of its own":          providing("p", dir),
 		// What the owner does is handed to a front end in the list of
 		// plugins, and to nobody who asks the kernel for it.
 		"what the owner does":            needing[*plugin.Owner]("p"),
-		"an owner of its own":            providing("p", plugin.OwnerOf(dir, &peers.Network{})),
+		"an owner of its own":            providing("p", plugin.OwnerOf(dir)),
 		"a way to what the owner does":   needing[func() *plugin.Owner]("p"),
 		"the setup, which saves the key": needing[*plugin.Setup]("p"),
 		// What the node signs in to its LLMs with: a provider is handed its
@@ -322,7 +287,6 @@ func TestFrameIsOutOfReach(t *testing.T) {
 // What the standard plugins provide cannot be replaced by another plugin.
 func TestServicesCannotBeReplaced(t *testing.T) {
 	for name, p := range map[string]plugin.Plugin{
-		"*plugin.Network": providing("mine", plugin.NetworkOf(&peers.Network{})),
 		"*plugin.Console": providing("mine", plugin.NewConsole(plugin.Terminal{})),
 	} {
 		_, err := cli.NewWith(standard(t, p)...)
@@ -386,9 +350,9 @@ func TestPluginsImportOnlyThePluginPackage(t *testing.T) {
 func TestOnlyTheListKnowsTheTerminalUI(t *testing.T) {
 	for _, dir := range [][]string{
 		{"cmd", "ouro"}, {"plugin"}, {"plugin", "example"}, {"internal", "kernel"}, {"internal", "assistant"}, {"internal", "node"},
-		{"internal", "plugins", "assistant"}, {"internal", "plugins", "base"}, {"internal", "plugins", "discovery"},
-		{"internal", "plugins", "node"}, {"internal", "plugins", "openai"}, {"internal", "plugins", "peers"},
-		{"internal", "plugins", "session"}, {"internal", "plugins", "tailscale"}, {"internal", "plugins", "talk"},
+		{"internal", "plugins", "assistant"}, {"internal", "plugins", "base"},
+		{"internal", "plugins", "node"}, {"internal", "plugins", "openai"},
+		{"internal", "plugins", "session"},
 	} {
 		for _, path := range imports(t, dir...) {
 			if path == "ouroboros/internal/plugins/tui" || path == "ouroboros/internal/tui" {
@@ -423,14 +387,10 @@ func TestOuroWithoutTheTerminalUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage := out.String()
-	if !strings.Contains(usage, "ouro start") || !strings.Contains(usage, "ouro chat") || strings.Contains(usage, "(default)") || strings.Contains(usage, "ouro tui") {
+	if !strings.Contains(usage, "ouro start") || strings.Contains(usage, "(default)") || strings.Contains(usage, "ouro tui") {
 		t.Fatalf("usage:\n%s", usage)
 	}
 	if err := app.Run(context.Background(), []string{"tui"}); err == nil || !strings.Contains(err.Error(), `unknown command "tui"`) {
 		t.Fatalf("got %v", err)
-	}
-	out.Reset()
-	if err := app.Run(context.Background(), []string{"chat"}); err != nil || !strings.Contains(out.String(), "turns=1 last=hello") {
-		t.Fatalf("chat: %q, %v", out.String(), err)
 	}
 }

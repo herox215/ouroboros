@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/openai"
 )
@@ -86,10 +85,6 @@ func TestUserQuestion(t *testing.T) {
 	}
 	if _, err := tool.Run(context.Background(), args); err == nil || err.Error() != "nobody can be asked here: put the question in your answer instead" {
 		t.Fatalf("nobody to ask: %v", err)
-	}
-	peer := a2a.WithOrigin(owner, a2a.Origin{PublicKey: "k"})
-	if _, err := tool.Run(peer, args); err == nil || err.Error() != "user_question is for the owner of this node only" || asked != "" {
-		t.Fatalf("for a peer: %v, asked %q", err, asked)
 	}
 }
 

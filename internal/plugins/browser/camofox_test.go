@@ -19,7 +19,6 @@ import (
 	"testing/iotest"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 )
 
@@ -162,10 +161,6 @@ func TestCamofoxNativeActionsAndIsolation(t *testing.T) {
 	if err != nil || !strings.Contains(out, "[2]") {
 		t.Fatalf("tabs: %s %v", out, err)
 	}
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-	if _, err := backendCall(peer, b, s, `{"action":"open","url":"https://example.com"}`); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := b.camo.run(ctx, "second-owner-conversation", "https://example.com", args{Action: "open"}); err != nil {
 		t.Fatal(err)
 	}
@@ -192,8 +187,8 @@ func TestCamofoxNativeActionsAndIsolation(t *testing.T) {
 			}
 		}
 	}
-	if len(users) != 3 {
-		t.Fatalf("owner/peer conversations share contexts: %v", users)
+	if len(users) != 2 {
+		t.Fatalf("conversations share contexts: %v", users)
 	}
 	if len(local.started) != 0 {
 		t.Fatal("Camofox launched Chromium")

@@ -199,10 +199,6 @@ func Handler(s *Service) http.Handler {
 		list, _ := s.List(r.Context()) // a Service always has its list
 		reply(w, list, nil)
 	})
-	mux.HandleFunc("GET /peers", func(w http.ResponseWriter, r *http.Request) {
-		list, err := s.Peers(r.Context())
-		reply(w, list, err)
-	})
 	mux.HandleFunc("GET /find", func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.Find(r.Context(), r.URL.Query().Get("q"))
 		reply(w, list, err)
@@ -226,10 +222,6 @@ func Handler(s *Service) http.Handler {
 		if read(w, r, &in) {
 			reply(w, nil, s.StopService(r.Context(), in.ID))
 		}
-	})
-	mux.HandleFunc("GET /read", func(w http.ResponseWriter, r *http.Request) {
-		events, err := s.Read(r.Context(), r.URL.Query().Get("id"))
-		reply(w, events, err)
 	})
 	mux.HandleFunc("GET /tool-result", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.ToolResult(r.Context(), r.URL.Query().Get("id"), r.URL.Query().Get("call_id"))
@@ -467,15 +459,7 @@ func (c *Client) List(ctx context.Context) ([]Info, error) {
 	return list, err
 }
 
-// Peers describes the conversations of peers, the latest first.
-func (c *Client) Peers(ctx context.Context) ([]Info, error) {
-	var list []Info
-	err := c.do(ctx, http.MethodGet, "/peers", nil, &list)
-	return list, err
-}
-
-// Find returns the sessions whose content holds query, as List and Peers
-// name them.
+// Find returns the sessions whose content holds query, as List names them.
 func (c *Client) Find(ctx context.Context, query string) ([]string, error) {
 	var list []string
 	err := c.do(ctx, http.MethodGet, "/find?q="+url.QueryEscape(query), nil, &list)
@@ -506,13 +490,6 @@ func (c *Client) Services(ctx context.Context) ([]ServiceInfo, error) {
 // StopService stops the service id.
 func (c *Client) StopService(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/stopservice", serviceRequest{id}, nil)
-}
-
-// Read returns what happened in the conversation of a peer id.
-func (c *Client) Read(ctx context.Context, id string) ([]Event, error) {
-	var events []Event
-	err := c.do(ctx, http.MethodGet, "/read?id="+url.QueryEscape(id), nil, &events)
-	return events, err
 }
 
 // ToolResult loads the arguments and result of one archived tool call.

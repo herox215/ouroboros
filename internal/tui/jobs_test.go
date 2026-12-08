@@ -84,15 +84,11 @@ func TestJobsScreen(t *testing.T) {
 		t.Fatal("a closed list is asked for")
 	}
 
-	// A list that cannot be had says why; a job of a peer is named by it.
+	// A list that cannot be had says why.
 	b.fail = map[string]error{"jobs": errors.New("the node is not running")}
 	m.Update(run(m, "/jobs")())
 	if !strings.Contains(ansi.Strip(m.View().Content), "The jobs cannot be listed: the node is not running") {
 		t.Fatalf("failed:\n%s", m.View().Content)
-	}
-	m.jobs.err, m.jobs.list = nil, []plugin.Job{{Session: "peer-x/c", Peer: "luna", N: 3, Command: "serve", Since: at}}
-	if !strings.Contains(ansi.Strip(m.View().Content), "for the peer luna · for 0s") {
-		t.Fatalf("of a peer:\n%s", m.View().Content)
 	}
 }
 
@@ -165,7 +161,7 @@ func TestServicesListed(t *testing.T) {
 	m.now = func() time.Time { return at }
 	running := []plugin.ServiceInfo{
 		{ID: "t1", Name: "web", Command: "npm run dev", Port: 5173, Since: at.Add(-2 * time.Minute), Until: at.Add(time.Hour)},
-		{ID: "t2", Name: "mock", PeerKey: "k", Command: "node mock.js", Since: at.Add(-time.Minute), Until: at.Add(time.Hour)},
+		{ID: "t2", Name: "mock", Command: "node mock.js", Since: at.Add(-time.Minute), Until: at.Add(time.Hour)},
 	}
 	var stopped []string
 	b.sessions.ServicesFrom(func() []session.Services {
@@ -179,7 +175,7 @@ func TestServicesListed(t *testing.T) {
 	loaded(m, cmd)
 	list := ansi.Strip(strings.Join(m.jobLines(m.chat, 40), "\n"))
 	if !strings.Contains(list, "SERVICES") || !strings.Contains(list, "web · :5173") || !strings.Contains(list, "npm run dev") ||
-		!strings.Contains(list, "mock · ") {
+		!strings.Contains(list, "mock\n") {
 		t.Fatalf("the list:\n%s", list)
 	}
 	m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
@@ -187,7 +183,7 @@ func TestServicesListed(t *testing.T) {
 	m.Update(run(m, "/jobs")())
 	view := ansi.Strip(m.View().Content)
 	if !strings.Contains(view, "No command runs in the background.") || !strings.Contains(view, "› service web · npm run dev") ||
-		!strings.Contains(view, "yours · for 2m0s · until") || !strings.Contains(view, "localhost:5173") || !strings.Contains(view, "for the peer ") {
+		!strings.Contains(view, "for 2m0s · until") || !strings.Contains(view, "localhost:5173") {
 		t.Fatalf("/jobs:\n%s", view)
 	}
 	press(m, "down")
@@ -309,45 +305,5 @@ func TestJobsListParts(t *testing.T) {
 	list = ansi.Strip(strings.Join(m.jobLines(m.chat, 30), "\n"))
 	if !strings.Contains(list, "TASKS") || !strings.Contains(list, "SERVICES") || strings.Contains(list, ":0") || !strings.Contains(list, "api · :8080") {
 		t.Fatalf("the list:\n%s", list)
-	}
-}
-
-// /peers lists the peers with their state, and enter opens their
-// conversations in /session, filtered by the peer.
-func TestPeersDialog(t *testing.T) {
-	m, b := newModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
-	b.nodes = []PeerInfo{{Name: "bob", ID: "aaaaaaaaaaaa", Model: "m1", State: "connected", About: "knows Go"}, {Name: "eve", ID: "bbbbbbbbbbbb", State: "not connected"}}
-	m.screen = screenChat
-	msg := m.openPeers()()
-	m.Update(msg)
-	if m.screen != screenPeers {
-		t.Fatalf("screen %v", m.screen)
-	}
-	out := m.View().Content
-	for _, want := range []string{"bob", "connected", "knows Go", "eve", "not connected", "id aaaaaaaaaaaa"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in\n%s", want, out)
-		}
-	}
-	press(m, "down")
-	press(m, "enter")
-	if m.screen != screenSessions || !m.sessions.peerTab || m.sessions.filter != "eve" {
-		t.Fatalf("screen %v tab %v filter %q", m.screen, m.sessions.peerTab, m.sessions.filter)
-	}
-}
-
-// A peer list that cannot be had is said, not hidden.
-func TestPeersDialogError(t *testing.T) {
-	m, b := newModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
-	b.fail = map[string]error{"nodes": errors.New("no network")}
-	m.Update(m.openPeers()())
-	if out := m.View().Content; !strings.Contains(out, "no network") {
-		t.Fatalf("%s", out)
-	}
-	press(m, "esc")
-	if m.screen != screenChat {
-		t.Fatalf("screen %v", m.screen)
 	}
 }

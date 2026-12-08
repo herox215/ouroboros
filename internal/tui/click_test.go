@@ -71,21 +71,13 @@ func TestClicksInTheModelDialog(t *testing.T) {
 	}
 }
 
-// A click on a conversation in the list shows it, and one on the tab that
-// is not open opens it.
+// A click on a conversation in the list shows it.
 func TestClicksInTheSessionsDialog(t *testing.T) {
 	m, _ := newModel(t)
 	answered(t, m, say(t, m, "first question"))
 	first := m.chat
 	settle(m, run(m, "/new"))
 	m.Update(ctrlS)
-	if clickOn(t, m, "Peers", 0); !m.sessions.peerTab {
-		t.Fatal("a click on Peers opens the conversations of peers")
-	}
-	clickOn(t, m, "Sessions", 0)
-	if m.sessions.peerTab {
-		t.Fatal("a click on Sessions opens the sessions")
-	}
 	if clickOn(t, m, "first question", 0); m.chat != first || m.screen != screenChat {
 		t.Fatalf("a click on a conversation shows it: screen %v", m.screen)
 	}
@@ -158,10 +150,10 @@ func TestClicksInTheSettings(t *testing.T) {
 		t.Fatal("a click on the category selected opens it")
 	}
 	rows := m.config.shown(m)
-	if len(rows) < 3 {
+	if len(rows) < 2 {
 		t.Fatalf("rows %+v", rows)
 	}
-	if clickOn(t, m, rows[2].label, 0); m.config.sel != 2 {
+	if clickOn(t, m, "Sessions the thread", 0); m.config.sel != 1 {
 		t.Fatalf("selected %d", m.config.sel)
 	}
 	if names := m.config.selectedRow(m).actions; len(names) > 0 {

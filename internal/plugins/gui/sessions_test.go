@@ -47,7 +47,6 @@ func TestWindowListsSessions(t *testing.T) {
 		},
 		jobs: []plugin.Job{
 			{Session: "0123456789abcdef", N: 1, Command: "go test ./...", Since: sessionsEpoch},
-			{Session: "ffffffffffffffff", Peer: "lena", Title: "Export", N: 1, Command: "ls"},
 		},
 	}
 	w := newWindow(&profile{sessions: s, boards: func() boardAPI { return fake }}, "Luna")
@@ -73,7 +72,6 @@ func TestWindowListsSessions(t *testing.T) {
 	if len(work.Jobs) != 1 || work.Jobs[0].Command != "go test ./..." {
 		t.Errorf("the jobs of the session are %+v", work.Jobs)
 	}
-	// A command of a peer's conversation is no job of a session of the owner.
 	if jobs := list[1].Jobs; len(jobs) != 0 {
 		t.Errorf("the second session has jobs %+v", jobs)
 	}

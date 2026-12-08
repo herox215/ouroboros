@@ -21,25 +21,20 @@ func someSettings() Settings {
 		Name: "alpha", Access: "Example", About: "https://api.example/v1", Model: "gpt-4o", ID: "abc123def456",
 		Description: "Ouroboros instance named alpha", DescriptionDefault: true,
 		ThreadWindow:     "3h",
-		PeerToolMax:      30,
 		ContextProviders: []string{"compact"},
 		Plugins: []plugin.PluginState{
 			{Name: "base", On: true, Running: true, Fixed: "it runs the commands of ouro"},
 			{Name: "history", On: true, Running: true},
-			{Name: "tailscale", Running: true},
-			{Name: "talk", On: true},
+			{Name: "memory", Running: true},
+			{Name: "websearch", On: true},
 			{Name: "old", Missing: true},
 		},
-		Tools: [2]plugin.ToolList{
-			{All: true, Unset: true, Tools: []plugin.ToolState{
+		Tools: plugin.ToolList{
+			All: true, Unset: true, Tools: []plugin.ToolState{
 				{Name: "read", Description: "Read a text file. More of it.", Allowed: true, Configurable: true},
 				{Name: "get_config", Description: "Show the configuration.", Allowed: true, OwnerOnly: true},
-			}},
-			{Tools: []plugin.ToolState{
-				{Name: "read", Description: "Read a text file.", Allowed: true, Listed: true, Settings: `{"allow":["~/share"]}`, Configurable: true},
-				{Name: "get_config", Description: "Show the configuration.", OwnerOnly: true},
-				{Name: "list_peers", Description: "List the peers."},
-			}},
+				{Name: "write", Description: "Write a text file."},
+			},
 		},
 		Protected: []string{"~/.ssh", "~/.gnupg"}, ProtectedDefault: true,
 	}
@@ -62,7 +57,7 @@ func openSettings(t *testing.T, s Settings) (*Model, *fakeBackend) {
 // action called name.
 func pick(t *testing.T, m *Model, section, label, name string) {
 	t.Helper()
-	m.config.peer, m.config.tool, m.config.back = "", "", nil
+	m.config.tool, m.config.back = "", nil
 	for i, s := range sections {
 		if s == section {
 			m.config.category, m.config.opened = i, true
@@ -112,7 +107,7 @@ func TestSettingsShow(t *testing.T) {
 	view := ansi.Strip(m.View().Content)
 	for _, want := range []string{
 		"│ Settings", "› The node", "  The agents", "  Plugins",
-		"  Tools of your agent", "  Tools for peers",
+		"  Tools of your agent",
 		"  Protected paths", "↑↓ select · ←→ choose · enter open · esc back",
 	} {
 		if !strings.Contains(view, want) {
@@ -141,21 +136,18 @@ func TestSettingsShow(t *testing.T) {
 		t.Errorf("a category shows its own lines alone:\n%s", view)
 	}
 	for _, tt := range []struct{ section, label, value, note string }{
-		{nodeSection, "Description", "Ouroboros instance named alpha", "the default; public: anyone reads it in the agent card"},
-		{nodeSection, "Node ID", "abc123def456", "the fingerprint of the key of the node, which nothing here changes"},
+		{nodeSection, "Description", "Ouroboros instance named alpha", "the default description of the node"},
+		{nodeSection, "Node ID", "abc123def456", "the ID of the node, which nothing here changes"},
 		{agentsSection, "Sessions the thread continues", "3h", "how long after its last message the thread hands a message to a session; a duration like 3h"},
 		{agentsSection, "Context provider", "none", "what prepares the context of every call of the LLM; none sends the conversation as the memory keeps it"},
 		{pluginsSection, "base", "on", "it runs the commands of ouro"},
 		{pluginsSection, "history", "on", ""},
-		{pluginsSection, "tailscale", "off", "runs until ouro starts anew"},
-		{pluginsSection, "talk", "on", "does not run until ouro starts anew"},
+		{pluginsSection, "memory", "off", "runs until ouro starts anew"},
+		{pluginsSection, "websearch", "on", "does not run until ouro starts anew"},
 		{pluginsSection, "old", "off", "not part of this build"},
 		{ownerSection, "All tools", "yes, the default", "every tool, also those of plugins turned on later"},
 		{ownerSection, "read", "allowed, as all tools are", "Read a text file."},
-		{peersSection, "All tools", "no", "every tool but those for your agent alone, also those of plugins turned on later"},
-		{peersSection, "read", "allowed", "Read a text file."},
-		{peersSection, "list_peers", "not allowed", "List the peers."},
-		{peersSection, "get_config", "for your agent alone", "Show the configuration."},
+		{ownerSection, "write", "not allowed", "Write a text file."},
 		{protectedSection, "The default", "in use", "the usual places of keys and credentials"},
 	} {
 		if r := value(t, m, tt.section, tt.label); r.value != tt.value || r.note != tt.note {
@@ -165,12 +157,9 @@ func TestSettingsShow(t *testing.T) {
 	if strings.Count(view, "[") != 1 {
 		t.Errorf("one line shows what can be done with it:\n%s", view)
 	}
-	pick(t, m, pluginsSection, "tailscale", "turn on")
+	pick(t, m, pluginsSection, "memory", "turn on")
 	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "│ Settings › Plugins") || strings.Contains(view, "runs until ouro starts anew") {
 		t.Errorf("the plugins:\n%s", view)
-	}
-	if r := value(t, m, peersSection, "get_config"); len(r.actions) != 0 {
-		t.Error("a tool for the owner alone can be allowed for peers")
 	}
 	if r := value(t, m, pluginsSection, "base"); len(r.actions) != 0 {
 		t.Error("a fixed plugin can be turned off")
@@ -179,42 +168,27 @@ func TestSettingsShow(t *testing.T) {
 	// Another configuration.
 	s := someSettings()
 	s.About, s.ContextProvider = "", "compact"
-	s.PluginsKept, s.ProtectedDefault = "plugin peers needs a scanner", false
+	s.PluginsKept, s.ProtectedDefault = "plugin foo needs a bar", false
 	s.Description, s.DescriptionDefault = "knows the way", false
-	s.Tools[ForPeersIndex()].All = true
+	s.Tools.Unset = false
 	m, _ = openSettings(t, s)
 	for _, tt := range []struct{ section, label, value string }{
 		{nodeSection, "Access", "Example"},
 		{nodeSection, "Description", "knows the way"},
 		{agentsSection, "Context provider", "compact"},
 		{pluginsSection, "Turned off", "none: all run"},
-		{peersSection, "All tools", "yes"},
+		{ownerSection, "All tools", "yes"},
 		{protectedSection, "The default", "not in use"},
 	} {
 		if r := value(t, m, tt.section, tt.label); r.value != tt.value {
 			t.Errorf("%s %s: %q", tt.section, tt.label, r.value)
 		}
 	}
-	if r := value(t, m, nodeSection, "Description"); r.note != "public: anyone reads it in the agent card; empty is the default" {
+	if r := value(t, m, nodeSection, "Description"); r.note != "the description of the node; empty is the default" {
 		t.Errorf("description: %q", r.note)
 	}
-	if r := value(t, m, pluginsSection, "Turned off"); !r.warn || !strings.Contains(r.note, "plugin peers needs a scanner") {
+	if r := value(t, m, pluginsSection, "Turned off"); !r.warn || !strings.Contains(r.note, "plugin foo needs a bar") {
 		t.Errorf("kept: %+v", r)
-	}
-}
-
-// ForPeersIndex is where the tools for peers are in Settings.Tools.
-func ForPeersIndex() int { return int(plugin.ForPeers) }
-
-// A tool that a peer gets only from a list of its own in tools.peers is shown
-// for peers as that, and cannot be allowed for all of them.
-func TestSettingsShowATrustedTool(t *testing.T) {
-	s := someSettings()
-	peers := &s.Tools[ForPeersIndex()]
-	peers.Tools = append(peers.Tools, plugin.ToolState{Name: "bash", Description: "Run a command.", Trusted: true})
-	m, _ := openSettings(t, s)
-	if r := value(t, m, peersSection, "bash"); r.value != "for a peer with a list of its own alone" || len(r.actions) != 0 {
-		t.Errorf("bash for peers: %q, %d actions", r.value, len(r.actions))
 	}
 }
 
@@ -229,12 +203,11 @@ func TestSettingsChange(t *testing.T) {
 		{agentsSection, "Context provider", "compact", Setting{Kind: plugin.SetContextProvider, Value: "compact"}},
 		{agentsSection, "Context provider", "none", Setting{Kind: plugin.SetContextProvider}},
 		{pluginsSection, "history", "turn off", Setting{Kind: plugin.SetPlugin, Name: "history"}},
-		{pluginsSection, "tailscale", "turn on", Setting{Kind: plugin.SetPlugin, Name: "tailscale", On: true}},
+		{pluginsSection, "memory", "turn on", Setting{Kind: plugin.SetPlugin, Name: "memory", On: true}},
 		{pluginsSection, "old", "forget", Setting{Kind: plugin.SetPlugin, Name: "old", On: true}},
 		{ownerSection, "All tools", "turn off", Setting{Kind: plugin.SetAllTools}},
-		{peersSection, "All tools", "turn on", Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers, On: true}},
 		{ownerSection, "read", "refuse", Setting{Kind: plugin.SetTool, Name: "read"}},
-		{peersSection, "list_peers", "allow", Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers", On: true}},
+		{ownerSection, "write", "allow", Setting{Kind: plugin.SetTool, Name: "write", On: true}},
 		{protectedSection, "~/.ssh", "remove", Setting{Kind: plugin.SetProtected, Value: "~/.gnupg"}},
 	} {
 		b.changes = nil
@@ -250,14 +223,18 @@ func TestSettingsChange(t *testing.T) {
 
 	s := someSettings()
 	s.ProtectedDefault = false
-	s.Tools[ForPeersIndex()].All = true
+	s.Tools.All, s.Tools.Unset = false, false
+	s.Tools.Tools[0].Listed = true
 	b.settings = s
 	deliver(m, m.config.reload(m))
+	if r := value(t, m, ownerSection, "read"); r.value != "allowed" {
+		t.Errorf("listed allowed tool: %+v", r)
+	}
 	for _, tt := range []struct {
 		section, label, action string
 		want                   Setting
 	}{
-		{peersSection, "All tools", "turn off", Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers}},
+		{ownerSection, "All tools", "turn on", Setting{Kind: plugin.SetAllTools, On: true}},
 		{protectedSection, "The default", "use it", Setting{Kind: plugin.SetProtected, On: true}},
 	} {
 		b.changes = nil
@@ -366,7 +343,7 @@ func TestSettingsKeys(t *testing.T) {
 	for range len(m.config.shown(m)) - 1 {
 		press(m, "down")
 	}
-	if m.config.sel != len(m.config.shown(m))-1 || len(m.config.shown(m)) != 13 {
+	if m.config.sel != len(m.config.shown(m))-1 || len(m.config.shown(m)) != 12 {
 		t.Errorf("below the last: %d of %d", m.config.sel, len(m.config.shown(m)))
 	}
 	pick(t, m, agentsSection, "Context provider", "none")
@@ -559,7 +536,7 @@ func TestSettingsFitTheBox(t *testing.T) {
 	for i := range words {
 		words[i] = fmt.Sprintf("w%02d", i)
 	}
-	s.Tools[ForPeersIndex()].Tools[2].Description = strings.Join(words, " ")
+	s.Tools.Tools[2].Description = strings.Join(words, " ")
 	m, _ = openSettings(t, s)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 60})
 	pick(t, m, nodeSection, "Name", "change")
@@ -575,7 +552,7 @@ func TestSettingsFitTheBox(t *testing.T) {
 		t.Errorf("the input takes more than its line:\n%s", view)
 	}
 	press(m, "esc")
-	pick(t, m, peersSection, "list_peers", "Info")
+	pick(t, m, ownerSection, "write", "Info")
 	do(m)
 	view = dialogView(m)
 	if !strings.Contains(view, "w00") || !strings.Contains(view, "w39") {
@@ -611,7 +588,7 @@ func TestSettingsWindowMovesAtTheEdge(t *testing.T) {
 }
 
 // withOptions are someSettings where read has settings one by one: allow,
-// not set, and deny, set; and a peer with a list of its own and one without.
+// not set, and deny, set.
 func withOptions() Settings {
 	s := someSettings()
 	options := []plugin.ToolOption{
@@ -620,14 +597,8 @@ func withOptions() Settings {
 		{Option: plugin.Option{Name: "network", Kind: plugin.OptionSwitch, About: "it reaches other hosts", Unset: "no"}},
 		{Option: plugin.Option{Name: "times", Kind: plugin.OptionNumber, About: "how often"}, Set: true, Value: "2"},
 	}
-	read := &s.Tools[plugin.ForOwner].Tools[0]
+	read := &s.Tools.Tools[0]
 	read.Options, read.Settings = options, `{"deny":["~/a","~/b"],"times":2}`
-	own := s.Tools[plugin.ForPeers]
-	own.Tools = append(slices.Clone(own.Tools), plugin.ToolState{Name: "bash", Description: "Run a command.", Allowed: true, Listed: true})
-	s.Peers = []plugin.PeerTools{
-		{ID: "abcdefabcdef", Name: "luna", Own: true, List: own},
-		{ID: "123456123456", Name: "sol", List: s.Tools[plugin.ForPeers]},
-	}
 	return s
 }
 
@@ -646,8 +617,8 @@ func TestSettingsShowTheSettingsOfATool(t *testing.T) {
 		t.Errorf("the settings are shown as JSON:\n%s", view)
 	}
 	// A tool that is not allowed has no settings to show.
-	if r := value(t, m, peersSection, "list_peers"); r.details != nil || len(r.actions) != 1 {
-		t.Errorf("list_peers for peers: %+v", r)
+	if r := value(t, m, ownerSection, "write"); r.details != nil || len(r.actions) != 1 {
+		t.Errorf("write: %+v", r)
 	}
 }
 
@@ -718,7 +689,7 @@ func TestSettingsOfATool(t *testing.T) {
 	}
 	// The last setting reset takes the settings away.
 	s := withOptions()
-	read := &s.Tools[plugin.ForOwner].Tools[0]
+	read := &s.Tools.Tools[0]
 	read.Options = read.Options[3:]
 	read.Settings = `{"times":2}`
 	b.settings, b.changes = s, nil
@@ -735,85 +706,23 @@ func TestSettingsOfATool(t *testing.T) {
 	pick(t, m, ownerSection, "read", "settings")
 	do(m)
 	b.settings = someSettings()
-	b.settings.Tools[plugin.ForOwner].Tools = b.settings.Tools[plugin.ForOwner].Tools[1:]
+	b.settings.Tools.Tools = b.settings.Tools.Tools[1:]
 	deliver(m, m.config.reload(m))
 	if m.config.tool != "" || !m.config.opened {
 		t.Errorf("still open: %q", m.config.tool)
 	}
 }
 
-// A single peer gets a list of its own, which opens like a category and
-// whose changes are of that peer alone.
-func TestSettingsSinglePeers(t *testing.T) {
-	m, b := openSettings(t, withOptions())
-	if r := value(t, m, singleSection, "luna"); r.value != "a list of its own: 2 tools" || r.note != "node abcdefabcdef" {
-		t.Errorf("luna: %+v", r)
-	}
-	if r := value(t, m, singleSection, "sol"); r.value != "the tools for peers" {
-		t.Errorf("sol: %+v", r)
-	}
-	for _, tt := range []struct {
-		label, action string
-		want          Setting
-	}{
-		{"luna", "remove the list", Setting{Kind: plugin.SetPeerList, Peer: "abcdefabcdef"}},
-		{"sol", "give it a list", Setting{Kind: plugin.SetPeerList, Peer: "123456123456", On: true}},
-	} {
-		b.changes = nil
-		pick(t, m, singleSection, tt.label, tt.action)
-		do(m)
-		if len(b.changes) != 1 || b.changes[0] != tt.want {
-			t.Errorf("%s %s: %+v", tt.label, tt.action, b.changes)
-		}
-	}
-	b.changes = nil
-	pick(t, m, singleSection, "Add a peer", "by its ID")
-	press(m, "enter")
-	m.config.input.SetValue(" 0123456789ab ")
-	if do(m); len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetPeerList, Peer: "0123456789ab", On: true}) {
-		t.Errorf("added: %+v", b.changes)
-	}
-
-	pick(t, m, singleSection, "luna", "open")
-	do(m)
-	if view := dialogView(m); !strings.Contains(view, "Settings › Tools of single peers › luna") || !strings.Contains(view, "bash") {
-		t.Errorf("the list of luna:\n%s", view)
-	}
-	for _, tt := range []struct {
-		label string
-		want  Setting
-	}{
-		{"bash", Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Peer: "abcdefabcdef", Name: "bash"}},
-		{"All tools", Setting{Kind: plugin.SetAllTools, For: plugin.ForPeers, Peer: "abcdefabcdef", On: true}},
-	} {
-		b.changes = nil
-		for i, r := range m.config.shown(m) {
-			if r.label == tt.label {
-				m.config.sel, m.choice = i, 0
-			}
-		}
-		if do(m); len(b.changes) != 1 || b.changes[0] != tt.want {
-			t.Errorf("%s: %+v", tt.label, b.changes)
-		}
-	}
-	if press(m, "esc"); m.config.peer != "" || m.config.selectedRow(m).label != "luna" {
-		t.Errorf("back at %q, %q", m.config.peer, m.config.selectedRow(m).label)
-	}
-	if press(m, "esc"); m.config.opened {
-		t.Error("esc in a category stays in it")
-	}
-}
-
-// The node shows the model for peers, the fallbacks, the effort, the debug
-// mode and the yolo mode, which open or turn from here.
+// The node shows the fallbacks, the effort, the debug mode and the yolo mode,
+// which open or turn from here.
 func TestSettingsModelRows(t *testing.T) {
 	m, b := newModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	b.settings, b.done = someSettings(), "saved"
-	m.status.PeerModel, m.status.Effort = "small", "high" // as the status says
+	m.status.Effort = "high" // as the status says
 	b.fallbacks = []Fallback{{Access: "a", Model: "one"}, {Access: "b", Model: "two"}}
 	deliver(m, run(m, "/settings"))
-	for label, want := range map[string]string{"Model for peers": "small", "Fallbacks": "one → two", "Effort": "high", "Debug mode": "off", "Mode": "off"} {
+	for label, want := range map[string]string{"Fallbacks": "one → two", "Effort": "high", "Debug mode": "off", "Mode": "off"} {
 		pick(t, m, nodeSection, label, "")
 		if r := m.config.selectedRow(m); r.value != want {
 			t.Errorf("%s: %q", label, r.value)
@@ -842,33 +751,34 @@ func TestSettingsModelRows(t *testing.T) {
 // A tool that is refused and allowed again gets its settings back: it does
 // not go everywhere they kept it from.
 func TestSettingsOfARefusedTool(t *testing.T) {
-	m, b := openSettings(t, someSettings())
-	pick(t, m, peersSection, "read", "refuse")
+	s0 := someSettings()
+	s0.Tools.Tools[0].Settings = `{"allow":["~/share"]}`
+	m, b := openSettings(t, s0)
+	pick(t, m, ownerSection, "read", "refuse")
 	do(m)
-	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "read"}) {
+	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetTool, Name: "read"}) {
 		t.Fatalf("refused: %+v", b.changes)
 	}
 	s := someSettings()
-	peers := &s.Tools[ForPeersIndex()]
-	for i := range peers.Tools {
-		if peers.Tools[i].Name == "read" {
-			peers.Tools[i].Allowed, peers.Tools[i].Settings = false, ""
+	for i := range s.Tools.Tools {
+		if s.Tools.Tools[i].Name == "read" {
+			s.Tools.Tools[i].Allowed, s.Tools.Tools[i].Settings = false, ""
 		}
 	}
 	b.settings = s
 	deliver(m, m.config.reload(m))
 	b.changes = nil
-	pick(t, m, peersSection, "read", "allow")
+	pick(t, m, ownerSection, "read", "allow")
 	do(m)
-	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetToolSettings, For: plugin.ForPeers, Name: "read", Value: `{"allow":["~/share"]}`}) {
+	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetToolSettings, Name: "read", Value: `{"allow":["~/share"]}`}) {
 		t.Fatalf("allowed again: %+v", b.changes)
 	}
 	// Once more it is allowed as a tool without settings.
 	deliver(m, m.config.reload(m))
 	b.changes = nil
-	pick(t, m, peersSection, "read", "allow")
+	pick(t, m, ownerSection, "read", "allow")
 	do(m)
-	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "read", On: true}) {
+	if len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetTool, Name: "read", On: true}) {
 		t.Fatalf("allowed without settings: %+v", b.changes)
 	}
 }
@@ -914,8 +824,8 @@ func TestSettingsInfo(t *testing.T) {
 		{nodeSection, "Name"},
 		{nodeSection, "Node ID"},
 		{pluginsSection, "base"},
-		{pluginsSection, "tailscale"},
-		{peersSection, "get_config"},
+		{pluginsSection, "memory"},
+		{ownerSection, "get_config"},
 	} {
 		t.Run(tt.label, func(t *testing.T) {
 			m, b := openSettings(t, someSettings())
@@ -957,7 +867,7 @@ func checkSettingsInfo(t *testing.T, m *Model, b *fakeBackend) {
 		t.Fatalf("not on Info: %+v, choice %d", r, m.choice)
 	}
 	category, sel, choice := m.config.category, m.config.sel, m.choice
-	peer, tool, back := m.config.peer, m.config.tool, slices.Clone(m.config.back)
+	tool, back := m.config.tool, slices.Clone(m.config.back)
 	// Any attempt to reload would replace the current page with an error.
 	b.fail = map[string]error{"settings": errors.New("Info must not reload")}
 	m.notice = "unchanged"
@@ -987,7 +897,7 @@ func checkSettingsInfo(t *testing.T, m *Model, b *fakeBackend) {
 		if cmd := press(m, key); cmd != nil || m.config.info != nil {
 			t.Fatalf("%s did not return from Info", key)
 		}
-		if m.screen != screenSettings || !m.config.opened || m.config.category != category || m.config.sel != sel || m.choice != choice || m.config.peer != peer || m.config.tool != tool || !slices.Equal(m.config.back, back) {
+		if m.screen != screenSettings || !m.config.opened || m.config.category != category || m.config.sel != sel || m.choice != choice || m.config.tool != tool || !slices.Equal(m.config.back, back) {
 			t.Errorf("%s changed the level or selection", key)
 		}
 		if len(b.changes) != 0 || len(b.debug) != 0 || b.setups != 0 || m.config.editing != nil || m.config.err != nil {
@@ -996,65 +906,18 @@ func checkSettingsInfo(t *testing.T, m *Model, b *fakeBackend) {
 	}
 }
 
-// The settings of a tool for peers, and of a tool in the list of a single
-// peer, open like those of the tools of your agent, and their changes are for
-// peers, or for that peer alone. A peer whose list is no more closes what
-// showed it.
-func TestSettingsOfAToolOfPeers(t *testing.T) {
-	m, b := openSettings(t, withOptions())
-	pick(t, m, peersSection, "read", "settings")
-	do(m)
-	if view := dialogView(m); m.config.tool != "read" || !strings.Contains(view, "Settings › Tools for peers › read") || !strings.Contains(view, `{"allow":["~/share"]}`) {
-		t.Fatalf("the settings of read for peers:\n%s", view)
-	}
-	choose(t, m, "As JSON", "change")
-	press(m, "enter")
-	m.config.input.SetValue("{}")
-	if do(m); len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetToolSettings, For: plugin.ForPeers, Name: "read", Value: "{}"}) {
-		t.Fatalf("for peers: %+v", b.changes)
-	}
-
-	b.changes = nil
-	pick(t, m, singleSection, "luna", "open")
-	do(m)
-	choose(t, m, "read", "settings")
-	do(m)
-	if view := dialogView(m); m.config.peer != "abcdefabcdef" || m.config.tool != "read" || !strings.Contains(view, "Settings › Tools of single peers › luna › read") {
-		t.Fatalf("the settings of read for luna:\n%s", view)
-	}
-	choose(t, m, "As JSON", "change")
-	press(m, "enter")
-	m.config.input.SetValue("{}")
-	if do(m); len(b.changes) != 1 || b.changes[0] != (Setting{Kind: plugin.SetToolSettings, For: plugin.ForPeers, Peer: "abcdefabcdef", Name: "read", Value: "{}"}) {
-		t.Fatalf("for luna: %+v", b.changes)
-	}
-
-	// The list of luna is removed meanwhile: what is open goes back to the
-	// category.
-	s := withOptions()
-	s.Peers = s.Peers[1:]
-	b.settings = s
-	deliver(m, m.config.reload(m))
-	if view := dialogView(m); m.config.peer != "" || m.config.tool != "" || !m.config.opened || len(m.config.back) != 1 ||
-		!strings.Contains(view, "Settings › Tools of single peers") || strings.Contains(view, "luna") {
-		t.Fatalf("peer %q, tool %q, back %v:\n%s", m.config.peer, m.config.tool, m.config.back, view)
-	}
-}
-
-// What shows a peer or a tool that is not in the configuration shows
-// nothing, rather than another list.
+// What shows a tool that is not in the configuration shows nothing, rather
+// than another list.
 func TestSettingsPageOfWhatIsNoMore(t *testing.T) {
 	m, _ := openSettings(t, withOptions())
-	pick(t, m, singleSection, "luna", "")
+	pick(t, m, ownerSection, "read", "")
 	c := &m.config
-	for _, tt := range []struct{ peer, tool string }{{"gone", ""}, {"gone", "read"}, {"abcdefabcdef", "gone"}, {"", "gone"}} {
-		c.peer, c.tool = tt.peer, tt.tool
-		if rows := c.page(m); rows != nil {
-			t.Errorf("peer %q, tool %q: %+v", tt.peer, tt.tool, rows)
-		}
-		if c.toolState() != nil {
-			t.Errorf("peer %q, tool %q: a tool", tt.peer, tt.tool)
-		}
+	c.tool = "gone"
+	if rows := c.page(m); rows != nil {
+		t.Errorf("tool gone: %+v", rows)
+	}
+	if c.toolState() != nil {
+		t.Errorf("tool gone: a tool")
 	}
 }
 
@@ -1078,22 +941,6 @@ func TestSettingsEmptyCategory(t *testing.T) {
 	}
 	if cmd := press(m, "enter"); cmd != nil || len(b.changes) != 0 {
 		t.Errorf("nothing to do did something: %+v", b.changes)
-	}
-}
-
-// A peer of the configuration that is no contact is named by its ID, and a
-// list of one tool says so.
-func TestSettingsPeerWithoutContact(t *testing.T) {
-	s := withOptions()
-	s.Peers = append(s.Peers, plugin.PeerTools{ID: "fedcbafedcba", Own: true, List: plugin.ToolList{Tools: []plugin.ToolState{
-		{Name: "bash", Allowed: true, Listed: true}, {Name: "read"},
-	}}})
-	m, _ := openSettings(t, s)
-	if r := value(t, m, singleSection, "fedcbafedcba"); r.value != "a list of its own: 1 tool" || r.note != "no contact: a list in the configuration" {
-		t.Errorf("the peer: %+v", r)
-	}
-	if got := count(0, "tool"); got != "0 tools" {
-		t.Errorf("none: %q", got)
 	}
 }
 
@@ -1123,7 +970,7 @@ func TestSettingsOptionValue(t *testing.T) {
 // A switch that is on turns off.
 func TestSettingsSwitchTurnsOff(t *testing.T) {
 	s := withOptions()
-	read := &s.Tools[plugin.ForOwner].Tools[0]
+	read := &s.Tools.Tools[0]
 	read.Options[2].Set, read.Options[2].Value = true, "true"
 	read.Settings = `{"deny":["~/a","~/b"],"network":true,"times":2}`
 	m, b := openSettings(t, s)
@@ -1237,17 +1084,16 @@ func TestSettingsChoiceStaysOnTheLine(t *testing.T) {
 // one without single settings shows them as they are kept, and one without
 // any shows none. Without fallbacks the node says so.
 func TestSettingsToolDetailsAndActions(t *testing.T) {
-	m, _ := openSettings(t, someSettings())
+	s := someSettings()
+	s.Tools.Tools[0].Settings = `{"allow":["~/share"]}`
+	m, _ := openSettings(t, s)
 	if r := value(t, m, ownerSection, "get_config"); len(r.actions) != 1 || r.actions[0].name != "refuse" {
 		t.Errorf("get_config for your agent: %+v", r.actions)
 	}
-	if r := value(t, m, peersSection, "list_peers"); len(r.actions) != 1 || r.actions[0].name != "allow" {
-		t.Errorf("list_peers for peers: %+v", r.actions)
+	if r := value(t, m, ownerSection, "write"); len(r.actions) != 1 || r.actions[0].name != "allow" {
+		t.Errorf("write for your agent: %+v", r.actions)
 	}
-	if r := value(t, m, peersSection, "read"); len(r.details) != 1 || r.details[0] != (detail{"settings", `{"allow":["~/share"]}`, false}) {
-		t.Errorf("read for peers: %+v", r.details)
-	}
-	if r := value(t, m, ownerSection, "read"); len(r.details) != 0 {
+	if r := value(t, m, ownerSection, "read"); len(r.details) != 1 || r.details[0] != (detail{"settings", `{"allow":["~/share"]}`, false}) {
 		t.Errorf("read for your agent: %+v", r.details)
 	}
 	pick(t, m, nodeSection, "Fallbacks", "")

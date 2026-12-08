@@ -65,16 +65,11 @@ exit $s`
 
 // Limits of the services.
 const (
-	// MaxServices is how many services of the owner run at once,
-	// MaxPeerServices how many of each peer.
-	MaxServices     = 4
-	MaxPeerServices = 2
-	// How long a service of the owner runs if not told, and at most; and
-	// those of a peer.
-	ServiceTime        = 8 * time.Hour
-	MaxServiceTime     = 24 * time.Hour
-	PeerServiceTime    = time.Hour
-	MaxPeerServiceTime = 4 * time.Hour
+	// MaxServices is how many services run at once.
+	MaxServices = 4
+	// How long a service runs if not told, and at most.
+	ServiceTime    = 8 * time.Hour
+	MaxServiceTime = 24 * time.Hour
 	// serviceKept is how long one that ended is still told of.
 	serviceKept = time.Hour
 	// serviceGrace is how long a service has to end once it is asked to,
@@ -99,7 +94,6 @@ type serviceStart struct {
 // service is a command that runs past the answer, see the package comment.
 type service struct {
 	tag, name string
-	peer      string // the public key of the peer it runs for, "" for the owner
 	command   string
 	port      int
 	p         *process
@@ -202,9 +196,9 @@ func (sv *supervisor) note() {
 	}
 }
 
-// launch starts the service name of peer with command in dir, as start
-// prepared it, and waits for its port.
-func (sv *supervisor) launch(name, peer, command, dir string, port int, d time.Duration, s settings) (*service, error) {
+// launch starts the service name with command in dir, as start prepared it,
+// and waits for its port.
+func (sv *supervisor) launch(name, command, dir string, port int, d time.Duration, s settings) (*service, error) {
 	r, w, err := pipe()
 	if err != nil {
 		return nil, err
@@ -219,7 +213,7 @@ func (sv *supervisor) launch(name, peer, command, dir string, port int, d time.D
 		cancel()
 		return nil, err
 	}
-	svc := &service{tag: tag, name: name, peer: peer, command: command, port: port, p: p, watch: w, log: start.log, until: p.start.Add(d),
+	svc := &service{tag: tag, name: name, command: command, port: port, p: p, watch: w, log: start.log, until: p.start.Add(d),
 		family: newFamily(tag, p.cmd.Process.Pid)}
 	svc.family.grow(procs())
 	sv.mu.Lock()
@@ -313,12 +307,12 @@ func (sv *supervisor) stop(s *service, why string) {
 	}
 }
 
-// find is the service name of peer: the one that runs, or the last one
-// that ended. sv.mu is held.
-func (sv *supervisor) find(peer, name string) *service {
+// find is the service name: the one that runs, or the last one that ended.
+// sv.mu is held.
+func (sv *supervisor) find(name string) *service {
 	var found *service
 	for _, s := range sv.all {
-		if s.peer == peer && s.name == name && (found == nil || s.running() || !found.running()) {
+		if s.name == name && (found == nil || s.running() || !found.running()) {
 			found = s
 		}
 	}
@@ -339,7 +333,7 @@ func (sv *supervisor) list() []plugin.ServiceInfo {
 	var list []plugin.ServiceInfo
 	for _, s := range sv.all {
 		if s.running() {
-			list = append(list, plugin.ServiceInfo{ID: s.tag, Name: s.name, PeerKey: s.peer, Command: firstLine(s.command),
+			list = append(list, plugin.ServiceInfo{ID: s.tag, Name: s.name, Command: firstLine(s.command),
 				Port: s.port, Since: s.p.start, Until: s.until})
 		}
 	}
@@ -397,8 +391,8 @@ func ServiceTool(sv *supervisor, g *guard.Guard) plugin.Tool {
 			`{"action": "start", "name": "web", "command": "npm run dev", "port": 5173} starts one and returns once its port answers, with what it printed; ` +
 			`{"action": "status", "name": "web"} says whether it runs, with its last lines; {"action": "logs", "name": "web", "lines": 100} shows more of them; ` +
 			`{"action": "stop", "name": "web"} stops it with everything it started; {"action": "list"} lists the services of this conversation's owner. ` +
-			fmt.Sprintf("The owner's services run %s if not told otherwise, at most %s, and at most %d at once; a peer's %s, at most %s, and %d at once.",
-				hours(ServiceTime), hours(MaxServiceTime), MaxServices, hours(PeerServiceTime), hours(MaxPeerServiceTime), MaxPeerServices),
+			fmt.Sprintf("Services run %s if not told otherwise, at most %s, and at most %d at once.",
+				hours(ServiceTime), hours(MaxServiceTime), MaxServices),
 		Schema: `{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["start","status","logs","stop","list"],"description":"what to do"},` +
 			`"name":{"type":"string","description":"the name of the service: small letters, digits and -, starting with a letter; needed but with list"},` +
@@ -408,7 +402,6 @@ func ServiceTool(sv *supervisor, g *guard.Guard) plugin.Tool {
 			`"hours":{"type":"number","description":"with start: how many hours it may run"},` +
 			`"lines":{"type":"integer","description":"with logs: how many of its last lines, 40 if missing"}` +
 			`},"required":["action"]}`,
-		Trusted: true,
 	}
 	return plugin.Configurable(t, func(s settings) (plugin.RunFunc, error) {
 		for _, name := range s.Env {
@@ -437,32 +430,27 @@ func hours(d time.Duration) string {
 	return fmt.Sprintf("%d hours", int(d/time.Hour))
 }
 
-// run does what a asks for, for whom the conversation of ctx is.
+// run does what a asks for.
 func (sv *supervisor) run(ctx context.Context, g *guard.Guard, s settings, a serviceArgs) (string, error) {
-	origin, isPeer := plugin.OriginFrom(ctx)
-	peer := ""
-	if isPeer {
-		peer = origin.PublicKey
-	}
 	if a.Action == "list" {
-		return sv.listFor(peer), nil
+		return sv.listAll(), nil
 	}
 	if !serviceName.MatchString(a.Name) {
 		return "", fmt.Errorf(`%s needs "name": small letters, digits and -, starting with a letter, at most 32`, ToolService)
 	}
 	switch a.Action {
 	case "start":
-		return sv.startFor(ctx, peer, g, s, a)
+		return sv.startFor(ctx, g, s, a)
 	case "status", "logs", "stop":
 	default:
 		return "", fmt.Errorf(`%s does "start", "status", "logs", "stop" or "list", not %q`, ToolService, a.Action)
 	}
 	sv.mu.Lock()
 	sv.forget()
-	svc := sv.find(peer, a.Name)
+	svc := sv.find(a.Name)
 	sv.mu.Unlock()
 	if svc == nil {
-		return "", fmt.Errorf("there is no service %s: %s", a.Name, sv.listFor(peer))
+		return "", fmt.Errorf("there is no service %s: %s", a.Name, sv.listAll())
 	}
 	switch a.Action {
 	case "stop":
@@ -480,8 +468,8 @@ func (sv *supervisor) run(ctx context.Context, g *guard.Guard, s settings, a ser
 	return sv.status(svc, 20), nil
 }
 
-// startFor starts the service a describes for peer.
-func (sv *supervisor) startFor(ctx context.Context, peer string, g *guard.Guard, s settings, a serviceArgs) (string, error) {
+// startFor starts the service a describes.
+func (sv *supervisor) startFor(ctx context.Context, g *guard.Guard, s settings, a serviceArgs) (string, error) {
 	if strings.TrimSpace(a.Command) == "" {
 		return "", fmt.Errorf(`%s needs "command" to start a service`, ToolService)
 	}
@@ -489,9 +477,6 @@ func (sv *supervisor) startFor(ctx context.Context, peer string, g *guard.Guard,
 		return "", fmt.Errorf("%d is no port", a.Port)
 	}
 	d, most, limit := ServiceTime, MaxServiceTime, MaxServices
-	if peer != "" {
-		d, most, limit = PeerServiceTime, MaxPeerServiceTime, MaxPeerServices
-	}
 	if a.Hours < 0 {
 		return "", errors.New(`"hours" is how many hours it may run`)
 	}
@@ -507,7 +492,7 @@ func (sv *supervisor) startFor(ctx context.Context, peer string, g *guard.Guard,
 	}
 	sv.mu.Lock()
 	sv.forget()
-	err = sv.admit(peer, a.Name, a.Port, limit)
+	err = sv.admit(a.Name, a.Port, limit)
 	sv.mu.Unlock()
 	if err != nil {
 		return "", err
@@ -515,7 +500,7 @@ func (sv *supervisor) startFor(ctx context.Context, peer string, g *guard.Guard,
 	if a.Port > 0 && answers(a.Port) {
 		return "", fmt.Errorf("something listens on port %d already: choose another port, or ask the user about what listens there", a.Port)
 	}
-	svc, err := sv.launch(a.Name, peer, a.Command, dir, a.Port, d, s)
+	svc, err := sv.launch(a.Name, a.Command, dir, a.Port, d, s)
 	if err != nil {
 		return "", err
 	}
@@ -534,9 +519,9 @@ func (sv *supervisor) startFor(ctx context.Context, peer string, g *guard.Guard,
 		"What it printed:\n" + svc.log.last(20), nil
 }
 
-// admit reports why the service name of peer cannot start, nil if it can.
+// admit reports why the service name cannot start, nil if it can.
 // sv.mu is held.
-func (sv *supervisor) admit(peer, name string, port, limit int) error {
+func (sv *supervisor) admit(name string, port, limit int) error {
 	if sv.closed {
 		return errors.New("the node stops: no service starts any more")
 	}
@@ -545,15 +530,13 @@ func (sv *supervisor) admit(peer, name string, port, limit int) error {
 		if !s.running() {
 			continue
 		}
-		if s.peer == peer && s.name == name {
+		if s.name == name {
 			return fmt.Errorf("the service %s runs already: stop it, or choose another name", name)
 		}
 		if port > 0 && s.port == port {
 			return fmt.Errorf("the service %s listens on port %d already", s.name, port)
 		}
-		if s.peer == peer {
-			n++
-		}
+		n++
 	}
 	if n >= limit {
 		return fmt.Errorf("%d services run already: stop one first", limit)
@@ -626,16 +609,13 @@ func (sv *supervisor) status(s *service, lines int) string {
 	return out + "; its last lines:\n" + s.log.last(lines)
 }
 
-// listFor lists the services of peer, "" for the owner.
-func (sv *supervisor) listFor(peer string) string {
+// listAll lists the services.
+func (sv *supervisor) listAll() string {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	sv.forget()
 	var lines []string
 	for _, s := range sv.all {
-		if s.peer != peer {
-			continue
-		}
 		line := s.name + " · "
 		if s.running() {
 			line += fmt.Sprintf("runs for %s, until %s", time.Since(s.p.start).Round(time.Second), s.until.Format("15:04"))

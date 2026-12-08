@@ -16,7 +16,6 @@ import (
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/llm/llmtest"
 	"ouroboros/internal/modelsdev"
@@ -315,10 +314,10 @@ func TestRemoveKeepsTheAccessOfAnotherProfile(t *testing.T) {
 	if _, err := s.Remove(ctx, first.ID); err == nil || err.Error() != "Test one is in use by the profile Luna: give it another access first" {
 		t.Fatalf("Remove = %v", err)
 	}
-	// So does one it answers peers through.
+	// So does one it answers sessions through.
 	other := signedIn(t, s, "one", "good-1", "one-large")
 	theirs, _ := luna.Config()
-	theirs.PeerAccess, theirs.PeerModel = other.ID, "one-small"
+	theirs.SessionAccess, theirs.SessionModel = other.ID, "one-small"
 	if err := luna.SaveConfig(theirs); err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +548,7 @@ func TestPick(t *testing.T) {
 	if switched, err := webSetup.Pick(acc.ID, "one-large"); err != nil || switched {
 		t.Fatalf("first Pick in web setup = %v, %v", switched, err)
 	}
-	if after, _ := webDir.Config(); !after.Complete() || after.PrivateKey == "" || after.Tools == nil || after.Effort != "low" {
+	if after, _ := webDir.Config(); !after.Complete() || after.NodeID == "" || after.Tools == nil || after.Effort != "low" {
 		t.Fatalf("after first Pick in web setup: %+v", after)
 	}
 }
@@ -590,10 +589,10 @@ func TestLoginFails(t *testing.T) {
 }
 
 func TestSaveKeepsWhatTheNodeHas(t *testing.T) {
-	key := identity.Generate().Private()
+	id := config.NewID()
 	tools := &config.Tools{H2A: config.Named(), Protected: &[]string{}} // the owner's decision to protect nothing
 	// A configuration from before there were accesses: what is left of it goes.
-	s := New(home.Dir(t.TempDir()), two, config.Config{BaseURL: "http://old", APIKey: "sk-old", PrivateKey: key, Tools: tools})
+	s := New(home.Dir(t.TempDir()), two, config.Config{BaseURL: "http://old", APIKey: "sk-old", NodeID: id, Tools: tools})
 	if _, err := s.Login(context.Background(), "one", token(llmtest.Token)); err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +604,7 @@ func TestSaveKeepsWhatTheNodeHas(t *testing.T) {
 	}
 	err := s.Save("one-small", "alpha")
 	cfg, _ := s.home.Config()
-	if err != nil || cfg.PrivateKey != key || !reflect.DeepEqual(cfg.Tools, tools) || cfg.BaseURL != "" || cfg.APIKey != "" {
+	if err != nil || cfg.NodeID != id || !reflect.DeepEqual(cfg.Tools, tools) || cfg.BaseURL != "" || cfg.APIKey != "" {
 		t.Fatalf("got %+v, %v", cfg, err)
 	}
 }
@@ -678,16 +677,16 @@ func TestOpen(t *testing.T) {
 }
 
 func TestRights(t *testing.T) {
-	owner, peers, protected := New("", two, config.Config{}).Rights()
-	if !slices.Equal(owner, []string{config.AllTools}) || len(peers) != 0 || !slices.Equal(protected, config.DefaultProtected()) {
-		t.Fatalf("a new node: %v %v %v", owner, peers, protected)
+	owner, protected := New("", two, config.Config{}).Rights()
+	if !slices.Equal(owner, []string{config.AllTools}) || !slices.Equal(protected, config.DefaultProtected()) {
+		t.Fatalf("a new node: %v %v", owner, protected)
 	}
 	// A node from before there were tools for files keeps its lists and
 	// gets what is protected; the configuration it has is left as it is.
-	old := &config.Tools{H2A: config.Named("read"), A2A: config.Named("list_peers")}
-	owner, peers, protected = New("", two, config.Config{Tools: old}).Rights()
-	if !slices.Equal(owner, []string{"read"}) || !slices.Equal(peers, []string{"list_peers"}) || !slices.Equal(protected, config.DefaultProtected()) {
-		t.Fatalf("a node from before: %v %v %v", owner, peers, protected)
+	old := &config.Tools{H2A: config.Named("read")}
+	owner, protected = New("", two, config.Config{Tools: old}).Rights()
+	if !slices.Equal(owner, []string{"read"}) || !slices.Equal(protected, config.DefaultProtected()) {
+		t.Fatalf("a node from before: %v %v", owner, protected)
 	}
 	if old.Protected != nil {
 		t.Fatal("the tools of the node were changed")
@@ -717,67 +716,6 @@ func TestHostname(t *testing.T) {
 	}
 }
 
-// The owner picks an access and a model for peers, beside what the node
-// answers the owner with, and takes the choice back.
-func TestPickForPeers(t *testing.T) {
-	s := session(t)
-	one := signedIn(t, s, "one", "good-1", "one-large")
-	two := signedIn(t, s, "two", "good-2", "two-large")
-	if err := s.PickForPeers(one.ID, " one-small "); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _ := s.home.Config()
-	if cfg.PeerAccess != one.ID || cfg.PeerModel != "one-small" || cfg.Access != two.ID || cfg.Model != "two-large" {
-		t.Fatalf("picked %+v", cfg)
-	}
-	if err := s.PickForPeers(one.ID, " "); !errors.Is(err, ErrNoModel) {
-		t.Fatalf("no model: %v", err)
-	}
-	if err := s.PickForPeers("none", "m"); !errors.Is(err, credentials.ErrGone) {
-		t.Fatalf("no access: %v", err)
-	}
-	if cfg, _ := s.home.Config(); cfg.PeerAccess != one.ID || cfg.PeerModel != "one-small" {
-		t.Fatalf("a choice that failed changed %+v", cfg)
-	}
-	// Taken back, whatever model is named along.
-	if err := s.PickForPeers("", "one-small"); err != nil {
-		t.Fatal(err)
-	}
-	if cfg, _ := s.home.Config(); cfg.PeerAccess != "" || cfg.PeerModel != "" || cfg.Access != two.ID || cfg.Model != "two-large" {
-		t.Fatalf("taken back: %+v", cfg)
-	}
-	fresh := session(t)
-	a, _ := fresh.book.Store.Put(credentials.Access{Provider: "one"})
-	if err := fresh.PickForPeers(a.ID, "one-small"); !errors.Is(err, config.ErrIncomplete) {
-		t.Fatalf("not set up: %v", err)
-	}
-}
-
-// Peers that were answered through an access that is removed are answered
-// like the owner again; those of another access stay as they are.
-func TestRemoveTakesBackTheChoiceForPeers(t *testing.T) {
-	ctx := context.Background()
-	s := session(t)
-	one := signedIn(t, s, "one", "good-1", "one-large")
-	two := signedIn(t, s, "two", "good-2", "two-large")
-	three := signedIn(t, s, "one", "good-1", "one-large")
-	if err := s.PickForPeers(two.ID, "two-small"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Remove(ctx, one.ID); err != nil {
-		t.Fatal(err)
-	}
-	if cfg, _ := s.home.Config(); cfg.PeerAccess != two.ID || cfg.PeerModel != "two-small" || cfg.Access != three.ID {
-		t.Fatalf("another access was removed: %+v", cfg)
-	}
-	if note, err := s.Remove(ctx, two.ID); err != nil || note != "" {
-		t.Fatalf("Remove = %q, %v", note, err)
-	}
-	if cfg, _ := s.home.Config(); cfg.PeerAccess != "" || cfg.PeerModel != "" || cfg.Access != three.ID || cfg.Model != "one-large" {
-		t.Fatalf("the access of the peers was removed: %+v", cfg)
-	}
-}
-
 // The choices of the scopes that were answered through an access that is
 // removed are taken back, in the configuration the setup goes on from too:
 // the wizard saves that one after the removal.
@@ -786,7 +724,10 @@ func TestRemoveTakesBackTheChoicesForScopes(t *testing.T) {
 	s := session(t)
 	one := signedIn(t, s, "one", "good-1", "one-large")
 	two := signedIn(t, s, "two", "good-2", "two-large")
-	for _, pick := range []func(string, string) error{s.PickForPeers, s.PickForSessions, s.PickForThread} {
+	for _, pick := range []func(string, string) error{s.PickForSessions, s.PickForThread} {
+		if err := pick("unknown-access", "one-small"); err == nil {
+			t.Fatal("picking an unknown access should fail")
+		}
 		if err := pick(one.ID, "one-small"); err != nil {
 			t.Fatal(err)
 		}
@@ -800,10 +741,10 @@ func TestRemoveTakesBackTheChoicesForScopes(t *testing.T) {
 	if _, err := s.Remove(ctx, one.ID); err != nil {
 		t.Fatal(err)
 	}
-	if s.cfg.PeerAccess != "" || s.cfg.SessionAccess != "" || s.cfg.ThreadAccess != "" {
+	if s.cfg.SessionAccess != "" || s.cfg.ThreadAccess != "" {
 		t.Fatalf("the choices stay in the setup: %+v", s.cfg)
 	}
-	if cfg, _ = s.home.Config(); cfg.PeerAccess != "" || cfg.SessionAccess != "" || cfg.ThreadAccess != "" {
+	if cfg, _ = s.home.Config(); cfg.SessionAccess != "" || cfg.ThreadAccess != "" {
 		t.Fatalf("the choices stay in the configuration: %+v", cfg)
 	}
 	// What the wizard saves after the removal does not write them back.
@@ -811,7 +752,7 @@ func TestRemoveTakesBackTheChoicesForScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ = s.home.Config()
-	if cfg.PeerAccess != "" || cfg.PeerModel != "" || cfg.SessionAccess != "" || cfg.SessionModel != "" ||
+	if cfg.SessionAccess != "" || cfg.SessionModel != "" ||
 		cfg.ThreadAccess != "" || cfg.ThreadModel != "" {
 		t.Fatalf("the removed access is saved again: %+v", cfg)
 	}

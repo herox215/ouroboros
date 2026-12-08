@@ -483,7 +483,6 @@ export function demoOptions(): OptionsBridge {
       { scope: 'owner', access: 'claude-1', model: 'sonnet' },
       { scope: 'sessions', access: 'claude-1', model: 'sonnet' },
       { scope: 'thread', access: 'openai-1', model: 'gpt-5', own: true },
-      { scope: 'peers', access: 'claude-1', model: 'sonnet' },
     ],
     fallbacks: [{ access: 'openai-1', model: 'gpt-5-mini' }],
     effort: 'medium',

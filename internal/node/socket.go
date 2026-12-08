@@ -20,7 +20,7 @@ func listenLocal(path string) (*net.UnixListener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	ln, err := listenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
@@ -50,5 +50,8 @@ func private(dir string) error {
 // owner returns the user who owns the file of info.
 func owner(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Uid) }
 
-// chmod changes the mode of a file; tests replace it to get in the way.
-var chmod = os.Chmod
+// chmod and listenUnix are replaced in tests to simulate filesystem/socket errors.
+var (
+	chmod      = os.Chmod
+	listenUnix = net.ListenUnix
+)

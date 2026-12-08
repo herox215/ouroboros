@@ -1,11 +1,9 @@
 package main
 
 import (
-	"crypto/tls"
+	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +16,9 @@ import (
 	"time"
 	"unsafe"
 
+	"ouroboros/internal/home"
 	"ouroboros/internal/openai/openaitest"
+	"ouroboros/internal/session"
 	"ouroboros/plugin"
 )
 
@@ -41,8 +41,6 @@ func TestEndToEnd(t *testing.T) {
 
 	env := append(os.Environ(),
 		"OURO_HOME="+filepath.Join(dir, "home"),
-		"OURO_PORT=0",
-		fmt.Sprintf("OURO_DISCO_PORT=%d", freeUDPPort(t)),
 		"OPENAI_BASE_URL="+openaitest.NewServer(t),
 		"OPENAI_API_KEY=",
 		"GOCOVERDIR="+coverDir,
@@ -79,9 +77,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 	expect(ouro("", "status"), "● running", "id="+id[1], "name=e2e-node")
 	expect(ouro("", "status", "--check"), "● running", "id="+id[1], "name=e2e-node")
-	expect(ouro("", "list"), id[1], "e2e-node", "gpt-4o-mini")
-	expect(ouro("", "ask", "e2e-node", "test"), "[gpt-4o-mini] turns=1 last=test")
-	expect(ouro("", "chat", "hello"), "[gpt-4o-mini] turns=1 last=hello")
+	reply, err := plugin.Await(context.Background(), session.NewClient(home.Dir(filepath.Join(dir, "home"))), "e2e", "hello")
+	if err != nil {
+		t.Fatalf("session over ouro.sock: %v", err)
+	}
+	expect(reply, "[gpt-4o-mini] turns=1 last=hello")
 	expect(ouro("", "start"), "already running")
 	expect(ouro("", "stop"), "stopped")
 	expect(ouro("", "status"), "not running")
@@ -107,17 +107,6 @@ func TestEndToEnd(t *testing.T) {
 	if _, err := fmt.Sscan(string(record), &pid, &port); err != nil || pid <= 1 {
 		t.Fatalf("PID file %q: %v", record, err)
 	}
-	// What "ask" got its answer over is TLS 1.3; the node speaks nothing else.
-	conn, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port), &tls.Config{InsecureSkipVerify: true})
-	if err != nil || conn.ConnectionState().Version != tls.VersionTLS13 {
-		t.Fatalf("the node should speak TLS 1.3: %v", err)
-	}
-	conn.Close()
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/.well-known/agent-card.json", port))
-	if err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("plain HTTP should be refused: %v, %v", resp, err)
-	}
-	resp.Body.Close()
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
@@ -150,18 +139,21 @@ func TestEndToEnd(t *testing.T) {
 	expect(ouro("", "stop"), "stopped")
 
 	log, _ := os.ReadFile(filepath.Join(dir, "home", "ouro.log"))
-	expect(string(log), "listening on", "POST /", "stopped")
+	expect(string(log), "listening on", "message from the owner", "stopped")
 
 	// What fails says why and exits with 1: a command, and the environment.
-	for want, c := range map[string]struct{ env, arg string }{
-		"✗ unknown command":                   {"OURO_PORT=0", "fly"},
-		`✗ OURO_PORT: "http" is not a number`: {"OURO_PORT=http", "status"},
+	for want, c := range map[string]struct {
+		extra []string
+		arg   string
+	}{
+		"✗ unknown command": {nil, "fly"},
+		"$HOME":             {[]string{"OURO_HOME=", "XDG_CONFIG_HOME=", "HOME="}, "status"},
 	} {
 		cmd := exec.Command(bin, c.arg)
-		cmd.Env = append(slices.Clone(env), c.env)
+		cmd.Env = append(slices.Clone(env), c.extra...)
 		out, err := cmd.CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
-			t.Fatalf("ouro %s with %s should exit with 1, got %v", c.arg, c.env, err)
+			t.Fatalf("ouro %s with %v should exit with 1, got %v", c.arg, c.extra, err)
 		}
 		expect(string(out), want)
 	}
@@ -317,15 +309,6 @@ func ioctl(f *os.File, request uintptr, arg unsafe.Pointer) error {
 		return errno
 	}
 	return nil
-}
-
-func freeUDPPort(t *testing.T) int {
-	conn, err := net.ListenUDP("udp4", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	return conn.LocalAddr().(*net.UDPAddr).Port
 }
 
 // The front end that asks to be started anew is: the binary it names runs

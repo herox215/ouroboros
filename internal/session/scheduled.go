@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agents"
 	"ouroboros/internal/history"
 )
@@ -88,7 +87,7 @@ func (s *Service) generated(ctx context.Context, se *session, text, input, direc
 	if err != nil {
 		return "", nil, err
 	}
-	id = a2a.NewID()
+	id = NewID()
 	directory, wt, wtNote, err := s.isolateWorktree(ctx, id, directory)
 	if err != nil {
 		return "", nil, err

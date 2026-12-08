@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/home"
@@ -127,10 +126,6 @@ func TestAvatarToolRefusesUnauthorizedAndProtectedFiles(t *testing.T) {
 		t.Fatal("tool must be owner-only")
 	}
 	args := json.RawMessage(`{"path":"private.png"}`)
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
-	if _, err := tool.Run(peer, args); err == nil || !strings.Contains(err.Error(), "owner-only") {
-		t.Fatalf("peer: %v", err)
-	}
 	if _, err := tool.Run(context.Background(), args); err == nil || !strings.Contains(err.Error(), "protected") {
 		t.Fatalf("protected: %v", err)
 	}

@@ -1,4 +1,4 @@
-// Command ouro runs and talks to Ouroboros A2A nodes.
+// Command ouro runs the local Ouroboros node and front ends.
 package main
 
 import (

@@ -19,7 +19,6 @@ import (
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/modelsdev"
 	"ouroboros/internal/safefile"
@@ -214,7 +213,7 @@ func (s *Session) Remove(ctx context.Context, id string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if p != s.home && (c.Access == id || c.PeerAccess == id || c.SessionAccess == id || c.ThreadAccess == id) {
+		if p != s.home && (c.Access == id || c.SessionAccess == id || c.ThreadAccess == id) {
 			return "", fmt.Errorf("%s is in use by the profile %s: give it another access first", saved[at].Label(), c.Name)
 		}
 	}
@@ -241,9 +240,6 @@ func (s *Session) Remove(ctx context.Context, id string) (string, error) {
 			}
 			c.Access, c.Model = next.ID, model
 		}
-		if c.PeerAccess == id { // peers are answered like the owner again
-			c.PeerAccess, c.PeerModel = "", ""
-		}
 		if c.SessionAccess == id { // sessions are answered like the owner again
 			c.SessionAccess, c.SessionModel = "", ""
 		}
@@ -262,9 +258,6 @@ func (s *Session) Remove(ctx context.Context, id string) (string, error) {
 	}
 	// The setup goes on from the configuration it read, and Save writes it
 	// after a removal: no scope answers through the access any more.
-	if s.cfg.PeerAccess == id {
-		s.cfg.PeerAccess, s.cfg.PeerModel = "", ""
-	}
 	if s.cfg.SessionAccess == id {
 		s.cfg.SessionAccess, s.cfg.SessionModel = "", ""
 	}
@@ -278,18 +271,15 @@ func (s *Session) Remove(ctx context.Context, id string) (string, error) {
 }
 
 // Rights are what the agent may do once the setup is saved: the names of the
-// tools for the owner and for peers (config.AllTools for every tool), and the
-// paths no tool for files touches.
-func (s *Session) Rights() (owner, peers, protected []string) {
+// tools for the owner (config.AllTools for every tool), and the paths no tool
+// for files touches.
+func (s *Session) Rights() (owner, protected []string) {
 	tools := withTools(s.cfg).Tools
-	names := func(entries []config.Entry) []string {
-		list := make([]string, len(entries))
-		for i, e := range entries {
-			list[i] = e.Tool
-		}
-		return list
+	names := make([]string, len(tools.H2A))
+	for i, e := range tools.H2A {
+		names[i] = e.Tool
 	}
-	return names(tools.H2A), names(tools.A2A), *tools.Protected
+	return names, *tools.Protected
 }
 
 // Save saves the access that Login, Again or Use accepted, as the one the
@@ -312,9 +302,8 @@ func (s *Session) Save(model, name string) error {
 	cfg := withTools(s.cfg)
 	cfg.Access, cfg.Model, cfg.Name = s.chosen.ID, model, strings.TrimSpace(name)
 	cfg.BaseURL, cfg.APIKey = "", "" // of a configuration from before there were accesses
-	// The key makes the node who it is: its ID is the fingerprint of the key.
-	if cfg.PrivateKey == "" {
-		cfg.PrivateKey = identity.Generate().Private()
+	if cfg.NodeID == "" {
+		cfg.NodeID = config.NewID()
 	}
 	if err := s.home.SaveConfig(cfg); err != nil {
 		return err
@@ -476,23 +465,14 @@ func (s *Session) Pick(id, model string) (switched bool, err error) {
 			return config.ErrIncomplete
 		}
 		*c = withTools(*c)
-		if c.PrivateKey == "" {
-			c.PrivateKey = identity.Generate().Private()
+		if c.NodeID == "" {
+			c.NodeID = config.NewID()
 		}
 		switched = c.Access != "" && c.Access != id
 		c.Access, c.Model = id, model
 		return nil
 	})
 	return switched && err == nil, err
-}
-
-// PickForPeers makes model of the access id what the agent answers peers
-// with, whatever it answers the owner with, from the next message of a peer
-// on. With the id "" peers are answered with what the owner is again.
-func (s *Session) PickForPeers(id, model string) error {
-	return s.pickForScope(id, model, func(c *config.Config) (*string, *string) {
-		return &c.PeerAccess, &c.PeerModel
-	})
 }
 
 // PickForSessions makes model of the access id what the agent answers the

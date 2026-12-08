@@ -27,7 +27,7 @@ func TestSessionsRunAsTheirAgent(t *testing.T) {
 		return "done", nil
 	}}
 	s := service(t, a)
-	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(history.Open(dir), func(string, ...any) {})
 
 	archived, result, err := s.RunScheduled(t.Context(), "Archive memories", "tidy", "", agents.Archivist, false)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestSessionsRunAsTheirAgent(t *testing.T) {
 	// they were.
 	next := New(a)
 	t.Cleanup(next.Close)
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	list, err = next.List(t.Context())
 	if err != nil || len(list) != len(want) {
 		t.Fatalf("the archived list: %+v, %v", list, err)

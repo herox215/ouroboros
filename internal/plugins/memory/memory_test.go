@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	store "ouroboros/internal/memory"
 	"ouroboros/internal/openai"
@@ -141,23 +140,13 @@ func TestToolsRefuseWhatTheyCannotDo(t *testing.T) {
 	}
 }
 
-func TestPeerAndMissingConversationRejected(t *testing.T) {
+func TestMissingConversationRejected(t *testing.T) {
 	for _, tool := range tools(nil) {
 		if !tool.OwnerOnly || !json.Valid([]byte(tool.Schema)) || !strings.Contains(tool.Description, "when in doubt") {
 			t.Fatalf("bad metadata: %+v", tool)
 		}
-		for _, ctx := range []context.Context{context.Background(), a2a.WithOrigin(context.Background(), a2a.Origin{}), a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})} {
-			if _, err := tool.Run(ctx, json.RawMessage(`{}`)); err == nil {
-				t.Fatalf("unauthorized %s", tool.Name)
-			}
-		}
-		// Calling the handler within an actual peer conversation must also fail,
-		// independently of the agent's OwnerOnly advertisement/filtering.
-		probe := agent.NewTool("probe", "", nil, func(ctx context.Context, _ struct{}) (string, error) { return tool.Run(ctx, json.RawMessage(`{}`)) })
-		bot := agent.New(model{"probe", "{}"}, "m", "", probe)
-		out, err := bot.Respond(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), "peer-session", "hi")
-		if err != nil || !strings.Contains(out, "owner-only") {
-			t.Fatalf("peer handler %s: %s %v", tool.Name, out, err)
+		if _, err := tool.Run(context.Background(), json.RawMessage(`{}`)); err == nil {
+			t.Fatalf("unauthorized %s", tool.Name)
 		}
 	}
 }

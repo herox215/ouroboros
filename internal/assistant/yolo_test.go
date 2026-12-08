@@ -46,7 +46,7 @@ func TestYoloKeepsQuestions(t *testing.T) {
 	// With a node, the agent also has the tools of the configuration, of
 	// which one waits for the owner to allow a change.
 	b := Builder{LLM: overHTTP, Tools: func() []agent.Tool {
-		return PeerTools(nil, func() string { return "" })
+		return nil
 	}}.WithConfig(func() (config.Config, error) { return cfg, nil }, nil)
 	names := func(bot *agent.Agent) []string {
 		_, specs := bot.Prompt()
@@ -90,7 +90,7 @@ func TestYoloRebuildsTheAgent(t *testing.T) {
 	cfg := config.Config{Access: openaitest.Key, Model: "gpt-4o", Name: "me", Tools: &config.Tools{H2A: config.Named(config.AllTools)}}
 	yolo := false
 	b := Builder{LLM: overHTTP, Tools: func() []agent.Tool {
-		return PeerTools(nil, func() string { return "" })
+		return nil
 	}}.WithConfig(func() (config.Config, error) { return cfg, nil }, nil)
 	a := New(func() (config.Config, error) { return cfg, nil }, b, func(string, ...any) {}).WithYolo(func() bool { return yolo })
 

@@ -29,7 +29,7 @@ func TestThreadShowsAPictureAndKeepsIt(t *testing.T) {
 	}}
 	dir := t.TempDir()
 	s = service(t, a)
-	s.Archive(history.Open(dir), t.Logf, func(string) string { return "" })
+	s.Archive(history.Open(dir), t.Logf)
 	ctx := context.Background()
 	_, live, err := s.Watch(ctx, ThreadID)
 	if err != nil {
@@ -82,7 +82,7 @@ func TestPictureOfWorkThatWorksForTheThreadIsShownThere(t *testing.T) {
 	}}
 	dir := t.TempDir()
 	s = service(t, a)
-	s.Archive(history.Open(dir), t.Logf, func(string) string { return "" })
+	s.Archive(history.Open(dir), t.Logf)
 	ctx := context.Background()
 	_, thread, err := s.Watch(ctx, ThreadID)
 	if err != nil {

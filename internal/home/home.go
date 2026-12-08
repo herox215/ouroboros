@@ -1,6 +1,5 @@
 // Package home is the directory a node keeps its state in: its configuration,
-// its identity, its contacts, the proposals of its agent, the answers that
-// failed and the files of its background process.
+// the proposals of its agent and the files of its background process.
 //
 // Every file of a node is named here and nowhere else. To keep more state,
 // add a method to Dir that returns its path or opens it.
@@ -19,11 +18,8 @@ import (
 
 	"ouroboros/internal/agents"
 	"ouroboros/internal/config"
-	"ouroboros/internal/contacts"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/daemon"
-	"ouroboros/internal/diagnosis"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 	"ouroboros/internal/proposal"
 	"ouroboros/internal/safefile"
@@ -115,13 +111,12 @@ func (d Dir) Catalog() string { return d.Root().path("catalog.json") }
 // own for all of them.
 func (d Dir) Appearance() string { return d.Root().path("appearance") }
 
-// SaveConfig writes the configuration. The identity of the node is not given
-// up by it: a configuration without a key, read before the key was generated,
-// keeps the one that was persisted since.
+// SaveConfig writes the configuration. The ID of the node is not given up by
+// it: a configuration without an ID keeps the one that was persisted since.
 func (d Dir) SaveConfig(c config.Config) error {
 	return config.Update(string(d), func(cur *config.Config) error {
-		if c.PrivateKey == "" {
-			c.PrivateKey = cur.PrivateKey
+		if c.NodeID == "" {
+			c.NodeID = cur.NodeID
 		}
 		*cur = c
 		return nil
@@ -150,7 +145,7 @@ func (d Dir) Secrets() []string {
 			}
 			continue
 		case p == root:
-			files = append(files, p.path("contacts.json"), p.path("proposals.json"), p.path("failures.json"), p.History(), p.Browser(), p.Gateways())
+			files = append(files, p.path("proposals.json"), p.History(), p.Browser(), p.Gateways())
 		default:
 			files = append(files, string(p))
 		}
@@ -160,9 +155,6 @@ func (d Dir) Secrets() []string {
 	}
 	return files
 }
-
-// Contacts opens the contact list of the node.
-func (d Dir) Contacts() *contacts.Store { return contacts.Open(d.path("contacts.json")) }
 
 // Proposals opens the list of the changes of the configuration the agent of
 // the owner proposed, which wait for the owner to decide.
@@ -196,9 +188,6 @@ func (d Dir) Agents() *agents.Store { return agents.Open(d.path("agents.json")) 
 // Skills is the directory of the skills the owner wrote for the agents of
 // the node, one directory per skill. The profiles share it.
 func (d Dir) Skills() string { return d.Root().path("skills") }
-
-// Failures opens the list of the answers to peers that failed.
-func (d Dir) Failures() *diagnosis.Store { return diagnosis.Open(d.path("failures.json")) }
 
 // Debug reports whether the node is in debug mode: then the log tells much
 // more of every call of the LLM, see SetDebug. The mode is a file, so that
@@ -399,26 +388,33 @@ func (d Dir) rotate() {
 	}
 }
 
-// Identity returns the signing identity of the node, generating and
-// persisting one on first use. Processes that ask at the same time get the
-// same one: the first generates it under the lock on the configuration, the
-// others find it there.
-func (d Dir) Identity() (*identity.Identity, error) {
+// ID returns the stable 12-hex-digit ID of the node or profile, generating and
+// persisting one on first use. Processes that ask at the same time get the same
+// one: the first writes it under the lock on the configuration, the others find
+// it there.
+func (d Dir) ID() (string, error) {
 	cfg, err := d.Config()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if cfg.PrivateKey == "" {
+	if cfg.NodeID == "" {
 		err = config.Update(string(d), func(c *config.Config) error {
-			if c.PrivateKey == "" {
-				c.PrivateKey = identity.Generate().Private()
+			if c.NodeID == "" {
+				if d != d.Root() {
+					c.NodeID = filepath.Base(string(d))
+				} else {
+					c.NodeID = config.NewID()
+				}
 			}
 			cfg = *c
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 	}
-	return identity.FromPrivate(cfg.PrivateKey)
+	if !config.ValidID(cfg.NodeID) {
+		return "", fmt.Errorf("invalid node id %q", cfg.NodeID)
+	}
+	return cfg.NodeID, nil
 }

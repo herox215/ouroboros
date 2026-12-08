@@ -7,20 +7,14 @@ import (
 	"fmt"
 	"slices"
 	"time"
-
-	"ouroboros/internal/history"
 )
 
 // ServiceInfo is a service a tool keeps running past the answers, like a
 // server, see API.Services.
 type ServiceInfo struct {
 	// ID names it for StopService; Name is what the agent knows it by.
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	// PeerKey is the public key of the peer it runs for, "" for one of the
-	// owner; Peer is its name, as Services tells it.
-	PeerKey string    `json:"peer_key,omitempty"`
-	Peer    string    `json:"peer,omitempty"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
 	Command string    `json:"command"`         // its first line
 	Port    int       `json:"port,omitempty"`  // it listens on, if it was told
 	Since   time.Time `json:"since"`           // it started
@@ -57,24 +51,12 @@ func (s *Service) sources() []Services {
 	return all() // the tools are asked without s.mu
 }
 
-// Services are the services that run past the answers, the oldest first,
-// those of peers with their names.
+// Services are the services that run past the answers, the oldest first.
 func (s *Service) Services(context.Context) ([]ServiceInfo, error) {
 	var list []ServiceInfo
 	for _, source := range s.sources() {
 		list = append(list, source.List()...)
 	}
-	s.mu.Lock()
-	for i, sv := range list {
-		if sv.PeerKey != "" {
-			party := history.Party(sv.PeerKey)
-			list[i].Peer = party
-			if s.archive != nil {
-				list[i].Peer = cmp.Or(s.archive.peer(party), party)
-			}
-		}
-	}
-	s.mu.Unlock()
 	slices.SortFunc(list, func(a, b ServiceInfo) int { return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.ID, b.ID)) })
 	return list, nil
 }

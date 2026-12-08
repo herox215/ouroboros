@@ -34,9 +34,6 @@ func avatarTool(s store, files *guard.Guard) plugin.Tool {
 		"Set the configured Matrix account's public profile picture from a chat image attachment or a local PNG, JPEG or GIF file (at most 5 MiB, 4096 pixels per side and 4 megapixels overall). Uploads the image, changes the account avatar and reads it back to verify. The image becomes public on the homeserver, not end-to-end encrypted. Use only when the owner requests it; does not change a room avatar or another user's profile.",
 		[]plugin.Param{{Name: "path", Description: "The local image file; relative paths use the current project or workspace. Omit to use a chat attachment.", Optional: true}},
 		func(ctx context.Context, args avatarArgs) (string, error) {
-			if _, peer := plugin.OriginFrom(ctx); peer {
-				return "", errors.New("the Matrix profile changes are owner-only")
-			}
 			if args.Path != "" && args.Attachment != 0 {
 				return "", errors.New("choose a path or an attachment, not both")
 			}

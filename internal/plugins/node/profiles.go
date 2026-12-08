@@ -26,11 +26,11 @@ func (c *nodeCommands) profile(_ context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			id, err := p.Identity() // a node from before nodes had keys gets one
+			id, err := p.ID()
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(c.term.Out, "%s  %s  model=%s\n", id.ID(), cfg.Name, cfg.Model)
+			fmt.Fprintf(c.term.Out, "%s  %s  model=%s\n", id, cfg.Name, cfg.Model)
 		}
 		return nil
 	case args[0] == "add" && len(args) == 2:

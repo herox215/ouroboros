@@ -43,7 +43,7 @@ ENV OURO_HOME=/data \
 	TZ=UTC
 
 VOLUME ["/data", "/workspaces"]
-EXPOSE 41340 41337
+EXPOSE 41340
 
 USER ouro
 WORKDIR /workspaces

@@ -98,7 +98,7 @@ const usageColumn = 19
 // usage lists the commands.
 func (d *Dispatcher) usage() error {
 	var b strings.Builder
-	b.WriteString("ouro – tiny A2A agent node for any OpenAI-compatible LLM API\n\n")
+	b.WriteString("ouro – local agent runtime for any OpenAI-compatible LLM API\n\n")
 	// A synopsis too long for its column puts its help on a line of its own,
 	// below it in the column of the others.
 	line := func(synopsis, help string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -392,6 +393,29 @@ func TestAskingWithoutItsLLM(t *testing.T) {
 	if len(said) != 0 {
 		t.Errorf("said %q", said)
 	}
+}
+
+// steps is a test LLM that calls the tool returned by step on each turn, and
+// answers with "done: <last>" once step returns no tool.
+type steps struct {
+	step    func(n int, last string) (tool string, args any)
+	n       int
+	results []string
+}
+
+func (l *steps) Complete(_ context.Context, _ string, msgs []openai.Message, _ []openai.Tool) (openai.Message, error) {
+	last := ""
+	if m := msgs[len(msgs)-1]; m.Role == "tool" {
+		last = m.Content
+		l.results = append(l.results, last)
+	}
+	tool, args := l.step(l.n, last)
+	l.n++
+	if tool == "" {
+		return openai.Message{Content: "done: " + last}, nil
+	}
+	raw, _ := json.Marshal(args)
+	return openai.Message{ToolCalls: []openai.ToolCall{{ID: fmt.Sprint("c", l.n), Type: "function", Function: openai.FunctionCall{Name: tool, Arguments: string(raw)}}}}, nil
 }
 
 // The LLM that asks the owner is shown the end of the conversation: what the

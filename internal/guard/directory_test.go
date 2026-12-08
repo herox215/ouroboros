@@ -24,9 +24,4 @@ func TestProjectDirectoryIsOnlyAPathBase(t *testing.T) {
 	if _, err := w.check(a, Read, "../.ssh/id_ed25519"); err == nil || !strings.Contains(err.Error(), "protected") {
 		t.Fatalf("protected: %v", err)
 	}
-	a.Peer = true
-	a.Allow = &[]string{"/"}
-	if _, err := w.check(a, Read, "hello.txt"); err == nil {
-		t.Fatal("peer got relative paths")
-	}
 }

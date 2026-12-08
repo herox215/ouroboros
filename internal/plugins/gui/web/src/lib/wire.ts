@@ -415,8 +415,8 @@ export interface ProviderList {
 }
 
 /** The scopes of the node: the owner, which the others follow until they have
- * a model of their own, the thread, the sessions and peers. */
-export type Scope = 'owner' | 'thread' | 'sessions' | 'peers';
+ * a model of their own, the thread and the sessions. */
+export type Scope = 'owner' | 'thread' | 'sessions';
 
 /** What one scope answers with, see ScopeLLM: own says that the owner chose it
  * for the scope; else it is what the owner is answered with. */

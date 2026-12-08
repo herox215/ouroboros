@@ -172,42 +172,34 @@ func names(skills []skill) string {
 }
 
 // run is what runs the tool that may load the skills allow, nil for every
-// skill for the owner and none for a peer.
+// skill.
 func (l library) run(allow *[]string) plugin.RunFunc {
 	return func(ctx context.Context, raw json.RawMessage) (string, error) {
 		var args loadArgs
 		if err := plugin.Decode(Tool, raw, &args); err != nil {
 			return "", err
 		}
-		_, peer := plugin.OriginFrom(ctx)
-		party := "the owner"
-		if peer {
-			party = "a peer"
-		}
-		text, err := l.load(args, allow, peer)
+		text, err := l.load(args, allow)
 		if err != nil {
-			l.log("tool %s for %s: %s, failed: %v", Tool, party, args.Name, err)
+			l.log("tool %s: %s, failed: %v", Tool, args.Name, err)
 			return "", err
 		}
-		l.log("tool %s for %s: %s %s", Tool, party, args.Name, args.File)
+		l.log("tool %s: %s %s", Tool, args.Name, args.File)
 		return text, nil
 	}
 }
 
 // load returns the instructions of the skill args names, or the file of it
 // args names.
-func (l library) load(args loadArgs, allow *[]string, peer bool) (string, error) {
+func (l library) load(args loadArgs, allow *[]string) (string, error) {
 	if args.Name == "" {
 		return "", errors.New(`skill needs "name", the name of the skill to load`)
 	}
 	if !validName.MatchString(args.Name) {
 		return "", fmt.Errorf("there is no skill %q", args.Name)
 	}
-	switch {
-	case allow != nil && !slices.Contains(*allow, args.Name):
+	if allow != nil && !slices.Contains(*allow, args.Name) {
 		return "", fmt.Errorf("the skill %s is not allowed here", args.Name)
-	case allow == nil && peer:
-		return "", errors.New("a peer gets only the skills the owner allows by name")
 	}
 	root := filepath.Join(l.dir, args.Name)
 	if args.File == "" {

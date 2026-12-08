@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/config"
 	"ouroboros/internal/daemon"
 	"ouroboros/internal/home"
@@ -44,17 +43,12 @@ type Status struct {
 	// the name the owner gave it, or what its service is commonly called,
 	// like "iGate" or "localhost". An unconfigured node has none.
 	Provider string
-	// PeerAccess and PeerModel are the access, by its ID, and the model the
-	// agent answers peers with, if the owner chose others for them than
-	// for themselves; "" otherwise.
-	PeerAccess, PeerModel string
 	// SessionAccess and SessionModel are the access and the model the agent
 	// answers the sessions with, and ThreadAccess and ThreadModel those it
 	// answers the thread with, if the owner chose others than their own;
 	// "" otherwise.
 	SessionAccess, SessionModel string
 	ThreadAccess, ThreadModel   string
-	Port                        int // A2A port while running
 	// Debug says that the node is in debug mode, see home.Dir.Debug.
 	Debug bool
 	// Yolo says that the node is in yolo mode, see home.Dir.Yolo: its agent
@@ -79,17 +73,14 @@ func (l Local) Status() (Status, error) {
 	if access, err := l.Home.Credentials().Get(cfg.Access); err == nil {
 		s.Provider = access.Label()
 	}
-	if access, model, own := cfg.PeerLLM(); own {
-		s.PeerAccess, s.PeerModel = access, model
-	}
 	if access, model, own := cfg.SessionLLM(); own {
 		s.SessionAccess, s.SessionModel = access, model
 	}
 	if access, model, own := cfg.ThreadLLM(); own {
 		s.ThreadAccess, s.ThreadModel = access, model
 	}
-	if p, ok := l.Running(); ok {
-		s.Running, s.Port = true, p.Port
+	if _, ok := l.Running(); ok {
+		s.Running = true
 	}
 	return s, nil
 }
@@ -119,21 +110,6 @@ func (l Local) Start() (daemon.Process, error) {
 
 // Stop stops the node and reports whether it was running.
 func (l Local) Stop() (bool, error) { return l.Home.Service().Stop() }
-
-// Client returns the client that signs requests as this node. While the node
-// is running, peers learn its port from it and can call back.
-func (l Local) Client() (*a2a.Client, error) {
-	cfg, err := l.Home.Config()
-	if err != nil {
-		return nil, err
-	}
-	id, err := l.Home.Identity()
-	if err != nil {
-		return nil, err
-	}
-	p, _ := l.Running()
-	return &a2a.Client{Identity: id, Name: cfg.Name, Model: cfg.Model, Port: p.Port}, nil
-}
 
 // osExecutable finds the running binary; tests replace it to get in the way.
 var osExecutable = os.Executable

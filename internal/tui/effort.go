@@ -61,10 +61,6 @@ func (m *Model) openEffort() tea.Cmd {
 		m.setNotice("set up the node first: /setup", true)
 		return nil
 	}
-	if m.chat.peer != "" {
-		m.setNotice("the conversation of a peer is answered with the model's own effort", true)
-		return nil
-	}
 	s := &m.effort
 	s.choices, s.known = plugin.Efforts, false
 	if takes, known := m.backend.Efforts(); known {
@@ -167,7 +163,6 @@ func (s *effortScreen) view(m *Model) (string, []hit) {
 		mutedStyle.Render(s.about(m.status.Model)),
 		mutedStyle.Render("The less effort, the smaller the pictures the model is shown, unless it asks for more."),
 		mutedStyle.Render("Other sessions keep theirs; a new one starts with the last chosen."),
-		mutedStyle.Render("Peers are answered with the model's own effort."),
 	)
 	return m.dialog(lines), hits
 }

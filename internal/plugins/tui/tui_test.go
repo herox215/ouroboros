@@ -48,9 +48,9 @@ func backend(t *testing.T, s cli.Settings, extra ...plugin.Plugin) tui.Backend {
 	app, _ := clitest.NewApp(t, s, "", append(extra, spy(&ctx))...)
 	bot, _ := cli.Service[*plugin.Assistant](app)
 	sessions := session.New(bot)
-	sessions.Archive(history.Open(home.Dir(s.Home).History()), func(string, ...any) {}, func(string) string { return "beta" })
+	sessions.Archive(history.Open(home.Dir(s.Home).History()), func(string, ...any) {})
 	t.Cleanup(sessions.Close)
-	return tuiplugin.Backend(plugin.OwnerOf(home.Dir(s.Home), clitest.Network(t, s, app)), ctx, sessions)
+	return tuiplugin.Backend(plugin.OwnerOf(home.Dir(s.Home)), ctx, sessions)
 }
 
 // answer asks u text in the session id and returns what happened up to the
@@ -124,16 +124,20 @@ func TestShowEndsWithItsContext(t *testing.T) {
 }
 
 // Of a tool call the UI is told what the plugin of the tool wants shown: for
-// ask_peer, which peer the agent is waiting for.
+// history_search, that the agent is searching the history.
 func TestTUIBackendAsk(t *testing.T) {
-	alpha, _ := clitest.TwoNodes(t)
-	u := backend(t, alpha)
+	s := clitest.Settings(t)
+	if err := config.Save(s.Home, clitest.NodeConfig(s)); err != nil {
+		t.Fatal(err)
+	}
+	u := backend(t, s)
+	prompt := `!history_search {"query":"hello"}`
 	// The pieces of the answer the model writes come before it, and make it
 	// up; the rounds are told apart without them.
 	var events []tui.Event
 	var pieces strings.Builder
 	var calling []string
-	for _, e := range answer(t, u, "ctx", "@beta hello") {
+	for _, e := range answer(t, u, "ctx", prompt) {
 		switch e.Kind {
 		case plugin.SessionAnswering:
 			pieces.WriteString(e.Text)
@@ -144,8 +148,7 @@ func TestTUIBackendAsk(t *testing.T) {
 		}
 		events = append(events, e)
 	}
-	// While the model writes the call of ask_peer, the UI is told how much
-	// of it there is.
+	// While the model writes the tool call, the UI is told how much of it there is.
 	if len(calling) == 0 || !strings.HasSuffix(calling[0], " bytes") {
 		t.Fatalf("calling %q", calling)
 	}
@@ -158,17 +161,17 @@ func TestTUIBackendAsk(t *testing.T) {
 	for _, e := range events {
 		kinds = append(kinds, string(e.Kind))
 	}
-	// The round that asks beta is told of although the agent said nothing
+	// The round that calls the tool is told of although the agent said nothing
 	// along with it: that is how the UI tells the rounds apart.
-	if strings.Join(kinds, " ") != "message say step step answer" || events[0].Text != "@beta hello" || events[1].Text != "" {
+	if strings.Join(kinds, " ") != "message say step step answer" || events[0].Text != prompt || events[1].Text != "" {
 		t.Fatalf("events %+v", events)
 	}
-	// The direct call of beta is shown while waiting and when it ends.
-	if events[2].Text != "asking beta" || events[2].Done ||
-		!events[3].Done || !strings.HasPrefix(events[3].Text, "asking beta ✓ ") {
+	// The call is shown while waiting and when it ends.
+	if events[2].Text != "searching the history" || events[2].Done ||
+		!events[3].Done || !strings.HasPrefix(events[3].Text, "searching the history ✓ ") {
 		t.Fatalf("steps %+v", events[2:4])
 	}
-	if reply := events[4]; !strings.Contains(reply.Text, "not connected") || reply.Context == 0 {
+	if reply := events[4]; !strings.Contains(reply.Text, `contains "hello"`) || reply.Context == 0 {
 		t.Fatalf("answer %+v", reply)
 	}
 	if pieces.String() != events[4].Text {
@@ -178,23 +181,25 @@ func TestTUIBackendAsk(t *testing.T) {
 	// by message: the call of a tool with its arguments.
 	msgs, err := u.Contents(context.Background(), "ctx")
 	var roles []string
-	var peerTool bool
+	var foundTool bool
 	for _, m := range msgs {
 		if strings.HasPrefix(m.Role, "tool ") {
-			if m.Role == "tool ask_peer" && strings.Contains(m.Text, "\nparameters: {") {
-				peerTool = true
+			if m.Role == "tool history_search" && strings.Contains(m.Text, "\nparameters: {") {
+				foundTool = true
 			}
 			continue
 		}
 		roles = append(roles, m.Role)
 	}
-	if err != nil || !peerTool || strings.Join(roles, " ") != "system user assistant tool" ||
-		!slices.ContainsFunc(msgs, func(m tui.Message) bool { return m.Role == "assistant" && strings.HasPrefix(m.Text, "→ ask_peer {") }) {
+	if err != nil || !foundTool || strings.Join(roles, " ") != "system user assistant tool" ||
+		!slices.ContainsFunc(msgs, func(m tui.Message) bool {
+			return m.Role == "assistant" && strings.HasPrefix(m.Text, "→ history_search {")
+		}) {
 		t.Fatalf("contents %q, %v", msgs, err)
 	}
 	// The sessions are listed, and one is stopped as asked; there is
 	// nothing on its way to stop here.
-	if list, err := u.Sessions(context.Background()); err != nil || len(list) != 1 || list[0].ID != "ctx" || list[0].Title != "@beta hello" {
+	if list, err := u.Sessions(context.Background()); err != nil || len(list) != 1 || list[0].ID != "ctx" || list[0].Title != prompt {
 		t.Fatalf("sessions %+v, %v", list, err)
 	}
 	if err := u.Cancel(context.Background(), "ctx"); err != nil {
@@ -219,27 +224,6 @@ func TestTUIBackendAsk(t *testing.T) {
 	if err := u.Steer(context.Background(), "ctx", " "); !errors.Is(err, session.ErrEmpty) {
 		t.Fatalf("steer: %v", err)
 	}
-	// Looking up the peers is not worth a line in the chat: no plugin says
-	// what to show of it.
-	for _, e := range answer(t, u, "ctx", "@") {
-		if e.Kind == plugin.SessionStep && e.Text != "" {
-			t.Fatalf("events %+v", e)
-		}
-	}
-	// No peer talked with the agent yet; what is not a conversation of a
-	// peer is not read.
-	if list, err := u.Peers(context.Background()); err != nil || len(list) != 0 {
-		t.Fatalf("peers %+v, %v", list, err)
-	}
-	if _, err := u.Read(context.Background(), "ctx"); !errors.Is(err, session.ErrNoSession) {
-		t.Fatalf("read: %v", err)
-	}
-	history.Open(home.Dir(alpha.Home).History()).Append(history.Who{Session: "p", Peer: "key"},
-		[]openai.Message{{Role: "user", Content: "hello"}, {Role: "assistant", ToolCalls: []openai.ToolCall{{ID: "1", Function: openai.FunctionCall{Name: "history_search", Arguments: "{}"}}}}}, nil)
-	list, _ := u.Peers(context.Background())
-	if events, err := u.Read(context.Background(), list[0].ID); err != nil || len(events) != 3 || events[0].Text != "hello" || events[2].Text != "searching the history" {
-		t.Fatalf("read %+v, %v", events, err)
-	}
 	// No command runs in the background, so none is stopped.
 	if jobs, err := u.Jobs(context.Background()); err != nil || len(jobs) != 0 {
 		t.Fatalf("jobs %+v, %v", jobs, err)
@@ -259,12 +243,16 @@ func TestTUIBackendAsk(t *testing.T) {
 // A call whose plugin shows nothing of it stays unshown when it ends, though
 // the plugin has something to add to its line.
 func TestTUIBackendLeavesUnshownCallsUnshown(t *testing.T) {
-	alpha, _ := clitest.TwoNodes(t)
+	s := clitest.Settings(t)
+	if err := config.Save(s.Home, clitest.NodeConfig(s)); err != nil {
+		t.Fatal(err)
+	}
 	quiet := plugin.New("quiet", func(ctx *plugin.Context, _ struct{}) error {
-		plugin.Add(ctx, plugin.ToolView{Tool: "ask_peer", Show: func(json.RawMessage) string { return "" }, Detail: func(plugin.Step) string { return "ran" }})
+		plugin.Add(ctx, plugin.NewTool("ping", "Ping", nil, func(context.Context, struct{}) (string, error) { return "pong", nil }))
+		plugin.Add(ctx, plugin.ToolView{Tool: "ping", Show: func(json.RawMessage) string { return "" }, Detail: func(plugin.Step) string { return "ran" }})
 		return nil
 	})
-	for _, e := range answer(t, backend(t, alpha, quiet), "ctx", "@beta hello") {
+	for _, e := range answer(t, backend(t, s, quiet), "ctx", "!ping {}") {
 		if e.Kind == plugin.SessionStep && strings.Contains(e.Text, "ran") {
 			t.Fatalf("event %+v", e)
 		}
@@ -370,9 +358,6 @@ func TestTUIBackendModels(t *testing.T) {
 	if _, err := u.SetModel(stray.ID, "gpt-4o-mini"); !errors.Is(err, config.ErrIncomplete) || !strings.Contains(err.Error(), "type /setup") {
 		t.Fatalf("a node that is not set up: %v", err)
 	}
-	if err := u.SetPeerModel(stray.ID, "gpt-4o-mini"); !errors.Is(err, config.ErrIncomplete) || !strings.Contains(err.Error(), "type /setup") {
-		t.Fatalf("a node that is not set up: %v", err)
-	}
 	if err := u.SetSessionModel(stray.ID, "gpt-4o-mini"); !errors.Is(err, config.ErrIncomplete) || !strings.Contains(err.Error(), "type /setup") {
 		t.Fatalf("a node that is not set up: %v", err)
 	}
@@ -392,12 +377,6 @@ func TestTUIBackendModels(t *testing.T) {
 	}
 	if endpoint, _ := clitest.Reached(t, s); clitest.MustLoad(t, s).Model != "gpt-4o-mini" || endpoint != s.BaseURL {
 		t.Fatalf("the configuration after saving: %+v", clitest.MustLoad(t, s))
-	}
-	if err := u.SetPeerModel(models[0].Access.ID, "gpt-4o"); err != nil {
-		t.Fatal(err)
-	}
-	if status, _ := u.Status(); status.PeerAccess != models[0].Access.ID || status.PeerModel != "gpt-4o" || status.Model != "gpt-4o-mini" {
-		t.Fatalf("the status after choosing for peers: %+v", status)
 	}
 	// The sessions and the thread get their own model the same way.
 	if err := u.SetSessionModel(models[0].Access.ID, "gpt-4o"); err != nil {
@@ -521,14 +500,14 @@ func TestTUIBackendSettings(t *testing.T) {
 	config.Save(s.Home, clitest.NodeConfig(s))
 	u := backend(t, s)
 	settings, err := u.Settings()
-	if err != nil || settings.Name != "alpha" || !slices.ContainsFunc(settings.Tools[plugin.ForPeers].Tools, func(t plugin.ToolState) bool { return t.Name == "read" }) {
+	if err != nil || settings.Name != "alpha" || !slices.ContainsFunc(settings.Tools.Tools, func(t plugin.ToolState) bool { return t.Name == "read" }) {
 		t.Fatalf("settings %+v, %v", settings, err)
 	}
-	holds, err := u.ChangeSetting(plugin.Setting{Kind: plugin.SetTool, For: plugin.ForPeers, Name: "list_peers", On: true})
+	holds, err := u.ChangeSetting(plugin.Setting{Kind: plugin.SetTool, Name: "read", On: false})
 	if err != nil || !strings.Contains(holds, "from the next message") {
 		t.Fatalf("change: %q, %v", holds, err)
 	}
-	if cfg := clitest.MustLoad(t, s); len(cfg.PeerTools()) != 1 || cfg.PeerTools()[0].Tool != "list_peers" {
+	if cfg := clitest.MustLoad(t, s); slices.ContainsFunc(cfg.OwnerTools(), func(e config.Entry) bool { return e.Tool == "read" }) {
 		t.Fatalf("the configuration after the change: %+v", cfg.Tools)
 	}
 }
@@ -574,23 +553,23 @@ func TestUIShowsWhatPluginsContribute(t *testing.T) {
 		}
 		m.Update(load())
 		view = ansi.Strip(m.View().Content)
-		for _, want := range []string{"Greetings", "No connected peers to greet.", "[greet all]", "enter run · esc back"} {
+		for _, want := range []string{"Greetings", "No greetings yet.", "[clear]", "enter run · esc back"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("view lacks %q:\n%s", want, view)
 			}
 		}
 		_, run := m.Update(enter)
-		if m.Update(run()); !strings.Contains(ansi.Strip(m.View().Content), "greeted 0 peers") {
+		if m.Update(run()); !strings.Contains(ansi.Strip(m.View().Content), "cleared 0 greetings") {
 			t.Errorf("the action of the screen should say what it did:\n%s", ansi.Strip(m.View().Content))
 		}
 		return nil
 	})
-	for _, args := range [][]string{nil, {"tui"}, {"chat"}} {
+	for _, args := range [][]string{nil, {"tui"}} {
 		if err := app.Run(context.Background(), args); err != nil {
 			t.Fatalf("ouro %v: %v", args, err)
 		}
 	}
-	if opened != 3 {
+	if opened != 2 {
 		t.Fatalf("the UI was opened %d times", opened)
 	}
 }

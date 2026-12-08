@@ -21,7 +21,7 @@ func TestSearchStructuredPatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pattern := range []string{`func main[(][)]`, `\bmain\s*\(`} {
-		out, err := clitest.Run(t, s, "", "chat", call("search", map[string]any{"path": "~/sample.go", "pattern": pattern}))
+		out, err := askWithPlugins(t, s, call("search", map[string]any{"path": "~/sample.go", "pattern": pattern}))
 		if err != nil || !strings.Contains(out, "sample.go:1: func main() {}") {
 			t.Errorf("pattern %s: %s, %v", pattern, out, err)
 		}

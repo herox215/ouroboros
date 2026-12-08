@@ -3,8 +3,7 @@ package config
 import "fmt"
 
 // DefaultWebPort is where the page of the thread is served where the
-// configuration does not say: the node's own port is 41337 and the one of
-// discovery 41338.
+// configuration does not say.
 const DefaultWebPort = 41340
 
 // MinWebPort and MaxWebPort are the ports web.port can be: below 1024 is for

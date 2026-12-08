@@ -24,7 +24,7 @@ func newNode(t *testing.T) *node {
 	t.Helper()
 	n := &node{t: t, dir: t.TempDir()}
 	n.store = Open(filepath.Join(n.dir, "proposals.json"))
-	if err := config.Save(n.dir, config.Config{BaseURL: "http://x", APIKey: "sk-secret", Model: "gpt", Name: "alpha", PrivateKey: "key"}); err != nil {
+	if err := config.Save(n.dir, config.Config{BaseURL: "http://x", APIKey: "sk-secret", Model: "gpt", Name: "alpha", NodeID: "0123456789ab"}); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -68,9 +68,9 @@ func (n *node) waiting() []string {
 func TestProposeAndAccept(t *testing.T) {
 	n := newNode(t)
 	before := time.Now()
-	p := n.propose("tools.a2a", `["list_peers", {"tool": "read", "allow": ["~/share"]}]`, "so that peers see who is online")
-	if len(p.ID) != 12 || p.Path != "tools.a2a" || string(p.Before) != `[]` || string(p.Value) != `["list_peers",{"allow":["~/share"],"tool":"read"}]` ||
-		p.Reason != "so that peers see who is online" || p.At.Before(before) || p.At.After(time.Now()) {
+	p := n.propose("tools.h2a", `["bash", {"tool": "read", "allow": ["~/share"]}]`, "so that read is scoped to ~/share")
+	if len(p.ID) != 12 || p.Path != "tools.h2a" || string(p.Before) != `["*"]` || string(p.Value) != `["bash",{"allow":["~/share"],"tool":"read"}]` ||
+		p.Reason != "so that read is scoped to ~/share" || p.At.Before(before) || p.At.After(time.Now()) {
 		t.Fatalf("got %+v", p)
 	}
 	if cfg := n.config(); cfg.Tools != nil {
@@ -89,11 +89,11 @@ func TestProposeAndAccept(t *testing.T) {
 		t.Fatalf("accept: %+v, %v", got, err)
 	}
 	cfg := n.config()
-	if value, _ := cfg.Field("tools.a2a"); string(value) != string(p.Value) {
+	if value, _ := cfg.Field("tools.h2a"); string(value) != string(p.Value) {
 		t.Fatalf("the configuration after accepting: %s", value)
 	}
 	// Nothing else was touched.
-	if cfg.Name != "alpha" || cfg.APIKey != "sk-secret" || cfg.PrivateKey != "key" || cfg.Tools.H2A != nil || cfg.Tools.Protected != nil {
+	if cfg.Name != "alpha" || cfg.APIKey != "sk-secret" || cfg.NodeID != "0123456789ab" || cfg.Tools.Protected != nil {
 		t.Fatalf("the configuration after accepting: %+v", cfg)
 	}
 	if ids := n.waiting(); len(ids) != 0 {
@@ -183,12 +183,11 @@ func TestWhatIsNoProposal(t *testing.T) {
 	n := newNode(t)
 	for _, tt := range []struct{ path, value, want string }{
 		{"name", `"alpha"`, "name is that already: there is nothing to change"},
-		{"tools.a2a", `[]`, "tools.a2a is that already: there is nothing to change"},
 		{"tools.h2a", `["*"]`, "tools.h2a is that already: there is nothing to change"},
 		{"name", `3`, "name: json: cannot unmarshal number into Go value of type string"},
-		{"tools.a2a", `"read"`, "tools.a2a: json: cannot unmarshal string into Go value of type []config.Entry"},
+		{"tools.h2a", `"read"`, "tools.h2a: json: cannot unmarshal string into Go value of type []config.Entry"},
 		{"api_key", `"sk-mine"`, "api_key is changed by the owner alone, with ouro start --setup: no proposal changes it"},
-		{"nope", `1`, `the configuration has no field "nope" that can be proposed: there are name, description, model, tools.h2a, tools.a2a, tools.protected`},
+		{"nope", `1`, `the configuration has no field "nope" that can be proposed: there are name, description, model, tools.h2a, tools.protected`},
 	} {
 		if p, err := n.store.Add(n.config(), tt.path, json.RawMessage(tt.value), ""); err == nil || err.Error() != tt.want || p.ID != "" {
 			t.Errorf("%s = %s: %+v, %v", tt.path, tt.value, p, err)

@@ -35,7 +35,7 @@ services:
       OURO_WEB_PASSWORD_HASH: ${OURO_WEB_PASSWORD_HASH:-}
       OURO_WEB_PASSWORD_FILE: ${OURO_WEB_PASSWORD_FILE:-}
       # "container" uses the Docker container itself as the outer isolation
-      # boundary (works in standard unprivileged containers; restricted/peer
+      # boundary (works in standard unprivileged containers; restricted
       # sandbox policies fail closed). Switch to "host" only when user
       # namespaces / seccomp for bubblewrap are enabled below.
       OURO_SANDBOX: ${OURO_SANDBOX:-container}
@@ -48,8 +48,6 @@ services:
     ports:
       # Web UI (login-protected; fail-closed without user + password hash):
       - "${OURO_WEB_BIND:-0.0.0.0}:${OURO_WEB_PORT:-41340}:41340"
-      # Optional A2A TLS port for peer-to-peer node communication:
-      # - "${OURO_A2A_BIND:-0.0.0.0}:${OURO_PORT:-41337}:41337"
     # Lets the container reach services running on the Docker host itself
     # (for example LiteLLM on :4000 or Gitea on :3000/:2222) via host.docker.internal.
     extra_hosts:

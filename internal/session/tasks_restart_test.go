@@ -39,7 +39,7 @@ func TestTasksInFlightAreArchived(t *testing.T) {
 	gate := make(chan struct{})
 	asked := make(texts, 4)
 	s := service(t, delegator(asked, waiting("find the callers", gate, "called twice", nil)))
-	s.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	s.Archive(history.Open(dir), func(string, ...any) {})
 	_, live, _ := s.Watch(context.Background(), "s1")
 	if err := s.Ask(context.Background(), "s1", "start"); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestGoOnTellsOfTasksTheNodeEnded(t *testing.T) {
 	gate := make(chan struct{})
 	asked := make(texts, 4)
 	first := service(t, delegator(asked, waiting("find the callers", gate, "called twice", nil)))
-	first.Archive(history.Open(dir), func(f string, a ...any) { t.Logf(f, a...) }, func(string) string { return "" })
+	first.Archive(history.Open(dir), func(f string, a ...any) { t.Logf(f, a...) })
 	_, live, _ := first.Watch(context.Background(), "s1")
 	if err := first.Ask(context.Background(), "s1", "start"); err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestGoOnTellsOfTasksTheNodeEnded(t *testing.T) {
 		told <- text
 		return "went on", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	next.GoOn()
 	select {
 	case got := <-told:
@@ -134,7 +134,7 @@ func TestTaskReportWaitsForTheNextImage(t *testing.T) {
 	done, running := make(chan struct{}), make(chan struct{})
 	asked := make(texts, 4)
 	first := service(t, delegator(asked, waiting("first work", done, "first finding", nil), waiting("second work", running, "second finding", nil)))
-	first.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	first.Archive(history.Open(dir), func(string, ...any) {})
 	ctx := context.Background()
 	_, live, _ := first.Watch(ctx, "s1")
 	if err := first.Ask(ctx, "s1", "start"); err != nil {
@@ -166,7 +166,7 @@ func TestTaskReportWaitsForTheNextImage(t *testing.T) {
 		told <- text
 		return "went on", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	_, nextLive, _ := next.Watch(ctx, "s1")
 	next.GoOn()
 	got := until(t, nextLive, Task)
@@ -223,7 +223,7 @@ func TestGoOnTellsAReportAlone(t *testing.T) {
 		told <- text
 		return "went on", nil
 	}})
-	next.Archive(history.Open(dir), func(string, ...any) {}, func(string) string { return "" })
+	next.Archive(history.Open(dir), func(string, ...any) {})
 	_, live, _ := next.Watch(ctx, "s1")
 	next.GoOn()
 	got := until(t, live, Task)

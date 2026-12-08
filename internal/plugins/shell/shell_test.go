@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/guard"
 	"ouroboros/plugin"
 )
@@ -138,13 +137,11 @@ func TestNoSandbox(t *testing.T) {
 	}
 }
 
-// A call that cannot run fails, and so does one for a peer, as there is no
-// sandbox to hold it.
+// A call that cannot run fails.
 func TestRunRefuses(t *testing.T) {
 	w := newWorld(t)
 	w.file("~/file", "x")
 	ctx := context.Background()
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
 	for _, tt := range []struct {
 		ctx  context.Context
 		args string
@@ -152,7 +149,6 @@ func TestRunRefuses(t *testing.T) {
 	}{
 		{ctx, `{}`, `bash needs "command"`},
 		{ctx, `{"command": 1}`, "bash: invalid arguments"},
-		{peer, `{"command": "true"}`, "bash runs no command of a peer: it runs in no sandbox"},
 		{ctx, `{"command": "true", "timeout": -1}`, "timeout is a number of seconds"},
 		{ctx, `{"command": "true", "dir": "~/.ssh"}`, `reading ~/.ssh is refused: ~/.ssh is in "protected"`},
 		{ctx, `{"command": "true", "dir": "~/file"}`, "~/file is no directory"},
@@ -195,7 +191,7 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	tool := Tool(w.guard)
-	if tool.Name != "bash" || tool.OwnerOnly || !tool.Trusted || !json.Valid([]byte(tool.Schema)) || !strings.Contains(tool.Description, "16 KiB") || !strings.Contains(tool.Description, "in no sandbox") ||
+	if tool.Name != "bash" || tool.OwnerOnly || !json.Valid([]byte(tool.Schema)) || !strings.Contains(tool.Description, "16 KiB") || !strings.Contains(tool.Description, "in no sandbox") ||
 		!strings.Contains(tool.Schema, `"timeout":{"type":"integer","description":"how many seconds it may run, 600 if missing`) ||
 		!strings.Contains(tool.Description, "--no-verify") {
 		t.Errorf("tool: %+v", tool)
