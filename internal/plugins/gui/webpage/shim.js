@@ -59,15 +59,21 @@
     });
 
   // What the page sends of an agent, see agentBody in webserver.go.
-  const agentBody = (id, change) => ({
-    id: String(id),
-    name: String((change && change.name) || ''),
-    description: String((change && change.description) || ''),
-    soul: String((change && change.soul) || ''),
-    access: String((change && change.access) || ''),
-    model: String((change && change.model) || ''),
-    effort: String((change && change.effort) || ''),
-  });
+  const agentBody = (id, change) => {
+    const out = {
+      id: String(id),
+      name: String((change && change.name) || ''),
+      description: String((change && change.description) || ''),
+      soul: String((change && change.soul) || ''),
+      access: String((change && change.access) || ''),
+      model: String((change && change.model) || ''),
+      effort: String((change && change.effort) || ''),
+    };
+    if (change && Array.isArray(change.accounts)) {
+      out.accounts = change.accounts.map(String);
+    }
+    return out;
+  };
 
   const bridge = {
     InitialState: () => get('./api/initial'),
@@ -75,8 +81,20 @@
     History: (before) => get('./api/history?before=' + encodeURIComponent(String(before))),
     Send: (text) => post('./api/send', { text: String(text) }),
     Stop: () => post('./api/stop'),
-    Board: () => get('./api/board'),
-    Ticket: (id) => get('./api/ticket?id=' + encodeURIComponent(String(id))),
+    Boards: () => get('./api/boards'),
+    Board: (id) => get('./api/board' + (id ? '?id=' + encodeURIComponent(String(id)) : '')),
+    Ticket: (board, id) => get('./api/ticket?board=' + encodeURIComponent(String(board)) + '&id=' + encodeURIComponent(String(id))),
+    SaveBoard: (cfg) => post('./api/board/save', cfg || {}),
+    DeleteBoard: (id) => post('./api/board/delete', { id: String(id) }),
+    SyncBoard: (id) => post('./api/board/sync', { id: String(id) }),
+    BoardRules: (board) => get('./api/board/rules?board=' + encodeURIComponent(String(board))),
+    SaveBoardRule: (board, rule) => post('./api/board/rule/save', { board: String(board), rule: rule || {} }),
+    ToggleBoardRule: (board, rule, enabled) => post('./api/board/rule/toggle', { board: String(board), rule: String(rule), enabled: Boolean(enabled) }),
+    DeleteBoardRule: (board, rule) => post('./api/board/rule/delete', { board: String(board), rule: String(rule) }),
+    Accounts: () => get('./api/accounts'),
+    AddAccount: (input) => post('./api/account/add', input || {}),
+    RenameAccount: (id, name) => post('./api/account/rename', { id: String(id), name: String(name || '') }),
+    RemoveAccount: (id) => post('./api/account/remove', { id: String(id) }),
     Sessions: () => get('./api/sessions'),
     Session: (id) => get('./api/session?id=' + encodeURIComponent(String(id))),
     Agents: () => get('./api/agents'),

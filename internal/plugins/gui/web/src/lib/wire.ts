@@ -45,85 +45,171 @@ export interface Snapshot {
   has_more: boolean;
 }
 
-/** The columns of the board, in the order its lanes come. */
-export type Column = 'new' | 'ready' | 'progress' | 'blocked' | 'done';
+/** Supported board provider sources. */
+export type BoardSource = 'local' | 'markdown' | 'gitea' | 'github' | 'gitlab';
 
-/** A ticket as its lane shows it, see Card in board.go. */
-export interface Card {
-  id: number;
-  title: string;
-  column: Column;
-  /** Why it is blocked, its start, and the column it came from. */
-  reason?: string;
-  from?: string;
-  /** The session that works on it now: its role, its ID and since when,
-   * and the agent it runs as, with what that was called when it began. */
-  role?: string;
-  session?: string;
-  since?: string;
-  agent?: string;
-  agent_name?: string;
-  /** The thread was told of the column it is in. */
-  told?: boolean;
-  changed: string;
-  notes: number;
+/** Supported board event kinds for automation rules. */
+export type EventKind = 'lane_enter' | 'item_created' | 'review_updated' | 'comment';
+
+/** Linked PR/MR lifecycle state. */
+export type ReviewState = 'open' | 'merged' | 'closed';
+
+/** Linked PR/MR aggregated CI check state. */
+export type CheckState = 'pending' | 'success' | 'failure' | 'unknown';
+
+/** An automation rule evaluated on board events, see TriggerRule in internal/board. */
+export interface TriggerRule {
+  id: string;
+  name?: string;
+  enabled: boolean;
+  event: EventKind;
+  lane_id?: string;
+  agent_id: string;
+  prompt: string;
 }
 
+/** A configured board, see BoardConfig in internal/board. */
+export interface BoardConfig {
+  id: string;
+  name: string;
+  source: BoardSource;
+  path?: string;
+  base_url?: string;
+  repo?: string;
+  project?: string;
+  read_account?: string;
+  workspace?: string;
+  lane_labels?: Record<string, string>;
+  listen_mentions: boolean;
+  rules?: TriggerRule[];
+}
+
+/** Navigation summary for a configured board, see BoardSummary in board.go. */
+export interface BoardSummary {
+  id: string;
+  name: string;
+  source: BoardSource;
+  active: number;
+  total: number;
+  config: BoardConfig;
+}
+
+/** Dynamic column/stage on a board, see Lane in internal/board. */
 export interface Lane {
-  column: Column;
-  cards: Card[];
+  id: string;
+  name: string;
+  terminal?: boolean;
+  order: number;
 }
 
-/** When the orchestrator looked at the board, and what it said it did. */
-export interface Look {
-  at: string;
-  session: string;
-  result?: string;
+/** A comment or review note on a board item, see ItemComment in internal/board. */
+export interface ItemComment {
+  id: string;
+  author?: string;
+  author_id?: string;
+  body: string;
+  url?: string;
+  created?: string;
+  updated?: string;
+  is_review?: boolean;
+  review_id?: string;
 }
 
-/** The board of the profile, as the window shows it. */
-export interface BoardView {
-  lanes: Lane[];
-  looked?: Look;
-  /** The board changed since the orchestrator looked. */
-  pending: boolean;
-}
-
-/** A session that works on a ticket, or did: without ended, it still does. */
-export interface TicketRun {
-  session: string;
-  role: string;
-  /** The agent it runs as, with what that was called when it began: none for
-   * a session from before the board knew it. */
-  agent?: string;
-  agent_name?: string;
-  began: string;
-  ended?: string;
-  outcome?: string;
-}
-
-/** Something said at a ticket, or something that happened to it. */
-export interface TicketNote {
-  at: string;
-  by: string;
-  text: string;
-}
-
-/** A ticket in full, see Ticket in internal/board. */
-export interface Ticket {
-  id: number;
+/** A linked pull/merge request on a board item, see LinkedReview in internal/board. */
+export interface LinkedReview {
+  id: string;
+  number?: number;
   title: string;
-  text: string;
-  directory?: string;
-  column: Column;
-  reason?: string;
-  from?: string;
-  result?: string;
-  told?: boolean;
-  created: string;
-  changed: string;
-  notes?: TicketNote[];
-  runs?: TicketRun[];
+  state: ReviewState;
+  head_branch?: string;
+  base_branch?: string;
+  check_state?: CheckState;
+  url?: string;
+  updated?: string;
+}
+
+/** A ticket/issue on a board, see Item in internal/board. */
+export interface BoardItem {
+  id: string;
+  key: string;
+  board_id: string;
+  title: string;
+  body?: string;
+  lane_id: string;
+  url?: string;
+  author?: string;
+  labels?: string[];
+  created?: string;
+  updated?: string;
+  comments?: ItemComment[];
+  reviews?: LinkedReview[];
+}
+
+/** Alias kept for ticket detail views. */
+export type Ticket = BoardItem;
+
+/** Managed git worktree state for a board item, see WorktreeState in internal/board. */
+export interface WorktreeState {
+  item_id: string;
+  path: string;
+  branch: string;
+  repo_dir?: string;
+  created?: string;
+  updated?: string;
+  protected?: boolean;
+  protection_reason?: string;
+}
+
+/** Active or warm agent session on a board item, see AgentSession in internal/board. */
+export interface AgentSession {
+  session_id: string;
+  item_id: string;
+  agent_id: string;
+  last_active?: string;
+  summary?: string;
+  worktree_path?: string;
+  branch?: string;
+  active?: boolean;
+}
+
+/** Unified board snapshot returned by Board(id), see BoardView in internal/board. */
+export interface BoardView {
+  config: BoardConfig;
+  lanes: Lane[];
+  items: BoardItem[];
+  worktrees?: Record<string, WorktreeState>;
+  sessions?: Record<string, AgentSession>;
+  last_sync?: string;
+}
+
+/** Result of an incremental board sync. */
+export interface SyncResult {
+  lanes?: Lane[];
+  items?: BoardItem[];
+  changed?: boolean;
+}
+
+/** Supported git-forge platforms for verified accounts. */
+export type ForgePlatform = 'gitea' | 'github' | 'gitlab';
+
+/** A verified forge account (non-secret metadata), see accounts.Account. */
+export interface ForgeAccount {
+  id: string;
+  name: string;
+  platform: ForgePlatform;
+  base_url: string;
+  username: string;
+  user_id: string;
+  display_name?: string;
+}
+
+/** Input to verify and add a forge account. */
+export interface AddAccountInput {
+  name: string;
+  platform: ForgePlatform;
+  base_url?: string;
+  BaseURL?: string;
+  token: string;
 }
 
 /** The bound methods of the Go window, window.go.gui.Window. */
@@ -138,10 +224,22 @@ export interface Bridge {
   Assets?(): Promise<string>;
 }
 
-/** The bound methods of the Go window that show the board, see board.go. */
+/** The bound methods of the Go window for multi-board, rules, and accounts, see board.go. */
 export interface BoardBridge {
-  Board(): Promise<BoardView>;
-  Ticket(id: number): Promise<Ticket>;
+  Boards(): Promise<BoardSummary[]>;
+  Board(id?: string): Promise<BoardView>;
+  Ticket(boardID: string, itemID: string): Promise<BoardItem>;
+  SaveBoard(cfg: BoardConfig): Promise<BoardConfig>;
+  DeleteBoard(id: string): Promise<void>;
+  SyncBoard(id: string): Promise<SyncResult>;
+  BoardRules(boardID: string): Promise<TriggerRule[]>;
+  SaveBoardRule(boardID: string, rule: TriggerRule): Promise<TriggerRule>;
+  ToggleBoardRule(boardID: string, ruleID: string, enabled: boolean): Promise<TriggerRule>;
+  DeleteBoardRule(boardID: string, ruleID: string): Promise<void>;
+  Accounts(): Promise<ForgeAccount[]>;
+  AddAccount(input: AddAccountInput): Promise<ForgeAccount>;
+  RenameAccount(id: string, name: string): Promise<ForgeAccount>;
+  RemoveAccount(id: string): Promise<void>;
 }
 
 /** A command that runs in the background for a session, see Job in sessions.go. */
@@ -158,8 +256,9 @@ export interface SessionInfo {
   /** An answer is on its way in it. */
   running: boolean;
   last: string;
-  /** The ticket of the board it works on, and its role in it. */
-  ticket?: number;
+  /** The board item it works on, and its role in it. */
+  board?: string;
+  ticket?: string;
   work?: string;
   role?: string;
   since?: string;
@@ -184,9 +283,8 @@ export interface SessionBridge {
  * called as the profile is. */
 export interface AgentInfo {
   id: string;
-  /** What the agent is: 'thread' for the agent of the thread, 'archivist' and
-   * 'orchestrator' for the other built-in ones, 'custom' for one the owner
-   * made. */
+  /** What the agent is: 'thread' for the agent of the thread, 'archivist' for
+   * the built-in archivist, 'custom' for one the owner made. */
   kind: string;
   name: string;
   /** What the agent is for and who it is, as the owner wrote them: none for
@@ -201,8 +299,10 @@ export interface AgentInfo {
   /** The effort of its own the agent answers with: none for the effort of the
    * settings, which the agent of the thread always answers with. */
   effort?: string;
-  /** The agent is kept for the work of the system: the archivist and the
-   * orchestrator. What it is for is fixed, and no agent hands it a task. */
+  /** Assigned forge platform account IDs. */
+  accounts?: string[];
+  /** The agent is kept for the work of the system: the archivist. What it is
+   * for is fixed, and no agent hands it a task. */
   reserved?: boolean;
 }
 
@@ -216,6 +316,8 @@ export interface AgentChange {
   model: string;
   /** '' for the effort of the settings; the agent of the thread takes none. */
   effort: string;
+  /** Optional forge account IDs assigned to this agent. */
+  accounts?: string[];
 }
 
 /** The models of an access of the node an agent may answer with, see

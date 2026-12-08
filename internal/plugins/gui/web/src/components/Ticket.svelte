@@ -1,26 +1,42 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { Ticket } from '../lib/wire';
+  import type { AgentSession, BoardItem, Lane, WorktreeState } from '../lib/wire';
   import { markdown } from '../lib/markdown';
   import { t } from '../lib/i18n';
   import { ago, exact } from '../lib/time';
-  import { byName, laneName, roleName, shortID } from '../lib/boardtext';
-  import { workerName } from '../lib/agentkind';
+  import { byName, laneName, shortID } from '../lib/boardtext';
+  import { agentName } from '../lib/agentkind';
 
   let {
     id,
     ticket,
+    lanes = [],
+    sessions = [],
+    worktree = null,
     error = '',
     now,
     names = {},
     onclose,
-  }: { id: number; ticket: Ticket | null; error?: string; now: number; names?: Record<string, string>; onclose: () => void } = $props();
+  }: {
+    id: string;
+    ticket: BoardItem | null;
+    lanes?: Lane[];
+    sessions?: AgentSession[];
+    worktree?: WorktreeState | null;
+    error?: string;
+    now: number;
+    names?: Record<string, string>;
+    onclose: () => void;
+  } = $props();
 
   let closer = $state<HTMLButtonElement | null>(null);
 
-  // The latest note says how the ticket stands: it comes first.
-  const notes = $derived(ticket?.notes ? [...ticket.notes].reverse() : []);
-  const runs = $derived(ticket?.runs ? [...ticket.runs].reverse() : []);
+  const comments = $derived(ticket?.comments ? [...ticket.comments].reverse() : []);
+  const reviews = $derived(ticket?.reviews ?? []);
+
+  function resolveLane(laneID: string): string {
+    return lanes.find((l) => l.id === laneID)?.name || laneName(laneID);
+  }
 
   onMount(() => closer?.focus());
 
@@ -36,9 +52,12 @@
 <div class="ticket" role="dialog" aria-labelledby="ticket-title">
   <header class="ticket-head">
     <p class="ticket-id">
-      <span>#{id}</span>
+      <span>{ticket?.key || id}</span>
       {#if ticket}
-        <span class="chip" data-column={ticket.column}>{laneName(ticket.column)}</span>
+        <span class="chip" data-column={ticket.lane_id}>{resolveLane(ticket.lane_id)}</span>
+      {/if}
+      {#if ticket?.url}
+        <a class="ticket-ext" href={ticket.url} target="_blank" rel="noopener noreferrer">{t('ticket.external')} ↗</a>
       {/if}
     </p>
     <button type="button" class="ticket-close" bind:this={closer} aria-label={t('ticket.close')} onclick={onclose}>
@@ -47,10 +66,11 @@
     <h2 id="ticket-title">{ticket?.title ?? ''}</h2>
     {#if ticket}
       <p class="ticket-meta">
-        <span title={exact(ticket.created)}>{t('ticket.created')} {ago(ticket.created, now)}</span>
-        <span title={exact(ticket.changed)}>{t('card.changed')} {ago(ticket.changed, now)}</span>
-        {#if ticket.told}
-          <span>✓ {t('card.told')}</span>
+        {#if ticket.created}
+          <span title={exact(ticket.created)}>{t('ticket.created')} {ago(ticket.created, now)}</span>
+        {/if}
+        {#if ticket.updated}
+          <span title={exact(ticket.updated)}>{t('card.changed')} {ago(ticket.updated, now)}</span>
         {/if}
       </p>
     {/if}
@@ -65,53 +85,66 @@
         <p class="board-wait" role="status">{t('ticket.loading')}</p>
       {/if}
     {:else}
-      {#if ticket.column === 'blocked' && ticket.reason}
-        <section class="ticket-part blocked">
-          <h3>{t('ticket.blocked')}</h3>
-          <p class="plain">{ticket.reason}</p>
-          {#if ticket.from}
-            <p class="ticket-from">{t('ticket.from')} {laneName(ticket.from)}</p>
-          {/if}
-        </section>
-      {/if}
-
-      {#if ticket.result}
-        <section class="ticket-part result">
-          <h3>{t('ticket.result')}</h3>
-          <div class="markdown" use:markdown={ticket.result}></div>
-        </section>
-      {/if}
-
-      <section class="ticket-part">
-        <h3>{t('ticket.text')}</h3>
-        <div class="markdown" use:markdown={ticket.text}></div>
-      </section>
-
-      {#if ticket.directory}
+      {#if ticket.body}
         <section class="ticket-part">
-          <h3>{t('ticket.directory')}</h3>
-          <p class="ticket-directory">{ticket.directory}</p>
+          <h3>{t('ticket.text')}</h3>
+          <div class="markdown" use:markdown={ticket.body}></div>
+        </section>
+      {/if}
+
+      {#if reviews.length > 0}
+        <section class="ticket-part">
+          <h3>{t('ticket.reviews')}</h3>
+          <ul class="runs">
+            {#each reviews as rev (rev.id)}
+              <li class="run">
+                <span class="chip" data-state={rev.state}>{rev.state}</span>
+                {#if rev.url}
+                  <a href={rev.url} target="_blank" rel="noopener noreferrer">
+                    {rev.number ? `#${rev.number} ` : ''}{rev.title} ↗
+                  </a>
+                {:else}
+                  <span>{rev.number ? `#${rev.number} ` : ''}{rev.title}</span>
+                {/if}
+                {#if rev.head_branch}
+                  <span class="run-session">{rev.head_branch}</span>
+                {/if}
+                {#if rev.check_state}
+                  <span class="chip" data-check={rev.check_state}>{rev.check_state}</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if worktree}
+        <section class="ticket-part">
+          <h3>{t('ticket.worktree')}</h3>
+          <p class="ticket-directory">
+            {worktree.branch} · {worktree.path}
+            {#if worktree.protected}
+              <span class="chip">{worktree.protection_reason || 'protected'}</span>
+            {/if}
+          </p>
         </section>
       {/if}
 
       <section class="ticket-part">
         <h3>{t('ticket.sessions')}</h3>
-        {#if runs.length === 0}
+        {#if sessions.length === 0}
           <p class="ticket-none">{t('ticket.nosessions')}</p>
         {:else}
           <ul class="runs">
-            {#each runs as run (run.session)}
-              <li class="run" class:working={!run.ended}>
+            {#each sessions as sess (sess.session_id)}
+              <li class="run" class:working={!!sess.active}>
                 <span class="led" aria-hidden="true"></span>
-                <span class="run-role">{roleName(run.role)}</span>
-                {#if workerName(run.agent, run.agent_name, names)}
-                  <span class="run-agent" data-agent={run.agent}>{workerName(run.agent, run.agent_name, names)}</span>
-                {/if}
-                <span class="run-session" title={run.session}>{shortID(run.session)}</span>
-                {#if run.ended}
-                  <span class="run-how" title={exact(run.ended)}>{t('run.ended')} {ago(run.ended, now)} · {run.outcome ? laneName(run.outcome) : ''}</span>
-                {:else}
-                  <span class="run-how" title={exact(run.began)}>{t('run.working')} · {ago(run.began, now)}</span>
+                <span class="run-agent" data-agent={sess.agent_id}>{agentName(sess.agent_id, names)}</span>
+                <span class="run-session" title={sess.session_id}>{shortID(sess.session_id)}</span>
+                {#if sess.last_active}
+                  <span class="run-how" title={exact(sess.last_active)}>
+                    {sess.active ? t('run.working') : t('run.ended')} · {ago(sess.last_active, now)}
+                  </span>
                 {/if}
               </li>
             {/each}
@@ -121,17 +154,19 @@
 
       <section class="ticket-part">
         <h3>{t('ticket.notes')}</h3>
-        {#if notes.length === 0}
+        {#if comments.length === 0}
           <p class="ticket-none">{t('ticket.nonotes')}</p>
         {:else}
           <ol class="notes">
-            {#each notes as note, index (index)}
-              <li class="ticket-note" data-by={note.by.startsWith('session ') ? 'session' : note.by}>
+            {#each comments as note (note.id)}
+              <li class="ticket-note" data-by={note.author || 'board'}>
                 <p class="note-head">
-                  <span class="note-by">{byName(note.by)}</span>
-                  <span title={exact(note.at)}>{ago(note.at, now)}</span>
+                  <span class="note-by">{byName(note.author || 'board')}</span>
+                  {#if note.created}
+                    <span title={exact(note.created)}>{ago(note.created, now)}</span>
+                  {/if}
                 </p>
-                <p class="plain">{note.text}</p>
+                <div class="markdown" use:markdown={note.body}></div>
               </li>
             {/each}
           </ol>

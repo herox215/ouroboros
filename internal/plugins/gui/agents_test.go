@@ -37,6 +37,19 @@ func renamable(name string) (*profile, *[]string) {
 	return p, &asked
 }
 
+func agentEqual(a, b Agent) bool {
+	return a.ID == b.ID &&
+		a.Kind == b.Kind &&
+		a.Name == b.Name &&
+		a.Description == b.Description &&
+		a.Soul == b.Soul &&
+		a.Access == b.Access &&
+		a.Model == b.Model &&
+		a.Effort == b.Effort &&
+		a.Reserved == b.Reserved &&
+		slices.Equal(a.Accounts, b.Accounts)
+}
+
 // The window lists the agent of the thread under the name of the profile, and
 // renaming it renames the profile: the window and the page say the new name.
 func TestWindowListsAndRenamesTheAgentOfTheThread(t *testing.T) {
@@ -51,9 +64,8 @@ func TestWindowListsAndRenamesTheAgentOfTheThread(t *testing.T) {
 	want := []Agent{
 		{ID: "thread", Kind: "thread", Name: "pythia"},
 		{ID: "archivist", Kind: "archivist", Name: "Archivist", Reserved: true},
-		{ID: "orchestrator", Kind: "orchestrator", Name: "Orchestrator", Reserved: true},
 	}
-	if !slices.Equal(list, want) {
+	if !slices.EqualFunc(list, want, agentEqual) {
 		t.Fatalf("the agents: %+v", list)
 	}
 
@@ -92,7 +104,7 @@ func TestWindowListsAndRenamesTheAgentOfTheThread(t *testing.T) {
 func TestAgentsWithoutOwnerOrProfile(t *testing.T) {
 	w := newWindow(fakeProfile("pythia"), "pythia")
 	t.Cleanup(w.Close)
-	if list, err := w.Agents(); err != nil || len(list) != 3 {
+	if list, err := w.Agents(); err != nil || len(list) != 2 {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
 	if _, err := w.UpdateAgent("thread", AgentChange{Name: "Delphi"}); !errors.Is(err, errNoRename) {
@@ -155,7 +167,7 @@ func TestPageListsAndRenamesAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(body(t, res)), &list); err != nil || res.StatusCode != http.StatusOK {
 		t.Fatal(res.StatusCode, err)
 	}
-	if len(list) != 3 || list[0].Name != "pythia" || list[0].ID != "thread" || list[2].ID != "orchestrator" {
+	if len(list) != 2 || list[0].Name != "pythia" || list[0].ID != "thread" || list[1].ID != "archivist" {
 		t.Fatalf("the agents of the page: %+v", list)
 	}
 
@@ -200,9 +212,9 @@ func TestPageListsAndRenamesAgents(t *testing.T) {
 		t.Fatalf("renamed to %+v", agent)
 	}
 	// The other agents are renamed in the profile, not in its configuration.
-	res = rename(page, `{"id":"orchestrator","name":"Dispatch"}`)
-	if got := body(t, res); res.StatusCode != http.StatusOK || !strings.Contains(got, `"name":"Dispatch"`) || len(*asked) != 2 {
-		t.Fatalf("the orchestrator renamed: %d, %q, %q", res.StatusCode, got, *asked)
+	res = rename(page, `{"id":"archivist","name":"Mnemosyne"}`)
+	if got := body(t, res); res.StatusCode != http.StatusOK || !strings.Contains(got, `"name":"Mnemosyne"`) || len(*asked) != 2 {
+		t.Fatalf("the archivist renamed: %d, %q, %q", res.StatusCode, got, *asked)
 	}
 	// The page names the new name from then on, also at its login.
 	res = do(t, client, http.MethodGet, server.URL+"/api/initial", cookie, nil)
@@ -251,6 +263,9 @@ func TestOwnerRenamesTheAgentOfTheThread(t *testing.T) {
 	if err := plugin.All[plugin.Command](ctx)[0].Run(context.Background(), nil); err != nil || shown == nil {
 		t.Fatalf("the window did not open: %v", err)
 	}
+	if shown.boards == nil || shown.boards() == nil {
+		t.Fatal("Plugin did not wire profile.boards")
+	}
 	agent, err := shown.updateAgent(threadAgent, AgentChange{Name: "Delphi"})
 	if err != nil || agent.Name != "Delphi" {
 		t.Fatalf("renamed to %+v: %v", agent, err)
@@ -263,17 +278,17 @@ func TestOwnerRenamesTheAgentOfTheThread(t *testing.T) {
 	}
 }
 
-// The archivist and the orchestrator are renamed in the file of the agents of
-// the profile: the profile keeps its name, and no two agents share one, the
-// agent of the thread among them.
-func TestWindowRenamesTheArchivistAndTheOrchestrator(t *testing.T) {
+// The archivist is renamed in the file of the agents of the profile: the
+// profile keeps its name, and no two agents share one, the agent of the
+// thread among them.
+func TestWindowRenamesTheArchivist(t *testing.T) {
 	p, asked := renamable("pythia")
 	p.dir = home.Dir(t.TempDir())
 	w := newWindow(p, "pythia")
 	t.Cleanup(w.Close)
 
 	agent, err := w.UpdateAgent("archivist", AgentChange{Name: "  Mnemosyne "})
-	if err != nil || agent != (Agent{ID: "archivist", Kind: "archivist", Name: "Mnemosyne", Reserved: true}) {
+	if err != nil || !agentEqual(agent, Agent{ID: "archivist", Kind: "archivist", Name: "Mnemosyne", Reserved: true}) {
 		t.Fatalf("renamed to %+v: %v", agent, err)
 	}
 	if len(*asked) != 0 {
@@ -282,22 +297,17 @@ func TestWindowRenamesTheArchivistAndTheOrchestrator(t *testing.T) {
 	if a, err := p.dir.Agents().Get("archivist", "pythia"); err != nil || a.Name != "Mnemosyne" {
 		t.Fatalf("the profile keeps %+v: %v", a, err)
 	}
-	for _, taken := range []string{"PYTHIA", "orchestrator"} {
-		if _, err := w.UpdateAgent("archivist", AgentChange{Name: taken}); err == nil || !strings.Contains(err.Error(), "already") {
-			t.Fatalf("the name %q of another agent: %v", taken, err)
-		}
+	if _, err := w.UpdateAgent("archivist", AgentChange{Name: "PYTHIA"}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("the name of the thread agent: %v", err)
 	}
-	if _, err := w.UpdateAgent("orchestrator", AgentChange{Name: "mnemosyne"}); err == nil || !strings.Contains(err.Error(), "already") {
-		t.Fatalf("the new name of the archivist for the orchestrator: %v", err)
+	if _, err := w.UpdateAgent("archivist", AgentChange{Name: "Mnemosyne", Description: "Does tasks."}); err == nil || !strings.Contains(err.Error(), "is fixed") {
+		t.Fatalf("what the archivist is for changed: %v", err)
 	}
-	if _, err := w.UpdateAgent("orchestrator", AgentChange{Name: "Orchestrator", Description: "Does tasks."}); err == nil || !strings.Contains(err.Error(), "is fixed") {
-		t.Fatalf("what the orchestrator is for changed: %v", err)
-	}
-	if _, err := w.UpdateAgent("orchestrator", AgentChange{Name: "two\nlines"}); err == nil || !strings.Contains(err.Error(), "one line") {
+	if _, err := w.UpdateAgent("archivist", AgentChange{Name: "two\nlines"}); err == nil || !strings.Contains(err.Error(), "one line") {
 		t.Fatalf("a name of two lines: %v", err)
 	}
 	list, err := w.Agents()
-	if err != nil || list[0].Name != "pythia" || list[1].Name != "Mnemosyne" || list[2].Name != "Orchestrator" {
+	if err != nil || len(list) != 2 || list[0].Name != "pythia" || list[1].Name != "Mnemosyne" {
 		t.Fatalf("the agents after the renames: %+v, %v", list, err)
 	}
 }
@@ -312,7 +322,7 @@ func TestWindowKeepsSoulsAndAgentsOfTheOwner(t *testing.T) {
 	t.Cleanup(w.Close)
 
 	agent, err := w.UpdateAgent("thread", AgentChange{Name: "pythia", Description: "Talks with me.", Soul: "Calm.\nDry humour."})
-	if err != nil || agent != (Agent{ID: "thread", Kind: "thread", Name: "pythia", Description: "Talks with me.", Soul: "Calm.\nDry humour."}) {
+	if err != nil || !agentEqual(agent, Agent{ID: "thread", Kind: "thread", Name: "pythia", Description: "Talks with me.", Soul: "Calm.\nDry humour."}) {
 		t.Fatalf("the agent of the thread: %+v, %v", agent, err)
 	}
 	if len(*asked) != 0 {
@@ -335,7 +345,7 @@ func TestWindowKeepsSoulsAndAgentsOfTheOwner(t *testing.T) {
 		t.Fatalf("the agent of the owner changed: %+v, %v", agent, err)
 	}
 	list, err := w.Agents()
-	if err != nil || len(list) != 4 || list[3].ID != made.ID || list[0].Description != "Talks with me." {
+	if err != nil || len(list) != 3 || list[2].ID != made.ID || list[0].Description != "Talks with me." {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
 
@@ -348,7 +358,7 @@ func TestWindowKeepsSoulsAndAgentsOfTheOwner(t *testing.T) {
 	if err := w.DeleteAgent(made.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, err := w.Agents(); err != nil || len(list) != 3 {
+	if list, err := w.Agents(); err != nil || len(list) != 2 {
 		t.Fatalf("the agents after the removal: %+v, %v", list, err)
 	}
 
@@ -428,7 +438,7 @@ func TestPageMakesAndRemovesAgents(t *testing.T) {
 	if status, got := post("/api/agent/delete", true, `{"id":"`+made.ID+`"}`); status != http.StatusOK {
 		t.Fatalf("an agent removed: %d, %q", status, got)
 	}
-	if list, err := p.agents(); err != nil || len(list) != 3 {
+	if list, err := p.agents(); err != nil || len(list) != 2 {
 		t.Fatalf("the agents after the removal: %+v, %v", list, err)
 	}
 }

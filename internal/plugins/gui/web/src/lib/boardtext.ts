@@ -19,7 +19,6 @@ const roles: Record<string, Key> = {
 
 const writers: Record<string, Key> = {
   thread: 'by.thread',
-  orchestrator: 'by.orchestrator',
   board: 'by.board',
 };
 

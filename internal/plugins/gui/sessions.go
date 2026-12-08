@@ -20,10 +20,11 @@ type Session struct {
 	Title   string    `json:"title"`
 	Running bool      `json:"running"`
 	Last    time.Time `json:"last"`
-	// Ticket, Work and Role are of the ticket of the board the session works
-	// on since Since: its number, its title and the role of the session in it.
-	// They are empty while it works on none.
-	Ticket int        `json:"ticket,omitempty"`
+	// Board and Ticket are of the board item the session works on since Since:
+	// its board ID, its item key/ID, its title, and the role. Empty while it
+	// works on none.
+	Board  string     `json:"board,omitempty"`
+	Ticket string     `json:"ticket,omitempty"`
 	Work   string     `json:"work,omitempty"`
 	Role   string     `json:"role,omitempty"`
 	Since  *time.Time `json:"since,omitempty"`
@@ -96,15 +97,17 @@ func (w *Window) sessions() ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	working := w.profile.working()
+	working := w.profile.working(w.ctx)
 	jobs := w.jobs()
 	out := make([]Session, 0, len(list))
 	for _, info := range list {
 		s := Session{ID: info.ID, Title: info.Title, Running: info.Running, Last: info.Last, Jobs: jobs[info.ID], Agent: agents.Of(info.Agent)}
 		if work, ok := working[info.ID]; ok {
-			s.Ticket, s.Work, s.Role = work.ticket, work.title, work.role
-			since := work.since
-			s.Since = &since
+			s.Board, s.Ticket, s.Work, s.Role = work.board, work.ticket, work.title, work.role
+			if !work.since.IsZero() {
+				since := work.since
+				s.Since = &since
+			}
 		}
 		out = append(out, s)
 	}
@@ -143,27 +146,48 @@ func clip(text string, n int) string {
 
 // work is what the board says a session works on.
 type work struct {
-	ticket int
+	board  string
+	ticket string
 	title  string
 	role   string
 	since  time.Time
 }
 
-// working is the ticket each session works on now, by session ID, as the
-// board has it. A board that cannot be read tells nothing: the list of the
-// sessions does not depend on it.
-func (p *profile) working() map[string]work {
+// working is the ticket each session works on now, by session ID, across all
+// configured boards. A board that cannot be read tells nothing: the list of
+// the sessions does not depend on it.
+func (p *profile) working(ctx context.Context) map[string]work {
 	out := map[string]work{}
-	board, err := p.board()
+	boards, err := p.boardList(ctx)
 	if err != nil {
 		return out
 	}
-	for _, lane := range board.Lanes {
-		for _, card := range lane.Cards {
-			if card.Session == "" || card.Since == nil {
+	for _, b := range boards {
+		view, err := p.boardView(ctx, b.ID)
+		if err != nil {
+			continue
+		}
+		titles := make(map[string]string, len(view.Items))
+		keys := make(map[string]string, len(view.Items))
+		for _, it := range view.Items {
+			titles[it.ID] = it.Title
+			keys[it.ID] = it.Key
+		}
+		for _, sess := range view.Sessions {
+			if !sess.Active || sess.SessionID == "" {
 				continue
 			}
-			out[card.Session] = work{ticket: card.ID, title: card.Title, role: card.Role, since: *card.Since}
+			ticket := keys[sess.ItemID]
+			if ticket == "" {
+				ticket = sess.ItemID
+			}
+			out[sess.SessionID] = work{
+				board:  b.ID,
+				ticket: ticket,
+				title:  titles[sess.ItemID],
+				role:   sess.AgentID,
+				since:  sess.LastActive,
+			}
 		}
 	}
 	return out

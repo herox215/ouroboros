@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import AgentsView from './Agents.svelte';
 import { Agents } from '../lib/agents.svelte';
+import { Board } from '../lib/board.svelte';
 import { setLocale } from '../lib/i18n';
-import type { AgentBridge, AgentChange, AgentInfo } from '../lib/wire';
+import type { AgentBridge, AgentChange, AgentInfo, BoardBridge, ForgeAccount } from '../lib/wire';
 
 type Bridge = Pick<AgentBridge, 'Agents' | 'UpdateAgent' | 'CreateAgent' | 'DeleteAgent'>;
 
@@ -95,7 +96,7 @@ describe('Agents view', () => {
     expect(save.disabled).toBe(false);
     await fireEvent.submit(container.querySelector('form') as HTMLFormElement);
     await waitFor(() => expect(container.querySelector('.agent-soul')?.textContent).toContain('Calm.\nDry humour.'));
-    expect(bridge.changes).toEqual([['thread', { name: 'pythia', description: '', soul: 'Calm.\nDry humour.', access: '', model: '', effort: '' }]]);
+    expect(bridge.changes).toEqual([['thread', { name: 'pythia', description: '', soul: 'Calm.\nDry humour.', access: '', model: '', effort: '', accounts: [] }]]);
     // The name stayed: nobody is told of a new one.
     expect(renamed).toEqual([]);
 
@@ -147,7 +148,7 @@ describe('Agents view', () => {
     await fireEvent.input(soul, { target: { value: 'Thorough.' } });
     await fireEvent.click(button(container, 'Create'));
     await waitFor(() => expect(container.querySelectorAll('.agent')).toHaveLength(2));
-    expect(bridge.changes).toEqual([['', { name: 'Researcher', description: 'Digs into sources.', soul: 'Thorough.', access: '', model: '', effort: '' }]]);
+    expect(bridge.changes).toEqual([['', { name: 'Researcher', description: 'Digs into sources.', soul: 'Thorough.', access: '', model: '', effort: '', accounts: [] }]]);
     const made = container.querySelectorAll('.agent')[1] as HTMLElement;
     expect(made.querySelector('.agent-kind')?.textContent).toBe('Own agent');
     expect(made.querySelector('.agent-about')?.textContent).toBe('Digs into sources.');
@@ -197,19 +198,17 @@ describe('Agents view', () => {
     const bridge = bridgeOf([
       { id: 'thread', kind: 'thread', name: 'pythia', description: 'The thread alone.' },
       { id: 'archivist', kind: 'archivist', name: 'Archivist', description: 'Does tasks.', reserved: true },
-      { id: 'orchestrator', kind: 'orchestrator', name: 'Orchestrator', reserved: true },
     ]);
     const { container } = await shown(bridge);
     // The system agents are hidden until asked for.
     expect([...container.querySelectorAll('.agent-kind')].map((kind) => kind.textContent)).toEqual(['Thread agent']);
     await fireEvent.click(container.querySelector('.agents-system input') as HTMLInputElement);
     const items = [...container.querySelectorAll('.agent')] as HTMLElement[];
-    expect(items.map((item) => item.querySelector('.agent-kind')?.textContent)).toEqual(['Thread agent', 'Archivist', 'Orchestrator']);
-    expect(items.map((item) => !!item.querySelector('.agent-system'))).toEqual([false, true, true]);
+    expect(items.map((item) => item.querySelector('.agent-kind')?.textContent)).toEqual(['Thread agent', 'Archivist']);
+    expect(items.map((item) => !!item.querySelector('.agent-system'))).toEqual([false, true]);
     // The agent of the thread is for what the owner wrote, a system agent for what it is.
     expect(items[0].querySelector('.agent-about')?.textContent).toBe('The thread alone.');
     expect(items[1].querySelector('.agent-about')?.textContent).toBe('Tidies the memories and checks them against your conversations, only when something changed.');
-    expect(items[2].querySelector('.agent-about')?.textContent).toContain('Looks at the board when it changed');
 
     await fireEvent.click(button(container, 'Edit', items[1]));
     const form = container.querySelector('.agent-form') as HTMLFormElement;
@@ -252,7 +251,7 @@ describe('Agents view', () => {
     await fireEvent.change(own, { target: { value: 'openai-1\ngpt-5' } });
     await fireEvent.submit(container.querySelector('form') as HTMLFormElement);
     await waitFor(() => expect(container.querySelector('.agent-form')).toBeNull());
-    expect(bridge.changes.shift()).toEqual(['thread', { name: 'pythia', description: '', soul: '', access: 'openai-1', model: 'gpt-5', effort: '' }]);
+    expect(bridge.changes.shift()).toEqual(['thread', { name: 'pythia', description: '', soul: '', access: 'openai-1', model: 'gpt-5', effort: '', accounts: [] }]);
 
     await fireEvent.click(button(container, 'Edit', archivist));
     const select = container.querySelector('select') as HTMLSelectElement;
@@ -295,7 +294,7 @@ describe('Agents view', () => {
     await fireEvent.change(container.querySelector('#agent-effort-thread') as HTMLSelectElement, { target: { value: 'low' } });
     await fireEvent.submit(container.querySelector('form') as HTMLFormElement);
     await waitFor(() => expect(container.querySelector('.agent-form')).toBeNull());
-    expect(bridge.changes.shift()).toEqual(['thread', { name: 'pythia', description: '', soul: '', access: '', model: '', effort: 'low' }]);
+    expect(bridge.changes.shift()).toEqual(['thread', { name: 'pythia', description: '', soul: '', access: '', model: '', effort: 'low', accounts: [] }]);
 
     await fireEvent.click(button(container, 'Edit', archivist));
     const effort = container.querySelector('#agent-effort-archivist') as HTMLSelectElement;
@@ -365,5 +364,54 @@ describe('Agents view', () => {
     // Without system agents there is nothing to show.
     const none = await shown(bridgeOf([{ id: 'thread', kind: 'thread', name: 'pythia' }]));
     expect(none.container.querySelector('.agents-system')).toBeNull();
+  });
+
+  it('assigns verified forge accounts to non-reserved agents and shows them on the card', async () => {
+    const accounts: ForgeAccount[] = [
+      { id: 'acc-gitea', name: 'Work Gitea', platform: 'gitea', base_url: 'https://git.example.com', username: 'alice', user_id: '1' },
+      { id: 'acc-gh', name: 'Personal GH', platform: 'github', base_url: 'https://api.github.com', username: 'alice-dev', user_id: '2' },
+    ];
+    const boardBridge: BoardBridge = {
+      Boards: async () => [],
+      Board: async () => { throw new Error('unused'); },
+      Ticket: async () => { throw new Error('unused'); },
+      SaveBoard: async (cfg) => cfg,
+      DeleteBoard: async () => {},
+      SyncBoard: async () => ({}),
+      BoardRules: async () => [],
+      SaveBoardRule: async (_b, r) => r,
+      ToggleBoardRule: async () => { throw new Error('unused'); },
+      DeleteBoardRule: async () => {},
+      Accounts: async () => accounts,
+      AddAccount: async () => { throw new Error('unused'); },
+      RenameAccount: async () => { throw new Error('unused'); },
+      RemoveAccount: async () => {},
+    };
+    const board = new Board(boardBridge);
+    const bridge = bridgeOf([
+      { id: 'thread', kind: 'thread', name: 'pythia' },
+      { id: 'archivist', kind: 'archivist', name: 'Archivist', reserved: true },
+    ]);
+    const agents = new Agents(bridge);
+    await agents.refresh();
+    const { container } = render(AgentsView, { props: { agents, board } });
+    await waitFor(() => expect(board.accounts).toHaveLength(2));
+
+    await fireEvent.click(button(container, 'Edit'));
+    const checkboxes = [...container.querySelectorAll('.agent-accounts-picker input[type="checkbox"]')] as HTMLInputElement[];
+    expect(checkboxes).toHaveLength(2);
+    await fireEvent.click(checkboxes[0]);
+    await fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(container.querySelector('.agent-form')).toBeNull());
+    expect(bridge.changes).toEqual([
+      ['thread', { name: 'pythia', description: '', soul: '', access: '', model: '', effort: '', accounts: ['acc-gitea'] }],
+    ]);
+    expect(container.querySelector('.agent')?.textContent).toContain('Work Gitea (@alice)');
+
+    // Reserved system agents do not get forge account pickers.
+    await fireEvent.click(container.querySelector('.agents-system input') as HTMLInputElement);
+    const archivist = container.querySelectorAll('.agent')[1] as HTMLElement;
+    await fireEvent.click(button(container, 'Edit', archivist));
+    expect(container.querySelector('.agent-accounts-picker')).toBeNull();
   });
 });

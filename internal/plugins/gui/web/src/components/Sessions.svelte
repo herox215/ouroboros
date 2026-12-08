@@ -79,7 +79,7 @@
                 </span>
                 {#if session.ticket}
                   <span class="row-work">
-                    <span class="row-ticket">#{session.ticket}</span>
+                    <span class="row-ticket">{session.ticket}</span>
                     <span class="row-ticket-title">{session.work}</span>
                     {#if session.role}
                       <span class="row-role">{roleName(session.role)}</span>
@@ -122,7 +122,7 @@
                 <span title={exact(track.last)}>{t('sessions.last')} {ago(track.last, sessions.now)}</span>
               {/if}
               {#if track.ticket}
-                <span class="row-ticket">#{track.ticket}</span>
+                <span class="row-ticket">{track.ticket}</span>
                 <span>{track.work}</span>
                 {#if track.role}
                   <span>{roleName(track.role)}</span>

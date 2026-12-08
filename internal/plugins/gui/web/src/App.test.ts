@@ -9,7 +9,7 @@ import { Memories } from './lib/memories.svelte';
 import { Sessions } from './lib/sessions.svelte';
 import { SYSTEM, Themes } from './lib/themes.svelte';
 import { setLocale } from './lib/i18n';
-import type { BoardBridge, Link } from './lib/wire';
+import type { BoardBridge, BoardConfig, BoardSummary, Link } from './lib/wire';
 
 const link = (): Link => ({
   bridge: {
@@ -22,19 +22,60 @@ const link = (): Link => ({
   transport: { onEvents() {}, onEnded() {}, onRestarting() {} },
 });
 
-function boardBridge(): BoardBridge & { reads: number } {
-  const calls = { reads: 0 };
+function boardBridge(configs?: BoardConfig[]): BoardBridge & { reads: number; selectedIds: string[] } {
+  const list: BoardConfig[] = configs ?? [
+    { id: 'local', name: 'Local Board', source: 'local', listen_mentions: true },
+  ];
+  const calls = { reads: 0, selectedIds: [] as string[] };
   return Object.assign(calls, {
-    Board: async () => {
+    Boards: async (): Promise<BoardSummary[]> =>
+      list.map((config, idx) => ({
+        id: config.id,
+        name: config.name,
+        source: config.source,
+        active: idx + 1,
+        total: idx + 2,
+        config,
+      })),
+    Board: async (id?: string) => {
       calls.reads++;
+      const cfg = list.find((c) => c.id === id) ?? list[0];
+      calls.selectedIds.push(cfg.id);
       return {
-        lanes: [{ column: 'new' as const, cards: [{ id: 1, title: 'Dark mode', column: 'new' as const, changed: new Date().toISOString(), notes: 0 }] }],
-        pending: false,
+        config: cfg,
+        lanes: [{ id: 'new', name: 'New', order: 0 }],
+        items: [
+          {
+            id: '1',
+            key: `${cfg.id}#1`,
+            board_id: cfg.id,
+            title: cfg.id === 'gitea-app' ? 'Fix login' : 'Dark mode',
+            lane_id: 'new',
+            updated: new Date().toISOString(),
+          },
+        ],
       };
     },
     Ticket: async () => {
       throw new Error('not asked for');
     },
+    SaveBoard: async (cfg: BoardConfig) => cfg,
+    DeleteBoard: async () => {},
+    SyncBoard: async () => ({}),
+    BoardRules: async () => [],
+    SaveBoardRule: async (_b: string, r: import('./lib/wire').TriggerRule) => r,
+    ToggleBoardRule: async () => {
+      throw new Error('not asked for');
+    },
+    DeleteBoardRule: async () => {},
+    Accounts: async () => [],
+    AddAccount: async () => {
+      throw new Error('not asked for');
+    },
+    RenameAccount: async () => {
+      throw new Error('not asked for');
+    },
+    RemoveAccount: async () => {},
   });
 }
 
@@ -131,7 +172,6 @@ describe('App', () => {
       Agents: async () => [
         { id: 'thread', kind: 'thread', name: 'Luna' },
         { id: 'archivist', kind: 'archivist', name: 'Mnemosyne' },
-        { id: 'orchestrator', kind: 'orchestrator', name: 'Orchestrator' },
       ],
       UpdateAgent: async () => {
         throw new Error('not asked for');
@@ -289,5 +329,29 @@ describe('App', () => {
   it('says where it runs when it has no host at all', () => {
     const { container } = render(App, { props: { chat: null } });
     expect(container.textContent).toContain('This page runs only in the window of ouro.');
+  });
+
+  it('shows multi-board sub-navigation in the sidebar and switches between boards', async () => {
+    const bridge = boardBridge([
+      { id: 'local', name: 'Local Board', source: 'local', listen_mentions: true },
+      { id: 'gitea-app', name: 'App Repo', source: 'gitea', repo: 'team/app', listen_mentions: true },
+    ]);
+    const { container } = render(App, { props: { chat: new Chat(link()), board: new Board(bridge, 60_000) } });
+    await waitFor(() => expect(container.querySelectorAll('.sub-view')).toHaveLength(2));
+
+    const subButtons = [...container.querySelectorAll('.sub-view')] as HTMLButtonElement[];
+    expect(subButtons.map((b) => b.querySelector('.sub-view-name')?.textContent)).toEqual(['Local Board', 'App Repo']);
+    expect(subButtons.map((b) => b.querySelector('.sub-view-badge')?.textContent)).toEqual(['local', 'gitea']);
+    expect(subButtons.map((b) => b.querySelector('.sub-view-count')?.textContent)).toEqual(['1', '2']);
+
+    await fireEvent.click(subButtons[1]);
+    await waitFor(() => expect(container.querySelector('.card-title')?.textContent).toBe('Fix login'));
+    expect(container.querySelector('.board-bar-title h2')?.textContent).toBe('App Repo');
+    expect(subButtons[1].getAttribute('aria-pressed')).toBe('true');
+
+    await fireEvent.click(subButtons[0]);
+    await waitFor(() => expect(container.querySelector('.card-title')?.textContent).toBe('Dark mode'));
+    expect(container.querySelector('.board-bar-title h2')?.textContent).toBe('Local Board');
+    expect(subButtons[0].getAttribute('aria-pressed')).toBe('true');
   });
 });

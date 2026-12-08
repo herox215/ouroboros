@@ -1,12 +1,17 @@
 import type {
   AccessModels,
+  AddAccountInput,
   AgentBridge,
   AgentChange,
   AgentInfo,
   AgentJob,
   BoardBridge,
+  BoardConfig,
+  BoardItem,
+  BoardSummary,
   BoardView,
   Bridge,
+  ForgeAccount,
   GatewayBridge,
   GatewayChange,
   GatewayInfo,
@@ -23,8 +28,9 @@ import type {
   SessionTrack,
   Snapshot,
   State,
-  Ticket,
+  SyncResult,
   Transport,
+  TriggerRule,
   WireEvent,
 } from './wire';
 
@@ -40,9 +46,21 @@ interface WindowBindings {
   History(before: number): Promise<Snapshot>;
   Send(text: string): Promise<void>;
   Stop(): Promise<void>;
-  /** The board: a host from before it had one has neither. */
-  Board?(): Promise<BoardView>;
-  Ticket?(id: number): Promise<Ticket>;
+  /** Multi-board, trigger rules, and forge accounts, see board.go. */
+  Boards?(): Promise<BoardSummary[]>;
+  Board?(id?: string): Promise<BoardView>;
+  Ticket?(boardID: string, itemID: string): Promise<BoardItem>;
+  SaveBoard?(cfg: BoardConfig): Promise<BoardConfig>;
+  DeleteBoard?(id: string): Promise<void>;
+  SyncBoard?(id: string): Promise<SyncResult>;
+  BoardRules?(boardID: string): Promise<TriggerRule[]>;
+  SaveBoardRule?(boardID: string, rule: TriggerRule): Promise<TriggerRule>;
+  ToggleBoardRule?(boardID: string, ruleID: string, enabled: boolean): Promise<TriggerRule>;
+  DeleteBoardRule?(boardID: string, ruleID: string): Promise<void>;
+  Accounts?(): Promise<ForgeAccount[]>;
+  AddAccount?(input: AddAccountInput): Promise<ForgeAccount>;
+  RenameAccount?(id: string, name: string): Promise<ForgeAccount>;
+  RemoveAccount?(id: string): Promise<void>;
   /** The sessions: a host from before it had them has neither. */
   Sessions?(): Promise<SessionInfo[]>;
   Session?(id: string): Promise<SessionTrack>;
@@ -145,8 +163,20 @@ function wailsHost(): Host | null {
     Assets: () => Promise.resolve(bindings.Assets?.() ?? ''),
   };
   const board: BoardBridge = {
-    Board: () => bindings.Board?.() ?? noBoard(),
-    Ticket: (id) => bindings.Ticket?.(id) ?? noBoard(),
+    Boards: () => bindings.Boards?.() ?? noBoard(),
+    Board: (id?: string) => bindings.Board?.(id ?? '') ?? noBoard(),
+    Ticket: (boardID: string, itemID: string) => bindings.Ticket?.(boardID, itemID) ?? noBoard(),
+    SaveBoard: (cfg: BoardConfig) => bindings.SaveBoard?.(cfg) ?? noBoard(),
+    DeleteBoard: (id: string) => bindings.DeleteBoard?.(id) ?? noBoard(),
+    SyncBoard: (id: string) => bindings.SyncBoard?.(id) ?? noBoard(),
+    BoardRules: (boardID: string) => bindings.BoardRules?.(boardID) ?? noBoard(),
+    SaveBoardRule: (boardID: string, rule: TriggerRule) => bindings.SaveBoardRule?.(boardID, rule) ?? noBoard(),
+    ToggleBoardRule: (boardID: string, ruleID: string, enabled: boolean) => bindings.ToggleBoardRule?.(boardID, ruleID, enabled) ?? noBoard(),
+    DeleteBoardRule: (boardID: string, ruleID: string) => bindings.DeleteBoardRule?.(boardID, ruleID) ?? noBoard(),
+    Accounts: () => bindings.Accounts?.() ?? noBoard(),
+    AddAccount: (input: AddAccountInput) => bindings.AddAccount?.(input) ?? noBoard(),
+    RenameAccount: (id: string, name: string) => bindings.RenameAccount?.(id, name) ?? noBoard(),
+    RemoveAccount: (id: string) => bindings.RemoveAccount?.(id) ?? noBoard(),
   };
   const sessions: SessionBridge = {
     Sessions: () => bindings.Sessions?.() ?? noSessions(),

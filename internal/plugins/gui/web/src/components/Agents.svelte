@@ -5,16 +5,20 @@
   import { t, type Key } from '../lib/i18n';
   import { kindName } from '../lib/agentkind';
   import type { NodeOptions } from '../lib/nodeoptions.svelte';
+  import type { Board } from '../lib/board.svelte';
 
   let {
     agents,
     node = null,
+    board = null,
     onrenamed,
   }: {
     agents: Agents;
     /** The defaults of the options, which an agent without a model or an
      * effort of its own answers with: named where they are known. */
     node?: NodeOptions | null;
+    /** Multi-board store providing verified forge accounts for assignment. */
+    board?: Board | null;
     onrenamed?: (agent: AgentInfo) => void;
   } = $props();
 
@@ -30,7 +34,7 @@
 
   const list = $derived(agents.list ?? []);
 
-  /** The system agents, the archivist and the orchestrator, are hidden until
+  /** The system agents, such as the archivist, are hidden until
    * the owner asks for them; the window remembers that, where it can. */
   const SYSTEM_KEY = 'ouro.agents.system';
 
@@ -62,13 +66,37 @@
   /** The agent being edited, NEW_AGENT for one being made, and what is typed
    * for it. */
   let editing = $state<string | null>(null);
-  const EMPTY: AgentChange = { name: '', description: '', soul: '', access: '', model: '', effort: '' };
-  let draft = $state<AgentChange>({ ...EMPTY });
+  const EMPTY: AgentChange = { name: '', description: '', soul: '', access: '', model: '', effort: '', accounts: [] };
+  let draft = $state<AgentChange>({ ...EMPTY, accounts: [] });
   let field = $state<HTMLInputElement | null>(null);
   /** The agent the owner is asked whether to remove. */
   let removing = $state<string | null>(null);
 
+  $effect(() => {
+    if (board) void board.refreshAccounts();
+  });
+
   const editedAgent = $derived(list.find((candidate) => candidate.id === editing));
+
+  function sameAccounts(a: string[] | undefined, b: string[] | undefined): boolean {
+    const left = a ?? [];
+    const right = b ?? [];
+    return left.length === right.length && left.every((id, idx) => id === right[idx]);
+  }
+
+  function toggleAccount(accountID: string): void {
+    const current = draft.accounts ?? [];
+    if (current.includes(accountID)) {
+      draft.accounts = current.filter((id) => id !== accountID);
+    } else {
+      draft.accounts = [...current, accountID];
+    }
+  }
+
+  function accountLabel(id: string): string {
+    const acc = board?.accounts.find((a) => a.id === id);
+    return acc ? `${acc.name} (@${acc.username})` : id;
+  }
 
   const unchanged = $derived.by(() => {
     if (draft.name.trim() === '') return true;
@@ -80,7 +108,8 @@
       draft.soul.trim() === (agent?.soul ?? '') &&
       draft.access === (agent?.access ?? '') &&
       draft.model === (agent?.model ?? '') &&
-      draft.effort === (agent?.effort ?? '')
+      draft.effort === (agent?.effort ?? '') &&
+      sameAccounts(draft.accounts, agent?.accounts)
     );
   });
 
@@ -173,16 +202,17 @@
       access: agent.access ?? '',
       model: agent.model ?? '',
       effort: agent.effort ?? '',
+      accounts: [...(agent.accounts ?? [])],
     });
   }
 
   function create(): Promise<void> {
-    return open(NEW_AGENT, { ...EMPTY });
+    return open(NEW_AGENT, { ...EMPTY, accounts: [] });
   }
 
   function cancel(): void {
     editing = null;
-    draft = { ...EMPTY };
+    draft = { ...EMPTY, accounts: [] };
     agents.clearChangeError();
   }
 
@@ -192,9 +222,17 @@
       if (unchanged && draft.name.trim() !== '') cancel();
       return;
     }
-    // What a system agent is for is fixed: it takes no description.
+    // What a system agent is for is fixed: it takes no description or forge accounts.
     const description = editedAgent?.reserved ? '' : draft.description.trim();
-    const change = { name: draft.name.trim(), description, soul: draft.soul.trim(), access: draft.access, model: draft.model, effort: draft.effort };
+    const change: AgentChange = {
+      name: draft.name.trim(),
+      description,
+      soul: draft.soul.trim(),
+      access: draft.access,
+      model: draft.model,
+      effort: draft.effort,
+      ...(editedAgent?.reserved ? {} : { accounts: [...(draft.accounts ?? [])] }),
+    };
     const was = editedAgent;
     const saved = editing === NEW_AGENT ? await agents.create(change) : await agents.update(editing, change);
     if (!saved) {
@@ -333,6 +371,28 @@
       <p class="agent-hint agent-default">{t('agents.default')}: {node.llms.effort || t('models.effort.auto')}</p>
     {/if}
 
+    {#if !reserved && board}
+      <span class="agent-label">{t('agents.accounts')}</span>
+      {#if board.accounts.length === 0}
+        <p class="agent-hint">{t('agents.accounts.none')}</p>
+      {:else}
+        <div class="agent-accounts-picker">
+          {#each board.accounts as acc (acc.id)}
+            <label class="agent-account-opt">
+              <input
+                type="checkbox"
+                checked={(draft.accounts ?? []).includes(acc.id)}
+                disabled={agents.saving === id}
+                onchange={() => toggleAccount(acc.id)}
+              />
+              <span>{acc.name} <small>({acc.platform} · @{acc.username})</small></span>
+            </label>
+          {/each}
+        </div>
+        <p class="agent-hint">{t('agents.accounts.hint')}</p>
+      {/if}
+    {/if}
+
     {#if agents.changeError}
       <p class="agent-error" role="alert">{agents.changeError}</p>
     {/if}
@@ -398,6 +458,12 @@
               {/if}
               {#if agent.effort}
                 <p class="agent-effort"><span class="agent-label">{t('agents.effort')}</span> {agent.effort}</p>
+              {/if}
+              {#if agent.accounts && agent.accounts.length > 0}
+                <p class="agent-effort">
+                  <span class="agent-label">{t('agents.accounts')}</span>
+                  {agent.accounts.map(accountLabel).join(', ')}
+                </p>
               {/if}
               {#if agent.soul}
                 <p class="agent-soul"><span class="agent-label">{t('agents.soul')}</span> {agent.soul}</p>

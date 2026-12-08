@@ -272,8 +272,20 @@ func (w *webFront) routes() http.Handler {
 	mux.HandleFunc("GET /api/history", w.guard(w.history))
 	mux.HandleFunc("POST /api/send", w.guard(w.send))
 	mux.HandleFunc("POST /api/stop", w.guard(w.stop))
+	mux.HandleFunc("GET /api/boards", w.guard(w.boards))
 	mux.HandleFunc("GET /api/board", w.guard(w.board))
 	mux.HandleFunc("GET /api/ticket", w.guard(w.ticket))
+	mux.HandleFunc("POST /api/board/save", w.guard(w.saveBoard))
+	mux.HandleFunc("POST /api/board/delete", w.guard(w.deleteBoard))
+	mux.HandleFunc("POST /api/board/sync", w.guard(w.syncBoard))
+	mux.HandleFunc("GET /api/board/rules", w.guard(w.boardRules))
+	mux.HandleFunc("POST /api/board/rule/save", w.guard(w.saveBoardRule))
+	mux.HandleFunc("POST /api/board/rule/toggle", w.guard(w.toggleBoardRule))
+	mux.HandleFunc("POST /api/board/rule/delete", w.guard(w.deleteBoardRule))
+	mux.HandleFunc("GET /api/accounts", w.guard(w.accountsList))
+	mux.HandleFunc("POST /api/account/add", w.guard(w.addAccount))
+	mux.HandleFunc("POST /api/account/rename", w.guard(w.renameAccount))
+	mux.HandleFunc("POST /api/account/remove", w.guard(w.removeAccount))
 	mux.HandleFunc("GET /api/sessions", w.guard(w.sessions))
 	mux.HandleFunc("GET /api/session", w.guard(w.session))
 	mux.HandleFunc("GET /api/agents", w.guard(w.agents))
@@ -628,32 +640,6 @@ func (w *webFront) history(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(rw, snapshot)
-}
-
-// board shows the board of the profile, as the window does. It is the same
-// for every tab, so it needs no window of the tab that asks.
-func (w *webFront) board(rw http.ResponseWriter, _ *http.Request) {
-	board, err := w.profile.board()
-	if err != nil {
-		fail(rw, err)
-		return
-	}
-	reply(rw, board)
-}
-
-// ticket shows one ticket of the board in full.
-func (w *webFront) ticket(rw http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.URL.Query().Get("id"))
-	if err != nil {
-		http.Error(rw, "a ticket is named by its number", http.StatusBadRequest)
-		return
-	}
-	ticket, err := w.profile.ticket(id)
-	if err != nil {
-		fail(rw, err)
-		return
-	}
-	reply(rw, ticket)
 }
 
 // sessions lists the sessions of the profile, as the window does. It reads

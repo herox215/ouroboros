@@ -14,9 +14,9 @@ export const NEW_AGENT = '';
 
 /**
  * The agents of the profile, as the window shows them: the agent of the
- * thread, which is called as the profile is, the archivist, the orchestrator
- * and those the owner made. They change only when the owner changes them, so
- * the store reads them when the view is shown, not on a timer.
+ * thread, which is called as the profile is, the archivist, and those the
+ * owner made. They change only when the owner changes them, so the store reads
+ * them when the view is shown, not on a timer.
  */
 export class Agents {
   readonly #bridge: Bridge;

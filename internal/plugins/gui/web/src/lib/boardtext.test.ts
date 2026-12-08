@@ -23,7 +23,6 @@ describe('the words of the board', () => {
   it('names who wrote a note, a session by the start of its ID', () => {
     setLocale('en');
     expect(byName('thread')).toBe('Thread');
-    expect(byName('orchestrator')).toBe('Orchestrator');
     expect(byName('board')).toBe('Board');
     expect(byName('session 0123456789abcdef')).toBe('Session 01234567');
     expect(byName('someone else')).toBe('someone else');

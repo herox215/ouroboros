@@ -4,17 +4,20 @@
   import type { NodeOptions } from '../lib/nodeoptions.svelte';
   import type { Agents } from '../lib/agents.svelte';
   import type { Gateways } from '../lib/gateways.svelte';
+  import type { Board } from '../lib/board.svelte';
   import ThemeOptions from './ThemeOptions.svelte';
   import BackgroundOptions from './BackgroundOptions.svelte';
   import AccessOptions from './AccessOptions.svelte';
   import ModelOptions from './ModelOptions.svelte';
   import GatewayOptions from './GatewayOptions.svelte';
+  import AccountsOptions from './AccountsOptions.svelte';
 
   let {
     themes,
     node = null,
     gateways = null,
     agents = null,
+    board = null,
     onagents,
   }: {
     themes: Themes;
@@ -23,6 +26,8 @@
     gateways?: Gateways | null;
     /** The agents, whose own models go before the defaults. */
     agents?: Agents | null;
+    /** Multi-board store providing verified forge accounts. */
+    board?: Board | null;
     onagents?: () => void;
   } = $props();
 
@@ -30,8 +35,13 @@
    * answers through, which are those of the node and hold for every window,
    * and how this window looks. A host without the options of the node shows
    * the look alone. */
-  type Tab = 'models' | 'accesses' | 'gateways' | 'appearance';
-  const tabs = $derived<Tab[]>([...(node ? (['models', 'accesses'] as Tab[]) : []), ...(node && gateways ? (['gateways'] as Tab[]) : []), 'appearance']);
+  type Tab = 'models' | 'accesses' | 'accounts' | 'gateways' | 'appearance';
+  const tabs = $derived<Tab[]>([
+    ...(node ? (['models', 'accesses'] as Tab[]) : []),
+    ...(board ? (['accounts'] as Tab[]) : []),
+    ...(node && gateways ? (['gateways'] as Tab[]) : []),
+    'appearance',
+  ]);
 
   /** The window remembers the part it showed, where it can. */
   const TAB_KEY = 'ouro.options.tab';
@@ -39,7 +49,7 @@
   function storedTab(): Tab | null {
     try {
       const stored = localStorage.getItem(TAB_KEY);
-      return stored === 'models' || stored === 'accesses' || stored === 'gateways' || stored === 'appearance' ? stored : null;
+      return stored === 'models' || stored === 'accesses' || stored === 'accounts' || stored === 'gateways' || stored === 'appearance' ? stored : null;
     } catch {
       return null;
     }
@@ -93,6 +103,10 @@
     {:else if name === 'accesses'}
       <circle cx="8" cy="12" r="3.5" />
       <path d="M11.5 12H21M17 12v3.5M20 12v2.5" />
+    {:else if name === 'accounts'}
+      <circle cx="9" cy="8.5" r="3" />
+      <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" />
+      <path d="M16 11h5M18.5 8.5v5" />
     {:else if name === 'gateways'}
       <path d="M4 5.5h16v10H12l-4.5 3.5v-3.5H4z" />
     {:else}
@@ -126,7 +140,9 @@
     {/if}
 
     <div class="panel" role={tabs.length > 1 ? 'tabpanel' : undefined} id="prefs-panel-{tab}" aria-labelledby={tabs.length > 1 ? `prefs-tab-${tab}` : undefined}>
-      {#if node && tab === 'gateways' && gateways}
+      {#if tab === 'accounts' && board}
+        <AccountsOptions {board} />
+      {:else if node && tab === 'gateways' && gateways}
         <GatewayOptions {gateways} />
       {:else if node && tab !== 'appearance' && !node.list && !node.error}
         <p class="prefs-hint" role="status">{t('options.loading')}</p>

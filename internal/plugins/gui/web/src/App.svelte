@@ -110,6 +110,11 @@
   });
 
   $effect(() => {
+    if (!board) return;
+    void board.refreshBoards();
+  });
+
+  $effect(() => {
     if (!board || view !== 'board') return;
     board.start();
     return () => board.stop();
@@ -247,12 +252,44 @@
       </div>
       <nav class="views" aria-label={t('view.label')}>
         {#each views as name (name)}
-          <button
-            type="button"
-            aria-pressed={view === name}
-            title={collapsed ? t(`view.${name}`) : undefined}
-            onclick={() => choose(name)}
-          >{@render icon(name)}<span class="view-name">{t(`view.${name}`)}</span></button>
+          {#if name === 'board' && board && board.boards.length > 1}
+            <div class="view-group">
+              <button
+                type="button"
+                aria-pressed={view === 'board'}
+                title={collapsed ? t('view.board') : undefined}
+                onclick={() => choose('board')}
+              >{@render icon('board')}<span class="view-name">{t('view.board')}</span></button>
+              {#if !collapsed}
+                <div class="sub-views">
+                  {#each board.boards as b (b.id)}
+                    <button
+                      type="button"
+                      class="sub-view"
+                      aria-pressed={view === 'board' && board.selected === b.id}
+                      onclick={() => {
+                        board.select(b.id);
+                        choose('board');
+                      }}
+                    >
+                      <span class="sub-view-name">{b.name}</span>
+                      <span class="sub-view-badge">{b.source}</span>
+                      {#if b.active > 0}
+                        <span class="sub-view-count">{b.active}</span>
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {:else}
+            <button
+              type="button"
+              aria-pressed={view === name}
+              title={collapsed ? t(`view.${name}`) : undefined}
+              onclick={() => choose(name)}
+            >{@render icon(name)}<span class="view-name">{t(`view.${name}`)}</span></button>
+          {/if}
         {/each}
       </nav>
       {#if options}
@@ -280,17 +317,17 @@
     </header>
 
     {#if board && view === 'board'}
-      <BoardView {board} {names} />
+      <BoardView {board} {names} agents={agents?.list ?? []} />
     {:else if sessions && view === 'sessions'}
       <SessionsView {sessions} {names} />
     {:else if agents && view === 'agents'}
-      <AgentsView {agents} {node} onrenamed={renamed} />
+      <AgentsView {agents} {node} {board} onrenamed={renamed} />
     {:else if jobs && view === 'jobs'}
       <JobsView {jobs} {names} />
     {:else if memories && view === 'memories'}
       <MemoriesView {memories} />
     {:else if themes && view === 'options'}
-      <OptionsView {themes} {node} {gateways} {agents} onagents={agents ? () => choose('agents') : undefined} />
+      <OptionsView {themes} {node} {gateways} {agents} {board} onagents={agents ? () => choose('agents') : undefined} />
     {:else}
       <Transcript
         entries={chat.entries}

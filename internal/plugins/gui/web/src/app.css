@@ -1565,3 +1565,66 @@ select.prefs-input {
   padding: 0;
   list-style: none;
 }
+
+/* Multi-board navigation group in sidebar */
+.view-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sub-views {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 24px;
+}
+
+.sub-view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+
+.sub-view-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.sub-view-badge {
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sub-view-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.agent-accounts-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.agent-account-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}

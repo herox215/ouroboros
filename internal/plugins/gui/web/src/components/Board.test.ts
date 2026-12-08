@@ -4,57 +4,208 @@ import { tick } from 'svelte';
 import BoardView from './Board.svelte';
 import { Board } from '../lib/board.svelte';
 import { setLocale } from '../lib/i18n';
-import type { BoardBridge, BoardView as View, Ticket } from '../lib/wire';
+import type {
+  AgentInfo,
+  BoardBridge,
+  BoardConfig,
+  BoardItem,
+  BoardSummary,
+  BoardView as View,
+  Lane,
+  TriggerRule,
+} from '../lib/wire';
 
 const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
+const CONFIG: BoardConfig = {
+  id: 'local',
+  name: 'Local Board',
+  source: 'local',
+  listen_mentions: true,
+};
+
+const SUMMARY: BoardSummary = {
+  id: CONFIG.id,
+  name: CONFIG.name,
+  source: CONFIG.source,
+  active: 3,
+  total: 4,
+  config: CONFIG,
+};
+
+const LANES: Lane[] = [
+  { id: 'done', name: 'Done', terminal: true, order: 4 },
+  { id: 'new', name: 'New', order: 0 },
+  { id: 'ready', name: 'Ready', order: 1 },
+  { id: 'review', name: 'Code Review', order: 3 },
+  { id: 'progress', name: 'In Progress', order: 2 },
+];
+
 const full = (): View => ({
-  lanes: [
+  config: CONFIG,
+  lanes: LANES,
+  items: [
     {
-      column: 'new',
-      cards: [
-        { id: 4, title: 'Search', column: 'new', changed: at(1), notes: 0 },
-        { id: 1, title: 'Dark mode', column: 'new', role: 'refinement', session: '0123456789abcdef', since: at(5), changed: at(5), notes: 1 },
+      id: '4',
+      key: 'local#4',
+      board_id: 'local',
+      title: 'Search',
+      lane_id: 'new',
+      created: at(10),
+      updated: at(1),
+    },
+    {
+      id: '1',
+      key: 'local#1',
+      board_id: 'local',
+      title: 'Dark mode',
+      lane_id: 'new',
+      url: 'https://git.example.com/team/app/issues/1',
+      created: at(20),
+      updated: at(5),
+      comments: [{ id: 'c1', author: 'thread', body: 'Initial note', created: at(5) }],
+      reviews: [
+        {
+          id: 'pr-1',
+          number: 12,
+          title: 'feat: dark mode',
+          state: 'open',
+          head_branch: 'feat/dark-mode',
+          check_state: 'success',
+        },
       ],
     },
-    { column: 'ready', cards: [] },
-    { column: 'progress', cards: [] },
-    { column: 'blocked', cards: [{ id: 2, title: 'Export', column: 'blocked', from: 'new', reason: '1. Which separator?', told: true, changed: at(90), notes: 3 }] },
-    { column: 'done', cards: [{ id: 3, title: 'Typo', column: 'done', changed: at(3000), notes: 2 }] },
+    {
+      id: '2',
+      key: 'local#2',
+      board_id: 'local',
+      title: 'Export',
+      lane_id: 'review',
+      created: at(200),
+      updated: at(90),
+      comments: [
+        { id: 'c1', author: 'session aaaaaaaa11111111', body: 'moved to review', created: at(100) },
+        { id: 'c2', author: 'thread', body: 'a semicolon,\nand UTF-8', created: at(95) },
+      ],
+    },
+    {
+      id: '3',
+      key: 'local#3',
+      board_id: 'local',
+      title: 'Typo',
+      lane_id: 'done',
+      created: at(3100),
+      updated: at(3000),
+      comments: [
+        { id: 'c1', author: 'thread', body: 'check footer', created: at(3050) },
+        { id: 'c2', author: 'board', body: 'done', created: at(3000) },
+      ],
+    },
   ],
-  looked: { at: at(2), session: 'look-session', result: 'Told the thread.' },
-  pending: true,
+  sessions: {
+    s1: {
+      session_id: '0123456789abcdef',
+      item_id: '1',
+      agent_id: 'agent-2f288108',
+      last_active: at(5),
+      active: true,
+    },
+    s2: {
+      session_id: 'aaaaaaaa11111111',
+      item_id: '2',
+      agent_id: 'agent-2f288108',
+      last_active: at(100),
+      active: false,
+    },
+    s3: {
+      session_id: 'bbbbbbbb22222222',
+      item_id: '2',
+      agent_id: 'thread',
+      last_active: at(95),
+      active: true,
+    },
+  },
+  worktrees: {
+    'local#2': {
+      item_id: '2',
+      path: '/srv/app/.worktrees/export',
+      branch: 'feat/export',
+      protected: true,
+      protection_reason: 'open PR',
+    },
+  },
+  last_sync: at(2),
 });
 
-const blocked = (): Ticket => ({
-  id: 2,
+const detailed = (): BoardItem => ({
+  id: '2',
+  key: 'local#2',
+  board_id: 'local',
   title: 'Export',
-  text: 'The table as **CSV**.',
-  directory: '/srv/app',
-  column: 'blocked',
-  from: 'new',
-  reason: '1. Which separator?\n2. Which encoding?',
-  told: true,
+  body: 'The table as **CSV**.',
+  lane_id: 'review',
+  url: 'https://git.example.com/team/app/issues/2',
   created: at(200),
-  changed: at(90),
-  runs: [
-    { session: 'aaaaaaaa11111111', role: 'refinement', began: at(120), ended: at(100), outcome: 'blocked' },
-    { session: 'bbbbbbbb22222222', role: 'refinement', began: at(95) },
+  updated: at(90),
+  reviews: [
+    {
+      id: 'pr-2',
+      number: 19,
+      title: 'feat: csv export',
+      state: 'open',
+      head_branch: 'feat/export',
+      check_state: 'pending',
+      url: 'https://git.example.com/team/app/pulls/19',
+    },
   ],
-  notes: [
-    { at: at(100), by: 'session aaaaaaaa11111111', text: 'moved from new to blocked' },
-    { at: at(95), by: 'thread', text: 'a semicolon,\nand UTF-8' },
+  comments: [
+    { id: 'c1', author: 'session aaaaaaaa11111111', body: 'moved from new to review', created: at(100) },
+    { id: 'c2', author: 'thread', body: 'a semicolon,\nand UTF-8', created: at(95) },
   ],
 });
 
-function mount(bridge: Partial<BoardBridge>) {
-  const board = new Board({
+function makeBridge(over: Partial<BoardBridge> = {}): BoardBridge {
+  let rules: TriggerRule[] = [];
+  return {
+    Boards: async () => [SUMMARY],
     Board: async () => full(),
-    Ticket: async () => blocked(),
-    ...bridge,
-  });
-  const { container } = render(BoardView, { props: { board } });
-  return { board, container };
+    Ticket: async () => detailed(),
+    SaveBoard: async (cfg) => cfg,
+    DeleteBoard: async () => {},
+    SyncBoard: async () => ({ lanes: LANES, items: full().items, changed: false }),
+    BoardRules: async () => rules,
+    SaveBoardRule: async (_boardID, rule) => {
+      const idx = rules.findIndex((r) => r.id === rule.id);
+      if (idx >= 0) rules = rules.map((r, i) => (i === idx ? rule : r));
+      else rules = [...rules, rule];
+      return rule;
+    },
+    ToggleBoardRule: async (_boardID, ruleID, enabled) => {
+      rules = rules.map((r) => (r.id === ruleID ? { ...r, enabled } : r));
+      return rules.find((r) => r.id === ruleID)!;
+    },
+    DeleteBoardRule: async (_boardID, ruleID) => {
+      rules = rules.filter((r) => r.id !== ruleID);
+    },
+    Accounts: async () => [],
+    AddAccount: async () => {
+      throw new Error('unused');
+    },
+    RenameAccount: async () => {
+      throw new Error('unused');
+    },
+    RemoveAccount: async () => {},
+    ...over,
+  };
+}
+
+function mount(
+  bridge: Partial<BoardBridge> = {},
+  extra: { names?: Record<string, string>; agents?: AgentInfo[] } = {},
+) {
+  const board = new Board(makeBridge(bridge));
+  const rendered = render(BoardView, { props: { board, ...extra } });
+  return { board, ...rendered };
 }
 
 const texts = (container: Element, selector: string) =>
@@ -63,70 +214,58 @@ const texts = (container: Element, selector: string) =>
 describe('Board', () => {
   beforeEach(() => setLocale('en'));
 
-  it('says that it reads the board until it has it', async () => {
+  it('shows no boards configured when empty, and reading status while a board view loads', async () => {
     const { board, container } = mount({});
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Reading the board …');
+    expect(texts(container, '.empty-title')).toEqual(['No boards configured']);
     expect(container.querySelector('.lanes')).toBeNull();
+
+    // Once boards list is known but view has not loaded yet, it shows loading status.
+    await board.refreshBoards();
+    await tick();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Reading the board …');
+
     await board.refresh();
     await tick();
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(container.querySelector('.lanes')).not.toBeNull();
   });
 
-  it('shows a lane a column with its tickets, and how each stands', async () => {
-    const { board, container } = mount({});
+  it('shows dynamic lanes sorted by order with tickets, sessions, reviews, and worktrees', async () => {
+    const { board, container } = mount({}, { names: { thread: 'pythia', 'agent-2f288108': 'Jeff' } });
     await board.refresh();
     await tick();
-    expect(texts(container, '.lane-head h2')).toEqual(['New', 'Ready', 'In progress', 'Blocked', 'Done']);
+
+    expect(container.querySelector('.board-bar-title h2')?.textContent).toBe('Local Board');
+    expect(container.querySelector('.source-badge')?.textContent).toBe('local');
+    // Lanes are sorted by order (0..4), not input array order.
+    expect(texts(container, '.lane-head h2')).toEqual(['New', 'Ready', 'In Progress', 'Code Review', 'Done']);
     expect(texts(container, '.lane-count')).toEqual(['2', '0', '0', '1', '1']);
     expect(texts(container, '.lane[data-column="new"] .card-title')).toEqual(['Search', 'Dark mode']);
     expect(texts(container, '.lane[data-column="ready"] .lane-empty')).toEqual(['Nothing here']);
-    // The lane names its heading, for who does not see the columns.
-    const lane = container.querySelector('.lane[data-column="blocked"]') as HTMLElement;
-    expect(document.getElementById(lane.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Blocked');
+
+    // The lane names its heading for assistive tech.
+    const lane = container.querySelector('.lane[data-column="review"]') as HTMLElement;
+    expect(document.getElementById(lane.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Code Review');
+
     const [search, dark] = [...container.querySelectorAll('.lane[data-column="new"] .card')];
-    expect(texts(search, '.card-id')).toEqual(['#4']);
+    expect(texts(search, '.card-id')).toEqual(['local#4']);
     expect(search.querySelector('.card-work')).toBeNull();
     expect(texts(search, '.card-meta')).toEqual(['changed 1 min. ago']);
-    expect(texts(dark, '.card-work')).toEqual(['Refinement · 5 min. ago']);
+
+    expect(texts(dark, '.card-work')).toEqual(['Jeff · 5 min. ago']);
+    expect(texts(dark, '.review-badge')).toEqual(['PR#12 open · feat/dark-mode (success)']);
     expect(texts(dark, '.card-meta')).toEqual(['changed 5 min. ago 1 note']);
-    const export_ = container.querySelector('.lane[data-column="blocked"] .card') as HTMLElement;
-    expect(texts(export_, '.card-reason')).toEqual(['1. Which separator?']);
-    expect(texts(export_, '.card-meta')).toEqual(['changed 1 hr. ago 3 notes ✓ You were told']);
+
+    const exportCard = container.querySelector('.lane[data-column="review"] .card') as HTMLElement;
+    expect(texts(exportCard, '.card-work')).toEqual(['pythia · 1 hr. ago']);
+    expect(texts(exportCard, '.card-worktree')).toEqual(['⎇ feat/export 🔒']);
+    expect(texts(exportCard, '.card-meta')).toEqual(['changed 1 hr. ago 2 notes']);
     expect(texts(container, '.lane[data-column="done"] .card-meta')).toEqual(['changed 2 days ago 2 notes']);
-  });
-
-  it('says when the orchestrator looked, and that it looks again', async () => {
-    const { board, container } = mount({});
-    await board.refresh();
-    await tick();
-    expect(texts(container, '.board-foot')).toEqual([
-      'The orchestrator last looked 2 min. ago: Told the thread. The board changed since: it looks again within a minute.',
-    ]);
-  });
-
-  it('says that the orchestrator has not looked yet', async () => {
-    const view = full();
-    delete view.looked;
-    view.pending = false;
-    const { board, container } = mount({ Board: async () => view });
-    await board.refresh();
-    await tick();
-    expect(texts(container, '.board-foot')).toEqual(['The orchestrator has not looked yet.']);
-  });
-
-  it('ends what the orchestrator said nothing of with a full stop', async () => {
-    const view = full();
-    view.looked = { at: at(2), session: 'look-session' };
-    view.pending = false;
-    const { board, container } = mount({ Board: async () => view });
-    await board.refresh();
-    await tick();
-    expect(texts(container, '.board-foot')).toEqual(['The orchestrator last looked 2 min. ago.']);
+    expect(texts(container, '.board-foot')).toEqual(['Last synced 2 min. ago']);
   });
 
   it('invites to the first ticket on a board that has none', async () => {
-    const empty: View = { lanes: full().lanes.map((lane) => ({ ...lane, cards: [] })), pending: false };
+    const empty: View = { config: CONFIG, lanes: LANES, items: [] };
     const { board, container } = mount({ Board: async () => empty });
     await board.refresh();
     await tick();
@@ -160,15 +299,15 @@ describe('Board', () => {
     await board.refresh();
     await tick();
     expect(container.querySelector('[role="dialog"]')).toBeNull();
-    const card = container.querySelector('.lane[data-column="blocked"] .card') as HTMLButtonElement;
+    const card = container.querySelector('.lane[data-column="review"] .card') as HTMLButtonElement;
     expect(card.getAttribute('aria-expanded')).toBe('false');
     await fireEvent.click(card);
     await waitFor(() => expect(container.querySelector('#ticket-title')?.textContent).toBe('Export'));
-    expect(board.opened).toBe(2);
+    expect(board.opened).toBe('2');
     expect(card.getAttribute('aria-expanded')).toBe('true');
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
     expect(document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Export');
-    // The panel takes the focus, and gives it back to the card it came from.
+    // The panel takes focus, and gives it back to the card it came from.
     const closer = dialog.querySelector('.ticket-close') as HTMLButtonElement;
     expect(document.activeElement).toBe(closer);
     expect(closer.getAttribute('aria-label')).toBe('Close the ticket');
@@ -185,69 +324,62 @@ describe('Board', () => {
     expect(document.activeElement).toBe(card);
   });
 
-  it('shows the ticket in full: why it is blocked, what is to be done, its sessions and notes', async () => {
-    const { board, container } = mount({});
+  it('shows the ticket in full: body, linked reviews, worktree, sessions and notes', async () => {
+    const { board, container } = mount({}, { names: { thread: 'pythia', 'agent-2f288108': 'Jeffrey' } });
     await board.refresh();
-    await board.open(2);
+    await board.open('2');
     await tick();
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    expect(texts(dialog, '.ticket-id')).toEqual(['#2 Blocked']);
-    expect(dialog.querySelector('.chip')?.getAttribute('data-column')).toBe('blocked');
-    expect(texts(dialog, '.ticket-meta')).toEqual(['created 3 hr. ago changed 1 hr. ago ✓ You were told']);
-    expect(texts(dialog, '.ticket-part h3')).toEqual(['Why it does not go on', 'What is to be done', 'Project', 'Sessions', 'Notes']);
-    expect(dialog.querySelector('.ticket-part.blocked .plain')?.textContent).toBe('1. Which separator?\n2. Which encoding?');
-    expect(texts(dialog, '.ticket-from')).toEqual(['came from New']);
-    // What is to be done is formatted; what was noted is shown as written.
+    expect(texts(dialog, '.ticket-id')).toEqual(['local#2 Code Review Open external link ↗']);
+    expect(dialog.querySelector('.chip')?.getAttribute('data-column')).toBe('review');
+    expect(texts(dialog, '.ticket-meta')).toEqual(['created 3 hr. ago changed 1 hr. ago']);
+    expect(texts(dialog, '.ticket-part h3')).toEqual([
+      'What is to be done',
+      'Linked Pull / Merge Requests',
+      'Worktree',
+      'Sessions',
+      'Notes',
+    ]);
     expect(dialog.querySelector('.ticket-part .markdown strong')?.textContent).toBe('CSV');
-    expect(texts(dialog, '.ticket-directory')).toEqual(['/srv/app']);
-    // The session that works comes first, as the latest note does.
-    expect(texts(dialog, '.run')).toEqual(['Refinement bbbbbbbb working · 1 hr. ago', 'Refinement aaaaaaaa ended 1 hr. ago · Blocked']);
-    expect([...dialog.querySelectorAll('.run')].map((run) => run.classList.contains('working'))).toEqual([true, false]);
-    expect(dialog.querySelector('.run-session')?.getAttribute('title')).toBe('bbbbbbbb22222222');
+    expect(dialog.querySelector('.ticket-directory')?.textContent).toContain('feat/export · /srv/app/.worktrees/export');
+    expect(dialog.querySelector('.ticket-directory')?.textContent).toContain('open PR');
+    expect(texts(dialog, '.run-agent')).toEqual(['Jeffrey', 'pythia']);
     expect(texts(dialog, '.note-head')).toEqual(['Thread 1 hr. ago', 'Session aaaaaaaa 1 hr. ago']);
-    expect(dialog.querySelector('.ticket-note .plain')?.textContent).toBe('a semicolon,\nand UTF-8');
-    expect([...dialog.querySelectorAll('.ticket-note')].map((note) => note.getAttribute('data-by'))).toEqual(['thread', 'session']);
   });
 
-  it('shows the result of a ticket that is done, and says what a ticket lacks', async () => {
-    const done: Ticket = { id: 3, title: 'Typo', text: 'In the footer.', column: 'done', result: 'Fixed in `footer.html`.', created: at(3100), changed: at(3000), runs: [{ session: 'cccccccc', role: 'implementation', began: at(3010), ended: at(3000) }] };
-    const { board, container } = mount({ Ticket: async () => done });
-    await board.refresh();
-    await board.open(3);
-    await tick();
-    const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    expect(texts(dialog, '.ticket-part h3')).toEqual(['Result', 'What is to be done', 'Sessions', 'Notes']);
-    expect(dialog.querySelector('.ticket-part.result code')?.textContent).toBe('footer.html');
-    expect(texts(dialog, '.ticket-meta')).toEqual(['created 2 days ago changed 2 days ago']);
-    expect(texts(dialog, '.run')).toEqual(['Implementation cccccccc ended 2 days ago ·']);
-    expect(texts(dialog, '.ticket-none')).toEqual(['Nothing was noted yet.']);
-  });
-
-  it('says that no session worked on a ticket yet, and nothing of a block that has no reason', async () => {
-    const fresh: Ticket = { id: 4, title: 'Search', text: 'Over all notes.', column: 'blocked', created: at(1), changed: at(1) };
+  it('says that no session or note exists on a fresh ticket', async () => {
+    const fresh: BoardItem = {
+      id: '4',
+      key: 'local#4',
+      board_id: 'local',
+      title: 'Search',
+      body: 'Over all notes.',
+      lane_id: 'new',
+      created: at(1),
+      updated: at(1),
+    };
     const { board, container } = mount({ Ticket: async () => fresh });
     await board.refresh();
-    await board.open(4);
+    await board.open('4');
     await tick();
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    expect(dialog.querySelector('.ticket-part.blocked')).toBeNull();
     expect(texts(dialog, '.ticket-none')).toEqual(['No session has worked on it yet.', 'Nothing was noted yet.']);
   });
 
   it('says that it reads the ticket, and why it cannot', async () => {
     let fail: Error | null = null;
-    let release!: (ticket: Ticket) => void;
+    let release!: (ticket: BoardItem) => void;
     const { board, container } = mount({
-      Ticket: () => (fail ? Promise.reject(fail) : new Promise<Ticket>((resolve) => (release = resolve))),
+      Ticket: () => (fail ? Promise.reject(fail) : new Promise<BoardItem>((resolve) => (release = resolve))),
     });
     await board.refresh();
-    const opening = board.open(2);
+    const opening = board.open('2');
     await tick();
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
-    expect(texts(dialog, '.ticket-id')).toEqual(['#2']);
+    expect(texts(dialog, '.ticket-id')).toEqual(['2']);
     expect(texts(dialog, '[role="status"]')).toEqual(['Reading the ticket …']);
     expect(dialog.querySelector('#ticket-title')?.textContent).toBe('');
-    release(blocked());
+    release(detailed());
     await opening;
     await tick();
     expect(dialog.querySelector('[role="status"]')).toBeNull();
@@ -259,7 +391,7 @@ describe('Board', () => {
     expect(dialog.querySelector('#ticket-title')?.textContent).toBe('Export');
     // One that never came says only why.
     board.close();
-    await board.open(9);
+    await board.open('9');
     await tick();
     const gone = container.querySelector('[role="dialog"]') as HTMLElement;
     expect(texts(gone, '[role="alert"]')).toEqual(['the board has no ticket 2 any more']);
@@ -270,36 +402,75 @@ describe('Board', () => {
   it('gives no focus back when the ticket was opened by another way', async () => {
     const { board, container } = mount({});
     await board.refresh();
-    await board.open(2);
+    await board.open('2');
     await tick();
     await fireEvent.click(container.querySelector('.ticket-close') as HTMLButtonElement);
     expect(board.opened).toBeNull();
   });
 
-  it('says which agent works on a ticket, by the name it has now', async () => {
-    const view = full();
-    view.lanes[0].cards[1] = { ...view.lanes[0].cards[1], agent: 'agent-2f288108', agent_name: 'Jeff' };
-    view.lanes[0].cards.push({ id: 5, title: 'Pears', column: 'new', role: 'refinement', session: 'ccc', since: at(1), agent: 'thread', changed: at(1), notes: 0 });
-    const ticket = blocked();
-    ticket.runs = [
-      { session: 'aaaaaaaa11111111', role: 'refinement', agent: 'agent-2f288108', agent_name: 'Jeff', began: at(120), ended: at(100), outcome: 'blocked' },
-      { session: 'bbbbbbbb22222222', role: 'refinement', began: at(95) },
-    ];
-    const board = new Board({ Board: async () => view, Ticket: async () => ticket });
-    const shown = render(BoardView, { props: { board, names: { thread: 'pythia' } } });
+  it('updates displayed agent name when names prop changes', async () => {
+    const { board, container, rerender } = mount({}, { names: { thread: 'pythia' } });
     await board.refresh();
-    await waitFor(() => expect(shown.container.querySelectorAll('.card-agent')).toHaveLength(2));
-    // As it was called when it began, while the names do not know it; the
-    // agent of the thread by the name of the profile.
-    expect(texts(shown.container, '.card-agent')).toEqual(['as Jeff', 'as pythia']);
-    // A card nobody works on names no agent.
-    expect(shown.container.querySelector('.card .card-title')?.textContent).toBe('Search');
-    await shown.rerender({ board, names: { thread: 'pythia', 'agent-2f288108': 'Jeffrey' } });
-    expect(texts(shown.container, '.card-agent')).toEqual(['as Jeffrey', 'as pythia']);
+    await waitFor(() => expect(container.querySelectorAll('.card-work')).toHaveLength(2));
+    expect(texts(container, '.card-work')).toEqual(['agent-2f288108 · 5 min. ago', 'pythia · 1 hr. ago']);
 
-    await board.open(2);
-    await waitFor(() => expect(shown.container.querySelectorAll('.run')).toHaveLength(2));
-    // The latest session comes first; one from before the board knew its agent names none.
-    expect([...shown.container.querySelectorAll('.run')].map((run) => run.querySelector('.run-agent')?.textContent ?? '')).toEqual(['', 'Jeffrey']);
+    await rerender({ board, names: { thread: 'pythia', 'agent-2f288108': 'Jeffrey' } });
+    expect(texts(container, '.card-work')).toEqual(['Jeffrey · 5 min. ago', 'pythia · 1 hr. ago']);
+  });
+
+  it('manages inline trigger rules: add, toggle, and delete', async () => {
+    const agents: AgentInfo[] = [
+      { id: 'thread', kind: 'thread', name: 'pythia' },
+      { id: 'agent-dev', kind: 'custom', name: 'Coder' },
+      { id: 'archivist', kind: 'archivist', name: 'Archivist', reserved: true },
+    ];
+    const { board, container } = mount({}, { names: { thread: 'pythia', 'agent-dev': 'Coder' }, agents });
+    await board.refresh();
+    await tick();
+
+    const rulesBtn = [...container.querySelectorAll('.board-bar-actions button')].find((b) =>
+      b.textContent?.includes('Rules / Automation'),
+    ) as HTMLButtonElement;
+    expect(rulesBtn.textContent?.trim()).toBe('Rules / Automation (0)');
+    await fireEvent.click(rulesBtn);
+    expect(container.querySelector('.rules-panel')).not.toBeNull();
+    expect(container.querySelector('.rules-panel .lane-empty')?.textContent).toBe(
+      'No automation rules configured for this board.',
+    );
+
+    // Add a new rule.
+    const addBtn = [...container.querySelectorAll('.rules-head button')].find((b) =>
+      b.textContent?.includes('Add rule'),
+    ) as HTMLButtonElement;
+    await fireEvent.click(addBtn);
+    const form = container.querySelector('.rule-form') as HTMLFormElement;
+    // Reserved archivist should not appear in assignable agents dropdown.
+    const selects = [...form.querySelectorAll('select')] as HTMLSelectElement[];
+    const agentOptions = [...selects[2].options].map((o) => o.textContent);
+    expect(agentOptions).toEqual(['pythia', 'Coder']);
+
+    await fireEvent.change(selects[2], { target: { value: 'agent-dev' } });
+    await fireEvent.input(form.querySelector('input[type="text"]') as HTMLInputElement, {
+      target: { value: 'Implement ticket' },
+    });
+    await fireEvent.input(form.querySelector('textarea') as HTMLTextAreaElement, {
+      target: { value: 'Work on the issue and open a PR.' },
+    });
+    await fireEvent.submit(form);
+    await waitFor(() => expect(container.querySelectorAll('.rule-row')).toHaveLength(1));
+    expect(texts(container, '.rule-row')).toEqual([
+      'Implement ticket Lane enter · new Coder Work on the issue and open a PR. Settings Delete',
+    ]);
+
+    // Toggle rule disabled.
+    const toggle = container.querySelector('.rule-toggle input[type="checkbox"]') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(container.querySelector('.rule-row')?.classList.contains('disabled')).toBe(true));
+
+    // Delete rule.
+    const delBtn = container.querySelector('.rule-row-actions .danger') as HTMLButtonElement;
+    await fireEvent.click(delBtn);
+    await waitFor(() => expect(container.querySelectorAll('.rule-row')).toHaveLength(0));
   });
 });

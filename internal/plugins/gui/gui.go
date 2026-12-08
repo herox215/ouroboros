@@ -34,6 +34,9 @@ type profile struct {
 	// that have not expired, see memories.go; nil where the window has no
 	// owner to ask.
 	memories func(ctx context.Context) (plugin.MemoryListing, error)
+	// boards resolves the Single-Source-of-Truth board.Service (in-process
+	// when running inside ouro serve, or over ouro.sock in a desktop window).
+	boards   func() boardAPI
 	logins   logins // the sign-ins to providers on their way
 	sessions plugin.Sessions
 	dir      home.Dir        // the profile, where the pictures of the window are kept
@@ -78,6 +81,7 @@ func Plugin(owner *plugin.Owner, dir home.Dir, files *guard.Guard) plugin.Plugin
 		Service  *session.Service
 	}) error {
 		p := &profile{status: owner.Status, sessions: n.Sessions, dir: dir, ctx: ctx}
+		p.boards = func() boardAPI { return resolveBoardAPI(ctx, dir) }
 		if owner != nil {
 			// The name is a setting like any other: changed as the settings of
 			// the terminal UI change it, so that it is checked the same way.

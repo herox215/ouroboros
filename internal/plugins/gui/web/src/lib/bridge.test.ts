@@ -12,28 +12,28 @@ it('maps numeric History cursors to the native Window binding without converting
 });
 
 it('reads the board through the native Window binding', async () => {
-  const board = { lanes: [], pending: false };
-  const ticket = { id: 7 };
-  const Board = vi.fn(async () => board);
-  const Ticket = vi.fn(async (_id: number) => ticket);
+  const board = { config: { id: 'local', name: 'Local', source: 'local', listen_mentions: true }, lanes: [], items: [] };
+  const ticket = { id: '7', key: 'local#7', board_id: 'local', title: 'T', lane_id: 'new' };
+  const Board = vi.fn(async (_id?: string) => board);
+  const Ticket = vi.fn(async (_boardID: string, _itemID: string) => ticket);
   vi.stubGlobal('go', { gui: { Window: { Board, Ticket } } });
   vi.stubGlobal('runtime', { EventsOn: vi.fn() });
   const host = connect()!;
-  expect(await host.board.Board()).toBe(board);
-  expect(await host.board.Ticket(7)).toBe(ticket);
-  expect(Ticket).toHaveBeenCalledExactlyOnceWith(7);
+  expect(await host.board.Board('local')).toBe(board);
+  expect(await host.board.Ticket('local', '7')).toBe(ticket);
+  expect(Ticket).toHaveBeenCalledExactlyOnceWith('local', '7');
 });
 
 it('says that a window from before the board has none', async () => {
   vi.stubGlobal('go', { gui: { Window: {} } });
   vi.stubGlobal('runtime', { EventsOn: vi.fn() });
   const host = connect()!;
-  await expect(host.board.Board()).rejects.toThrow('this ouro has no board');
-  await expect(host.board.Ticket(1)).rejects.toThrow('this ouro has no board');
+  await expect(host.board.Board('local')).rejects.toThrow('this ouro has no board');
+  await expect(host.board.Ticket('local', '1')).rejects.toThrow('this ouro has no board');
 });
 
 it('lists the jobs of the agents through the native Window binding, and none from a window before them', async () => {
-  const jobs = [{ id: 'board', kind: 'board', agent: 'orchestrator' }];
+  const jobs = [{ id: 'archive', kind: 'archive', agent: 'archivist' }];
   const AgentJobs = vi.fn(async () => jobs);
   vi.stubGlobal('go', { gui: { Window: { AgentJobs } } });
   vi.stubGlobal('runtime', { EventsOn: vi.fn() });

@@ -5,12 +5,16 @@
 import type {
   AccessInfo,
   AccessModels,
+  AddAccountInput,
   AgentBridge,
   AgentChange,
   AgentInfo,
   AgentJob,
   BoardBridge,
-  Card,
+  BoardConfig,
+  BoardItem,
+  ForgeAccount,
+  Lane,
   Link,
   LLMList,
   LoginStep,
@@ -22,7 +26,7 @@ import type {
   SessionBridge,
   SessionInfo,
   SessionTrack,
-  Ticket,
+  TriggerRule,
   WireEvent,
 } from './wire';
 
@@ -135,114 +139,155 @@ export function demoLink(): Link {
   };
 }
 
-/** A scripted board to look at beside the scripted thread. */
+/** A scripted multi-board service for dev preview. */
 export function demoBoard(): BoardBridge {
   const before = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  const tickets: Ticket[] = [
+  const lanes: Lane[] = [
+    { id: 'new', name: 'New', order: 0 },
+    { id: 'ready', name: 'Ready', order: 1 },
+    { id: 'progress', name: 'In Progress', order: 2 },
+    { id: 'blocked', name: 'Blocked', order: 3 },
+    { id: 'done', name: 'Done', terminal: true, order: 4 },
+  ];
+  let configs: BoardConfig[] = [
     {
-      id: 7,
-      title: 'Suche über alle Notizen',
-      text: 'Die Suche soll auch archivierte Notizen finden.',
-      column: 'new',
-      created: before(3),
-      changed: before(2),
-      runs: [{ session: '5f1c2a9e4b7d', role: 'refinement', agent: 'agent-3f9a1c07', agent_name: 'Researcher', began: before(2) }],
-      notes: [{ at: before(2), by: 'orchestrator', text: 'started session 5f1c2a9e4b7d for its refinement' }],
-    },
-    {
-      id: 6,
-      title: 'Export als CSV',
-      text: 'Die Tabelle der Auswertung soll sich als **CSV** herunterladen lassen.\n\n- alle Spalten\n- UTF-8',
-      directory: '/home/demo/Projects/auswertung',
-      column: 'ready',
-      created: before(50),
-      changed: before(12),
-      runs: [{ session: 'a81d03c77f02', role: 'refinement', began: before(40), ended: before(12), outcome: 'ready' }],
-      notes: [
-        { at: before(40), by: 'orchestrator', text: 'started session a81d03c77f02 for its refinement' },
-        { at: before(12), by: 'session a81d03c77f02', text: 'Der Export gehört in export.go; Trennzeichen ist das Semikolon.' },
-        { at: before(12), by: 'session a81d03c77f02', text: 'moved from new to ready' },
+      id: 'local',
+      name: 'Local Board',
+      source: 'local',
+      listen_mentions: true,
+      rules: [
+        {
+          id: 'r1',
+          name: 'Triage new items',
+          enabled: true,
+          event: 'lane_enter',
+          lane_id: 'new',
+          agent_id: 'agent-3f9a1c07',
+          prompt: 'Refine requirements and move to ready.',
+        },
       ],
-    },
-    {
-      id: 5,
-      title: 'Dark Mode für die Einstellungen',
-      text: 'Die Einstellungen brauchen einen Dark Mode, der dem System folgt.',
-      directory: '/home/demo/Projects/app',
-      column: 'progress',
-      created: before(180),
-      changed: before(25),
-      runs: [
-        { session: '0c44e1b2d9aa', role: 'refinement', agent: 'thread', began: before(170), ended: before(150), outcome: 'ready' },
-        { session: '7be90f3316c4', role: 'implementation', agent: 'thread', began: before(25) },
-      ],
-      notes: [
-        { at: before(150), by: 'session 0c44e1b2d9aa', text: 'Die Farben stehen in theme.css.' },
-        { at: before(25), by: 'orchestrator', text: 'started session 7be90f3316c4 for its implementation' },
-      ],
-    },
-    {
-      id: 4,
-      title: 'Login über den Firmen-Account',
-      text: 'Mitarbeiter sollen sich mit ihrem Firmen-Account anmelden können.',
-      column: 'blocked',
-      from: 'new',
-      reason: '1. Welcher Anbieter: Entra ID oder Google Workspace?\n2. Sollen bestehende Konten zusammengeführt werden?',
-      told: true,
-      created: before(300),
-      changed: before(200),
-      runs: [{ session: 'e02a7c5519bd', role: 'refinement', began: before(220), ended: before(200), outcome: 'blocked' }],
-      notes: [
-        { at: before(200), by: 'session e02a7c5519bd', text: 'moved from new to blocked' },
-        { at: before(199), by: 'orchestrator', text: 'told the thread' },
-      ],
-    },
-    {
-      id: 3,
-      title: 'Tippfehler im Footer',
-      text: 'Im Footer steht „Impresum“.',
-      column: 'done',
-      result: 'Korrigiert in `footer.html`; die Seite baut.',
-      told: true,
-      created: before(1500),
-      changed: before(1400),
-      runs: [{ session: '91aa0e44c0d1', role: 'implementation', began: before(1410), ended: before(1400), outcome: 'done' }],
-      notes: [{ at: before(1400), by: 'session 91aa0e44c0d1', text: 'Korrigiert in footer.html; die Seite baut.' }],
     },
   ];
-  const card = (ticket: Ticket): Card => {
-    const run = ticket.runs?.find((r) => !r.ended);
-    return {
-      id: ticket.id,
-      title: ticket.title,
-      column: ticket.column,
-      reason: ticket.reason?.replace(/\s+/g, ' '),
-      from: ticket.from,
-      role: run?.role,
-      agent: run?.agent,
-      agent_name: run?.agent_name,
-      session: run?.session,
-      since: run?.began,
-      told: ticket.told,
-      changed: ticket.changed,
-      notes: ticket.notes?.length ?? 0,
-    };
-  };
+  const items: BoardItem[] = [
+    {
+      id: '7',
+      key: 'local#7',
+      board_id: 'local',
+      title: 'Suche über alle Notizen',
+      body: 'Die Suche soll auch archivierte Notizen finden.',
+      lane_id: 'new',
+      created: before(3),
+      updated: before(2),
+      comments: [{ id: 'c1', author: 'thread', body: 'Initial spec added.', created: before(2) }],
+    },
+    {
+      id: '5',
+      key: 'local#5',
+      board_id: 'local',
+      title: 'Dark Mode für die Einstellungen',
+      body: 'Die Einstellungen brauchen einen Dark Mode, der dem System folgt.',
+      lane_id: 'progress',
+      created: before(180),
+      updated: before(25),
+      reviews: [{ id: 'pr-1', number: 12, title: 'feat: dark mode', state: 'open', head_branch: 'feat/dark-mode', check_state: 'success' }],
+    },
+    {
+      id: '3',
+      key: 'local#3',
+      board_id: 'local',
+      title: 'Tippfehler im Footer',
+      body: 'Im Footer steht „Impresum“.',
+      lane_id: 'done',
+      created: before(1500),
+      updated: before(1400),
+    },
+  ];
+  let accounts: ForgeAccount[] = [];
   return {
-    async Board() {
+    async Boards() {
+      return configs.map((config) => ({
+        id: config.id,
+        name: config.name,
+        source: config.source,
+        active: items.filter((it) => it.board_id === config.id && it.lane_id !== 'done').length,
+        total: items.filter((it) => it.board_id === config.id).length,
+        config,
+      }));
+    },
+    async Board(id?: string) {
+      const cfg = configs.find((c) => c.id === id) ?? configs[0];
+      if (!cfg) throw new Error('board not found');
       return {
-        lanes: (['new', 'ready', 'progress', 'blocked', 'done'] as const).map((column) => ({
-          column,
-          cards: tickets.filter((ticket) => ticket.column === column).map(card),
-        })),
-        looked: { at: before(2), session: 'd3b1f0a2', result: 'Started the refinement of ticket 7.' },
-        pending: false,
+        config: cfg,
+        lanes,
+        items: items.filter((it) => it.board_id === cfg.id),
+        last_sync: before(1),
       };
     },
-    async Ticket(id: number) {
-      const ticket = tickets.find((candidate) => candidate.id === id);
-      if (!ticket) throw new Error(`the board has no ticket ${id} any more`);
-      return ticket;
+    async Ticket(boardID: string, itemID: string) {
+      const item = items.find((it) => it.board_id === boardID && (it.id === itemID || it.key === itemID));
+      if (!item) throw new Error(`board item not found: ${boardID}/${itemID}`);
+      return item;
+    },
+    async SaveBoard(cfg: BoardConfig) {
+      const idx = configs.findIndex((c) => c.id === cfg.id);
+      if (idx >= 0) configs[idx] = cfg;
+      else configs = [...configs, cfg];
+      return cfg;
+    },
+    async DeleteBoard(id: string) {
+      configs = configs.filter((c) => c.id !== id);
+    },
+    async SyncBoard() {
+      return { lanes, items, changed: false };
+    },
+    async BoardRules(boardID: string) {
+      return configs.find((c) => c.id === boardID)?.rules ?? [];
+    },
+    async SaveBoardRule(boardID: string, rule: TriggerRule) {
+      const cfg = configs.find((c) => c.id === boardID);
+      if (!cfg) throw new Error('board not found');
+      const rules = [...(cfg.rules ?? [])];
+      const idx = rules.findIndex((r) => r.id === rule.id);
+      if (idx >= 0) rules[idx] = rule;
+      else rules.push(rule);
+      cfg.rules = rules;
+      return rule;
+    },
+    async ToggleBoardRule(boardID: string, ruleID: string, enabled: boolean) {
+      const cfg = configs.find((c) => c.id === boardID);
+      const rule = cfg?.rules?.find((r) => r.id === ruleID);
+      if (!rule) throw new Error('rule not found');
+      rule.enabled = enabled;
+      return rule;
+    },
+    async DeleteBoardRule(boardID: string, ruleID: string) {
+      const cfg = configs.find((c) => c.id === boardID);
+      if (cfg?.rules) cfg.rules = cfg.rules.filter((r) => r.id !== ruleID);
+    },
+    async Accounts() {
+      return accounts;
+    },
+    async AddAccount(input: AddAccountInput) {
+      const acc: ForgeAccount = {
+        id: `acc-${Date.now().toString(36)}`,
+        name: input.name,
+        platform: input.platform,
+        base_url: input.base_url || 'https://api.github.com',
+        username: 'demo-user',
+        user_id: '1',
+      };
+      accounts = [...accounts, acc];
+      return acc;
+    },
+    async RenameAccount(id: string, name: string) {
+      const acc = accounts.find((a) => a.id === id);
+      if (!acc) throw new Error('account not found');
+      acc.name = name;
+      return acc;
+    },
+    async RemoveAccount(id: string) {
+      accounts = accounts.filter((a) => a.id !== id);
     },
   };
 }
@@ -256,20 +301,21 @@ export function demoSessions(): SessionBridge {
       title: 'Dark Mode für die Einstellungen',
       running: true,
       last: before(1),
-      ticket: 5,
+      board: 'local',
+      ticket: 'local#5',
       work: 'Dark Mode für die Einstellungen',
       role: 'implementation',
       since: before(25),
       jobs: [{ n: 1, command: 'go test ./internal/theme/', since: before(3) }],
       agent: 'thread',
     },
-    { id: 'd3b1f0a2c9e44b10', title: 'Board orchestrator', running: false, last: before(2), agent: 'orchestrator' },
     {
       id: '5f1c2a9e4b7d0c12',
       title: 'Suche über alle Notizen',
       running: true,
       last: before(2),
-      ticket: 7,
+      board: 'local',
+      ticket: 'local#7',
       work: 'Suche über alle Notizen',
       role: 'refinement',
       since: before(2),
@@ -306,7 +352,6 @@ export function demoAgents(): AgentBridge {
   let list: AgentInfo[] = [
     { id: 'thread', kind: 'thread', name: 'pythia', soul: 'Ruhig, knapp, mit trockenem Humor.', access: 'claude-1', model: 'opus' },
     { id: 'archivist', kind: 'archivist', name: 'Archivist', reserved: true },
-    { id: 'orchestrator', kind: 'orchestrator', name: 'Orchestrator', reserved: true },
     {
       id: 'agent-3f9a1c07',
       kind: 'custom',

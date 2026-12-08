@@ -1,13 +1,13 @@
 package gui
 
 import (
+	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"ouroboros/internal/home"
+	store "ouroboros/internal/board"
 	"ouroboros/plugin"
 )
 
@@ -17,37 +17,57 @@ var sessionsEpoch = time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
 // what runs in the background for it, and it leaves out what the node says of
 // a peer's conversation.
 func TestWindowListsSessions(t *testing.T) {
-	dir := home.Dir(t.TempDir())
-	someBoard(t, dir)
+	began := boardEpoch.Add(4 * time.Minute)
+	fake := &stubBoardAPI{
+		boards: []store.BoardConfig{
+			{ID: "local", Name: "Local", Source: store.SourceLocal},
+			{ID: "broken", Name: "Broken", Source: store.SourceLocal},
+		},
+		views: map[string]store.BoardView{
+			"local": {
+				Config: store.BoardConfig{ID: "local", Name: "Local", Source: store.SourceLocal},
+				Lanes:  store.DefaultLocalLanes(),
+				Items: []store.Item{
+					{ID: "1", Key: "local#1", BoardID: "local", Title: "Dark mode", LaneID: store.New},
+				},
+				Sessions: map[string]store.AgentSession{
+					"1:coder":  {SessionID: "0123456789abcdef", ItemID: "1", AgentID: "coder", LastActive: began, Active: true},
+					"2:idle":   {SessionID: "ffffffffffffffff", ItemID: "2", AgentID: "idle", LastActive: began, Active: false},
+					"99:other": {SessionID: "9999999999999999", ItemID: "99", AgentID: "other", LastActive: began, Active: true},
+				},
+			},
+		},
+		viewErr: map[string]error{"broken": errors.New("boom")},
+	}
 	s := &fakeSessions{
 		list: []plugin.SessionInfo{
 			{ID: "0123456789abcdef", Title: "Dark mode", Running: true, Last: sessionsEpoch.Add(time.Minute)},
 			{ID: "ffffffffffffffff", Title: "Export", Last: sessionsEpoch},
+			{ID: "9999999999999999", Title: "Fallback key", Last: sessionsEpoch},
 		},
 		jobs: []plugin.Job{
 			{Session: "0123456789abcdef", N: 1, Command: "go test ./...", Since: sessionsEpoch},
 			{Session: "ffffffffffffffff", Peer: "lena", Title: "Export", N: 1, Command: "ls"},
 		},
 	}
-	w := newWindow(&profile{sessions: s, dir: dir}, "Luna")
+	w := newWindow(&profile{sessions: s, boards: func() boardAPI { return fake }}, "Luna")
 	t.Cleanup(w.Close)
 
 	list, err := w.Sessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 {
-		t.Fatalf("%d sessions, want 2: %+v", len(list), list)
+	if len(list) != 3 {
+		t.Fatalf("%d sessions, want 3: %+v", len(list), list)
 	}
 	work := list[0]
 	if work.Title != "Dark mode" || !work.Running {
 		t.Errorf("the first session is %+v", work)
 	}
-	// The board says which ticket the session refines, since when.
-	if work.Ticket != 1 || work.Work != "Dark mode" || work.Role != "refinement" {
+	if work.Board != "local" || work.Ticket != "local#1" || work.Work != "Dark mode" || work.Role != "coder" {
 		t.Errorf("the ticket of the session is %+v", work)
 	}
-	if work.Since == nil || !work.Since.Equal(boardEpoch.Add(4*time.Minute)) {
+	if work.Since == nil || !work.Since.Equal(began) {
 		t.Errorf("the session works since %v", work.Since)
 	}
 	if len(work.Jobs) != 1 || work.Jobs[0].Command != "go test ./..." {
@@ -57,8 +77,12 @@ func TestWindowListsSessions(t *testing.T) {
 	if jobs := list[1].Jobs; len(jobs) != 0 {
 		t.Errorf("the second session has jobs %+v", jobs)
 	}
-	if list[1].Ticket != 0 || list[1].Since != nil {
+	if list[1].Ticket != "" || list[1].Since != nil {
 		t.Errorf("the second session works on a ticket: %+v", list[1])
+	}
+	// Item not in view.Items falls back to ItemID.
+	if list[2].Ticket != "99" {
+		t.Errorf("fallback ticket = %q, want 99", list[2].Ticket)
 	}
 }
 
@@ -183,13 +207,9 @@ func TestSessionErrorsUnlistedSessionAndBrokenBoard(t *testing.T) {
 		t.Fatalf("Session with watchErr = %v", err)
 	}
 
-	// Unlisted session ID falls back to Session{ID: id}, and broken board file is ignored.
-	dir := home.Dir(t.TempDir())
-	if err := os.WriteFile(dir.Board(), []byte("{broken json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Unlisted session ID falls back to Session{ID: id}, and broken board service is ignored.
 	wUnlisted := newWindow(&profile{
-		dir: dir,
+		boards: func() boardAPI { return &stubBoardAPI{listErr: errors.New("board down")} },
 		sessions: &fakeSessions{
 			list: []plugin.SessionInfo{{ID: "known", Title: "Known"}},
 			past: []plugin.SessionEvent{{Kind: plugin.SessionMessage, Text: "hi", At: sessionsEpoch}},
@@ -203,6 +223,7 @@ func TestSessionErrorsUnlistedSessionAndBrokenBoard(t *testing.T) {
 	if track.ID != "unlisted" || track.Title != "" || len(track.Events) != 1 {
 		t.Fatalf("unlisted session track = %+v", track)
 	}
+	_ = context.Background()
 }
 
 var errTest = &testError{}

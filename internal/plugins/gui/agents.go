@@ -12,14 +12,13 @@ import (
 )
 
 // The window lists the agents of its profile beside the thread: the agent of
-// the thread, which is called as the profile is, the archivist, the
-// orchestrator and the agents the owner made. Every session runs as one of
-// them, see agents. The owner changes what each is called, what it is for
-// and its soul, makes agents of their own and removes them again. Renaming
-// the agent of the thread renames the profile, as the settings of the
-// terminal UI do: the name is that of the node on the network too, and no two
-// profiles share one. Everything else is kept in the file of the agents of
-// the profile.
+// the thread, which is called as the profile is, the archivist, and the agents
+// the owner made. Every session runs as one of them, see agents. The owner
+// changes what each is called, what it is for and its soul, makes agents of
+// their own and removes them again. Renaming the agent of the thread renames
+// the profile, as the settings of the terminal UI do: the name is that of the
+// node on the network too, and no two profiles share one. Everything else is
+// kept in the file of the agents of the profile.
 
 // threadAgent is the ID of the agent of the thread among the agents.
 const threadAgent = agents.Thread
@@ -28,8 +27,7 @@ const threadAgent = agents.Thread
 type Agent struct {
 	ID string `json:"id"`
 	// Kind is what the agent is: "thread" for the agent of the thread,
-	// "archivist" and "orchestrator" for the other built-in ones, "custom"
-	// for one the owner made.
+	// "archivist" for the built-in archivist, "custom" for one the owner made.
 	Kind string `json:"kind"`
 	Name string `json:"name"`
 	// Description is what the agent is for and Soul who it is, as the owner
@@ -43,28 +41,33 @@ type Agent struct {
 	Model  string `json:"model,omitempty"`
 	// Effort is how much the model thinks when the agent answers, "" for
 	// the effort of the settings.
-	Effort string `json:"effort,omitempty"`
+	Effort   string   `json:"effort,omitempty"`
+	Accounts []string `json:"accounts,omitempty"`
 	// Reserved says that the agent is kept for the work of the system, the
-	// archivist and the orchestrator: what it is for is fixed, and no agent
-	// hands it a task.
+	// archivist: what it is for is fixed, and no agent hands it a task.
 	Reserved bool `json:"reserved,omitempty"`
 }
 
 // AgentChange is what the owner says of an agent: its name, what it is for,
-// its soul, the model of its own and its effort, both "" for those of the
-// settings. A reserved agent takes no description.
+// its soul, the model of its own, its effort, and its assigned forge accounts.
+// A reserved agent takes no description or forge accounts.
 type AgentChange struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Soul        string `json:"soul"`
-	Access      string `json:"access"`
-	Model       string `json:"model"`
-	Effort      string `json:"effort"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Soul        string    `json:"soul"`
+	Access      string    `json:"access"`
+	Model       string    `json:"model"`
+	Effort      string    `json:"effort"`
+	Accounts    *[]string `json:"accounts,omitempty"`
 }
 
 // agentOf is the agent change says.
 func agentOf(change AgentChange) agents.Agent {
-	return agents.Agent{Name: change.Name, Description: change.Description, Soul: change.Soul, Access: change.Access, Model: change.Model, Effort: change.Effort}
+	a := agents.Agent{Name: change.Name, Description: change.Description, Soul: change.Soul, Access: change.Access, Model: change.Model, Effort: change.Effort}
+	if change.Accounts != nil {
+		a.Accounts = slices.Clone(*change.Accounts)
+	}
+	return a
 }
 
 // AccessModels are the models of an access of the node an agent may answer
@@ -196,13 +199,16 @@ func (p *profile) updateAgent(id string, change AgentChange) (Agent, error) {
 		return Agent{}, err
 	}
 	next := agentOf(change)
+	if change.Accounts == nil {
+		next.Accounts = slices.Clone(now.Accounts)
+	}
 	if err := p.checkModel(next, now); err != nil {
 		return Agent{}, err
 	}
 	// Renaming the agent of the thread alone renames its profile, below:
 	// nothing of it is kept in the file of the agents then.
-	kept := Agent{Description: now.Description, Soul: now.Soul, Access: now.Access, Model: now.Model, Effort: now.Effort}
-	if id != threadAgent || (Agent{Description: next.Description, Soul: next.Soul, Access: next.Access, Model: next.Model, Effort: next.Effort}) != kept {
+	changed := next.Description != now.Description || next.Soul != now.Soul || next.Access != now.Access || next.Model != now.Model || next.Effort != now.Effort || !slices.Equal(next.Accounts, now.Accounts)
+	if id != threadAgent || changed {
 		if err := p.agentStore().Set(id, next, thread.Name); err != nil {
 			return Agent{}, err
 		}
