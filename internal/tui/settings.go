@@ -618,13 +618,13 @@ func webAddress(port int) string {
 // hostName is the name of this host, read once: the rows are built anew on
 // every keystroke, and the name of the machine does not change while ouro
 // runs.
-var hostName = sync.OnceValue(func() string {
-	host, err := os.Hostname()
+func lookupHostName(fn func() (string, error)) string {
+	host, err := fn()
 	if err != nil || host == "" {
 		return "localhost"
 	}
 	return host
-})
+}
 
 // changeWebPassword sets the password of the page, or takes it away with "".
 func (c *settingsScreen) changeWebPassword(m *Model, password string) tea.Cmd {
@@ -1239,3 +1239,6 @@ func wrapped(text, indent string, width int, style lipgloss.Style) []string {
 	}
 	return out
 }
+
+// hostName memoizes the host name of this machine once for webAddress.
+var hostName = sync.OnceValue(func() string { return lookupHostName(os.Hostname) })

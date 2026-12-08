@@ -223,4 +223,19 @@ func TestMachineZoneCandidates(t *testing.T) {
 	if got, e := MachineZone(); e != nil || got != "Europe/Berlin" {
 		t.Fatalf("%q %v", got, e)
 	}
+	// On macOS /var/db/timezone/zoneinfo links to /usr/share/zoneinfo.default.
+	defaultTarget := filepath.Join(dir, "zoneinfo.default", "Europe", "Berlin")
+	if e := os.MkdirAll(filepath.Dir(defaultTarget), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(defaultTarget, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	os.Remove(localtimeFile)
+	if e := os.Symlink(defaultTarget, localtimeFile); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := MachineZone(); e != nil || got != "Europe/Berlin" {
+		t.Fatalf("zoneinfo.default: %q %v", got, e)
+	}
 }

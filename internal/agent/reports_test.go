@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -131,5 +132,60 @@ func TestKept(t *testing.T) {
 	}
 	if remembered := bot.memory.history("c"); len(remembered) != 9 { // go, the calls, two results, four kept, the answer
 		t.Fatalf("remembered %d messages", len(remembered))
+	}
+}
+
+func TestHandedReportObserveFailureAndHelpers(t *testing.T) {
+	if Talk(context.Background()) != nil {
+		t.Fatal("expected nil Talk outside of an answer")
+	}
+	done := make(chan struct{})
+	var sawTalk []openai.Message
+	tool := Tool{Name: "handoff", Run: func(ctx context.Context, _ json.RawMessage) (string, error) {
+		sawTalk = Talk(ctx)
+		Silent(ctx)
+		AnswerOf(ctx).Watch(done, func() string { return "late report" })
+		return "handed", nil
+	}}
+	calls := 0
+	llm := llmFunc(func([]openai.Message) openai.Message {
+		calls++
+		if calls == 1 {
+			return openai.Message{Reasoning: "thought", ReasoningField: "reasoning", ToolCalls: []openai.ToolCall{{ID: "1", Function: openai.FunctionCall{Name: "handoff", Arguments: "{}"}}}}
+		}
+		close(done)
+		return openai.Message{Content: "ok"}
+	})
+	boom := errors.New("observe failed")
+	provider := ContextProvider{
+		Name: "obs",
+		Observe: func(_ context.Context, _ Processing, m openai.Message) error {
+			if m.Content == "late report" {
+				return boom
+			}
+			return nil
+		},
+		Prepare: func(_ context.Context, p Preparation) ([]openai.Message, error) { return p.Messages, nil },
+	}
+	mem := NewMemory()
+	bot, err := New(&fakeLLM{}, "old", "sys", tool).WithMemory(mem).WithLLM(llm, "m").WithExtensions("obs", []ContextProvider{provider}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools := bot.Tools(); len(tools) != 1 || tools[0].Name != "handoff" {
+		t.Fatalf("Tools() = %+v", tools)
+	}
+	if _, err := bot.Respond(context.Background(), "c", "hello"); !errors.Is(err, boom) {
+		t.Fatalf("expected observe failure on handed report, got %v", err)
+	}
+	if len(sawTalk) != 1 || sawTalk[0].Content != "hello" {
+		t.Fatalf("Talk inside tool = %+v", sawTalk)
+	}
+	mem.UnthinkOne("missing")
+	mem.UnthinkOne("c")
+	for _, m := range mem.history("c") {
+		if m.Reasoning != "" || m.ReasoningField != "" {
+			t.Fatalf("reasoning remained after UnthinkOne: %+v", m)
+		}
 	}
 }

@@ -446,7 +446,7 @@ func (s *Store) change(do func(f *file) error) error {
 	if err := do(&f); err != nil {
 		return err
 	}
-	out, err := json.MarshalIndent(f, "", "  ")
+	out, err := marshalAgents(f, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -500,3 +500,6 @@ func valid(e entry) bool {
 	before := a
 	return normalize(&a) == nil && a == before
 }
+
+// marshalAgents encodes the file of the agents; tests replace it to fail.
+var marshalAgents = json.MarshalIndent

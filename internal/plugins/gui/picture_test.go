@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/guard"
@@ -341,5 +343,234 @@ func TestAFailedCallKeepsThePictureAnotherShows(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(store.dir); err != nil || len(entries) != 1 {
 		t.Fatalf("the picture of the call that showed it is gone: %v, %v", entries, err)
+	}
+}
+
+type stubTempPicture struct {
+	name     string
+	chmodErr error
+	writeErr error
+	closeErr error
+}
+
+func (s *stubTempPicture) Name() string                { return s.name }
+func (s *stubTempPicture) Chmod(os.FileMode) error     { return s.chmodErr }
+func (s *stubTempPicture) Write(p []byte) (int, error) { return len(p), s.writeErr }
+func (s *stubTempPicture) Close() error                { return s.closeErr }
+
+type badStatFile struct{ err error }
+
+func (b badStatFile) Stat() (fs.FileInfo, error) { return nil, b.err }
+func (b badStatFile) Read([]byte) (int, error)   { return 0, nil }
+func (b badStatFile) Close() error               { return nil }
+
+func TestPictureKeepHandlerAndReadErrors(t *testing.T) {
+	root := t.TempDir()
+	data := picture(t)
+
+	// done on an untracked picture does nothing.
+	pictures{dir: root}.done("untracked.png", false, false)
+
+	// handler refuses a directory even if its name matches pictureName.
+	dirStore := pictures{dir: filepath.Join(root, "served")}
+	fakeDirName := strings.Repeat("b", 64) + ".png"
+	if err := os.MkdirAll(filepath.Join(dirStore.dir, fakeDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	dirStore.handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, mediaPath+fakeDirName, nil))
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("directory served as %d, want 404", res.Code)
+	}
+
+	// MkdirAll failure when p.dir sits beneath a regular file.
+	blocker := filepath.Join(root, "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (pictures{dir: filepath.Join(blocker, "pics")}).keep(data); err == nil {
+		t.Fatal("keep succeeded beneath a regular file")
+	}
+
+	// CreateTemp, Chmod, Write, Close, and Rename failures in keep.
+	oldCreate := createPictureTemp
+	oldRename := renamePicture
+	t.Cleanup(func() {
+		createPictureTemp = oldCreate
+		renamePicture = oldRename
+	})
+
+	boom := errors.New("io failed")
+	tmpPath := filepath.Join(root, "tmp-pic")
+	for _, tc := range []struct {
+		name   string
+		create func(string, string) (pictureTempFile, error)
+		rename func(string, string) error
+	}{
+		{
+			name:   "create",
+			create: func(string, string) (pictureTempFile, error) { return nil, boom },
+			rename: oldRename,
+		},
+		{
+			name: "chmod",
+			create: func(string, string) (pictureTempFile, error) {
+				return &stubTempPicture{name: tmpPath, chmodErr: boom}, nil
+			},
+			rename: oldRename,
+		},
+		{
+			name: "write",
+			create: func(string, string) (pictureTempFile, error) {
+				return &stubTempPicture{name: tmpPath, writeErr: boom}, nil
+			},
+			rename: oldRename,
+		},
+		{
+			name: "close",
+			create: func(string, string) (pictureTempFile, error) {
+				return &stubTempPicture{name: tmpPath, closeErr: boom}, nil
+			},
+			rename: oldRename,
+		},
+		{
+			name:   "rename",
+			create: oldCreate,
+			rename: func(string, string) error { return boom },
+		},
+	} {
+		createPictureTemp = tc.create
+		renamePicture = tc.rename
+		if _, _, err := (pictures{dir: filepath.Join(root, tc.name)}).keep(data); !errors.Is(err, boom) {
+			t.Fatalf("keep(%s) = %v, want %v", tc.name, err, boom)
+		}
+	}
+	createPictureTemp = oldCreate
+	renamePicture = oldRename
+
+	// readPicture error paths: nil guard, checker failure, protected refusal,
+	// missing file, Stat error, non-regular file, and oversized file.
+	if _, err := readPicture(context.Background(), nil, "a.png"); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("readPicture with nil guard = %v", err)
+	}
+	badGuard := &guard.Guard{
+		Home:      root,
+		Workspace: root,
+		Protected: func() ([]string, error) { return nil, boom },
+	}
+	if _, err := readPicture(context.Background(), badGuard, "a.png"); !errors.Is(err, boom) {
+		t.Fatalf("readPicture with broken guard = %v", err)
+	}
+
+	secret := filepath.Join(root, "secret.png")
+	if err := os.WriteFile(secret, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := &guard.Guard{
+		Home:      filepath.Join(root, "home"),
+		Workspace: root,
+		Protected: func() ([]string, error) { return []string{secret}, nil },
+	}
+	if _, err := readPicture(context.Background(), files, secret); err == nil {
+		t.Fatal("readPicture allowed protected path")
+	}
+	if _, err := readPicture(context.Background(), files, filepath.Join(root, "missing.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("readPicture missing = %v", err)
+	}
+	subDir := filepath.Join(root, "folder")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPicture(context.Background(), files, subDir); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Fatalf("readPicture directory = %v", err)
+	}
+	huge := filepath.Join(root, "huge.png")
+	if err := os.WriteFile(huge, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(huge, media.MaxPictureBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPicture(context.Background(), files, huge); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("readPicture oversized = %v", err)
+	}
+
+	validFile := filepath.Join(root, "valid.png")
+	if err := os.WriteFile(validFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldOpen := openPicture
+	t.Cleanup(func() { openPicture = oldOpen })
+	openPicture = func(string) (fs.File, error) { return badStatFile{err: boom}, nil }
+	if _, err := readPicture(context.Background(), files, validFile); !errors.Is(err, boom) {
+		t.Fatalf("readPicture stat failure = %v", err)
+	}
+	openPicture = oldOpen
+}
+
+func TestShowPictureAttachmentsOriginAndContextChecks(t *testing.T) {
+	root := t.TempDir()
+	data := picture(t)
+	store := pictures{dir: filepath.Join(root, "pictures")}
+	files := &guard.Guard{
+		Home:      filepath.Join(root, "home"),
+		Workspace: root,
+		Protected: func() ([]string, error) { return nil, nil },
+	}
+	sessions := &shownSessions{fakeSessions: &fakeSessions{}}
+	out := pictureOutput(sessions, files, store, func(context.Context) bool { return true })
+
+	// Peer origin is refused.
+	peerCtx := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
+	if _, err := out.SendImage(peerCtx, plugin.GatewayImageRequest{Path: "a.png"}); err == nil || !strings.Contains(err.Error(), "owner-only") {
+		t.Fatalf("peer SendImage = %v", err)
+	}
+
+	// Outside of an answer (empty ContextID) is refused.
+	if _, err := out.SendImage(context.Background(), plugin.GatewayImageRequest{Path: "a.png"}); err == nil || !strings.Contains(err.Error(), "while an answer is on its way") {
+		t.Fatalf("outside-answer SendImage = %v", err)
+	}
+
+	runTool := func(ctx context.Context, req plugin.GatewayImageRequest) (string, error) {
+		t.Helper()
+		var got string
+		var toolErr error
+		bot := agent.New(&showingLLM{}, "test", "show pictures", plugin.NewTool(plugin.GatewaySendImageTool, "show a picture", nil,
+			func(c context.Context, _ struct{}) (string, error) {
+				got, toolErr = out.SendImage(c, req)
+				return got, toolErr
+			}))
+		if _, err := bot.Run(ctx, "s1", "show me", agent.Observer{}); err != nil {
+			t.Fatal(err)
+		}
+		return got, toolErr
+	}
+
+	// Path read failure propagates out of showPicture.
+	if _, err := runTool(context.Background(), plugin.GatewayImageRequest{Path: filepath.Join(root, "missing.png")}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing path = %v", err)
+	}
+
+	// Out-of-range attachment is refused.
+	withImg := func(raw []byte) context.Context {
+		return agent.WithInputMessages(context.Background(), []chat.Message{{
+			Role:    "user",
+			Content: "here",
+			Images:  []chat.Image{{Type: "image/png", Data: raw}},
+		}})
+	}
+	if _, err := runTool(withImg(data), plugin.GatewayImageRequest{Attachment: 2}); err == nil || !strings.Contains(err.Error(), "no such image attachment") {
+		t.Fatalf("out-of-range attachment = %v", err)
+	}
+
+	// Unsupported attachment bytes fail in store.keep.
+	if _, err := runTool(withImg([]byte("not an image")), plugin.GatewayImageRequest{Attachment: 1}); err == nil || !strings.Contains(err.Error(), "supported pictures") {
+		t.Fatalf("invalid attachment bytes = %v", err)
+	}
+
+	// Valid attachment succeeds and records the picture.
+	got, err := runTool(withImg(data), plugin.GatewayImageRequest{Attachment: 1})
+	if err != nil || !strings.Contains(got, ".png") {
+		t.Fatalf("valid attachment = %q, %v", got, err)
 	}
 }

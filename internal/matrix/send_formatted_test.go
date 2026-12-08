@@ -3,6 +3,8 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"strings"
 	"testing"
 
@@ -144,5 +146,29 @@ func TestSendTextReplacesInvalidUTF8(t *testing.T) {
 	}
 	if got := crypt.contents[1]; got.Body != "a\uFFFDb" || got.FormattedBody != "<p>a\uFFFDb</p>" {
 		t.Fatalf("content %+v", got)
+	}
+}
+
+func TestEncodedLenFallbackAndValidContentEdgeCases(t *testing.T) {
+	old := marshalCanonical
+	t.Cleanup(func() { marshalCanonical = old })
+	marshalCanonical = func(any) (jsontext.Value, error) {
+		return nil, errors.New("canonical failed")
+	}
+	if got := EncodedLen("abc"); got != 3 {
+		t.Fatalf("EncodedLen fallback = %d, want 3", got)
+	}
+	marshalCanonical = old
+
+	fn := func() {}
+	if got := validContent(fn); got == nil {
+		t.Fatal("expected unmarshalable content back")
+	}
+
+	oldFallback := marshalFallback
+	t.Cleanup(func() { marshalFallback = oldFallback })
+	marshalFallback = func(any) ([]byte, error) { return []byte("{"), nil }
+	if got := validContent("a\x80b"); got != "a\x80b" {
+		t.Fatalf("expected original content on decode failure, got %v", got)
 	}
 }

@@ -58,6 +58,11 @@ func TestAnswerRunsAsItsAgent(t *testing.T) {
 	if got := system(WithAgent(context.Background(), "helper")); got != plain {
 		t.Fatalf("no agent: %q", got)
 	}
+	// A prompt that does not begin with ownerPrompt is left unchanged.
+	custom := agent.New(nil, "m", "custom system prompt")
+	if got, _ := a.as(custom, agents.Agent{ID: agents.Archivist, Name: "Archivist"}, cfg).Prompt(); got != "custom system prompt" {
+		t.Fatalf("custom prompt: %q", got)
+	}
 }
 
 func TestAgentOf(t *testing.T) {

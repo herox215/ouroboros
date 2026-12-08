@@ -521,6 +521,9 @@ func TestWatchSourceTravelsOverTheSocket(t *testing.T) {
 	n := serve(t, Handler(s))
 	c := NewClient(n.dir)
 	ctx, cancel := context.WithCancel(context.Background())
+	if err := c.SetEffort(ctx, ThreadID, "low"); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := c.Watch(WithWatchSource(ctx, SourceWindow), ThreadID); err != nil {
 		t.Fatal(err)
 	}

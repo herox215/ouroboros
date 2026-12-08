@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
+	"ouroboros/internal/agents"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/config"
 	"ouroboros/internal/openai"
@@ -586,5 +589,17 @@ func TestStartedRemark(t *testing.T) {
 	}
 	if got := numbers([]int{1, 2, 3}); got != "1, 2 and 3" {
 		t.Errorf("numbers: %q", got)
+	}
+}
+
+func TestHelperAgentUnreadableStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agents.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := (Builder{}).WithAgents(agents.Open(path))
+	_, err := b.helperAgent(context.Background(), config.Config{Name: "me"}, "agent-00000000")
+	if err == nil || !strings.Contains(err.Error(), "the agents cannot be read") {
+		t.Fatalf("helperAgent error: %v", err)
 	}
 }

@@ -56,6 +56,15 @@ const (
 	shutdownGrace = 2 * time.Second
 )
 
+var (
+	webWatchInterval = webWatch
+	webShutdownGrace = shutdownGrace
+	webPingInterval  = 20 * time.Second
+	listenWeb        = net.Listen
+	issueSession     = (*web.Sessions).Issue
+	newClientToken   = web.Token
+)
+
 // webFront serves the thread to the network as a page a browser shows: the
 // same conversation the window has, behind a login of its own. It runs in the
 // process of the node, and only while that serves.
@@ -143,7 +152,7 @@ func (w *webFront) Close() {
 // watch reconciles the page with the configuration until ctx ends.
 func (w *webFront) watch(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	ticker := time.NewTicker(webWatch)
+	ticker := time.NewTicker(webWatchInterval)
 	defer ticker.Stop()
 	sweep := 0
 	for {
@@ -186,7 +195,7 @@ func (w *webFront) stopServing(revoke bool) {
 	// Shutdown waiting for its whole grace, and past it.
 	w.clients.closeAll()
 	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		ctx, cancel := context.WithTimeout(context.Background(), webShutdownGrace)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			// A browser that is still on a stream after the grace is cut off.
@@ -232,7 +241,7 @@ func (w *webFront) reconcile(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	ln, err := listenWeb("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		w.logf("the page of the thread is not served: %v", err)
 		return
@@ -473,7 +482,7 @@ func (w *webFront) login(rw http.ResponseWriter, r *http.Request) {
 	}
 	callers.Cleared(caller)
 	w.throttle.Cleared(key)
-	token, err := w.auth.Issue()
+	token, err := issueSession(w.auth)
 	if err != nil {
 		w.showLogin(rw, user, "The session cannot be started.", http.StatusInternalServerError)
 		return
@@ -851,7 +860,7 @@ func (w *webFront) events(rw http.ResponseWriter, r *http.Request) {
 	}
 	messages, cancel := client.subscribe()
 	defer cancel()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(webPingInterval)
 	defer ping.Stop()
 	for {
 		select {
@@ -936,7 +945,7 @@ func (w *webFront) client(rw http.ResponseWriter, r *http.Request) *webClient {
 		}
 	}
 	if !validClientID(id) {
-		token, err := web.Token()
+		token, err := newClientToken()
 		if err != nil {
 			http.Error(rw, "the window cannot be named: "+err.Error(), http.StatusInternalServerError)
 			return nil

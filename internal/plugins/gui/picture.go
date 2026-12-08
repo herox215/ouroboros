@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,6 +39,18 @@ var pictureName = regexp.MustCompile(`^[a-f0-9]{64}\.(png|jpe?g|gif|webp)$`)
 
 // pictures is the directory the pictures of the window are kept in.
 type pictures struct{ dir string }
+
+type pictureTempFile interface {
+	Name() string
+	Chmod(os.FileMode) error
+	io.WriteCloser
+}
+
+var (
+	createPictureTemp = func(dir, pattern string) (pictureTempFile, error) { return os.CreateTemp(dir, pattern) }
+	renamePicture     = os.Rename
+	openPicture       = func(path string) (fs.File, error) { return os.Open(path) }
+)
 
 // keep writes data as a picture of the profile and returns its name, which the
 // same data always gets, and whether this call is what wrote it. What is no
@@ -74,7 +87,7 @@ func (p pictures) keep(data []byte) (name string, created bool, err error) {
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
 		return "", false, err
 	}
-	f, err := os.CreateTemp(p.dir, ".picture-*")
+	f, err := createPictureTemp(p.dir, ".picture-*")
 	if err != nil {
 		return "", false, err
 	}
@@ -91,7 +104,7 @@ func (p pictures) keep(data []byte) (name string, created bool, err error) {
 	if err := f.Close(); err != nil {
 		return "", false, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renamePicture(tmp, path); err != nil {
 		return "", false, err
 	}
 	return name, true, nil
@@ -274,7 +287,7 @@ func readPicture(ctx context.Context, files *guard.Guard, path string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	f, err := openPicture(path)
 	if err != nil {
 		return nil, err
 	}

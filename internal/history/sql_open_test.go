@@ -27,17 +27,47 @@ func (c *scriptedConn) Prepare(string) (driver.Stmt, error) {
 }
 func (c *scriptedConn) Close() error              { return nil }
 func (c *scriptedConn) Begin() (driver.Tx, error) { return scriptedTx{}, nil }
-func (c *scriptedConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+func (c *scriptedConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	switch {
+	case c.fail == "set-role" && strings.HasPrefix(query, "UPDATE history_records SET role="):
+		return nil, errors.New("cannot backfill role")
+	case c.fail == "role-index" && strings.HasPrefix(query, "CREATE INDEX IF NOT EXISTS history_records_role"):
+		return nil, errors.New("cannot create role index")
+	case c.fail == "legacy-insert" && strings.Contains(query, "VALUES('legacy-v1')"):
+		return nil, errors.New("cannot record legacy migration")
+	}
 	return driver.RowsAffected(0), nil
 }
 func (c *scriptedConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.HasPrefix(query, "SELECT count(*) FROM history_migrations") {
+		if c.fail == "legacy-check" && strings.Contains(query, "'legacy-v1'") {
+			return nil, errors.New("cannot check legacy migration")
+		}
+		return &countRows{n: 0}, nil
+	}
 	if !strings.HasPrefix(query, "PRAGMA table_info") {
 		return nil, errors.New("unexpected query: " + query)
 	}
-	if c.fail == "query" {
+	if c.fail == "query" || (c.fail == "records-pragma" && strings.Contains(query, "history_records")) {
 		return nil, errors.New("the schema cannot be read")
 	}
 	return &scriptedRows{fail: c.fail}, nil
+}
+
+type countRows struct {
+	n    int64
+	done bool
+}
+
+func (r *countRows) Columns() []string { return []string{"count"} }
+func (r *countRows) Close() error      { return nil }
+func (r *countRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.n
+	return nil
 }
 
 type scriptedTx struct{}
@@ -76,6 +106,11 @@ func TestSQLSchemaInspectionFails(t *testing.T) {
 		{"the schema cannot be read", "query", "the schema cannot be read"},
 		{"a column cannot be read", "scan", "converting driver.Value"},
 		{"the columns end in an error", "rows", "the columns cannot be read to their end"},
+		{"records columns cannot be read", "records-pragma", "the schema cannot be read"},
+		{"role backfill fails", "set-role", "cannot backfill role"},
+		{"role index fails", "role-index", "cannot create role index"},
+		{"legacy migration check fails", "legacy-check", "cannot check legacy migration"},
+		{"legacy migration mark fails", "legacy-insert", "cannot record legacy migration"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Archive{dir: t.TempDir(), now: time.Now, open: func(string) (*sql.DB, error) {

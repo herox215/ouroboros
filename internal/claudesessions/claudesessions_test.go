@@ -773,3 +773,33 @@ func TestSearchExcerpts(t *testing.T) {
 		t.Errorf("a long first question: %v:\n%s", err, out)
 	}
 }
+
+func TestReadWindowedTailAndLargeRecord(t *testing.T) {
+	dir := t.TempDir()
+	written := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
+	write(t, dir, "f1111111", []string{
+		`{"type":"user","timestamp":"2026-03-01T10:00:00Z","message":{"content":"one"}}`,
+		`{"type":"assistant","timestamp":"2026-03-01T10:01:00Z","message":{"content":"two"}}`,
+		`{"type":"user","timestamp":"2026-03-01T10:02:00Z","message":{"content":"three"}}`,
+		`{"type":"assistant","timestamp":"2026-03-01T10:05:00Z","message":{"content":"after until"}}`,
+	}, written)
+	huge := strings.Repeat("a", claudesessions.MaxReadBytes)
+	write(t, dir, "f2222222", []string{
+		`{"type":"user","timestamp":"2026-03-01T10:00:00Z","message":{"content":"` + huge + `"}}`,
+	}, written)
+	a := claudesessions.Open(dir)
+	until := time.Date(2026, 3, 1, 10, 3, 0, 0, time.UTC)
+
+	// Negative From with Until stops counting once a record is past Until, and
+	// Count: 1 with further records in the window stops scanning after the window fills.
+	out, err := a.Read(claudesessions.Read{Session: "f1111111", From: -3, Count: 1, Until: until})
+	if err != nil || !strings.Contains(out, "one") || !strings.Contains(out, "[records 1 to 1 of the range: continue with from 2]") {
+		t.Fatalf("windowed tail read: %v:\n%s", err, out)
+	}
+
+	// A single record larger than MaxReadBytes in a windowed read reports the byte offset to continue from.
+	out, err = a.Read(claudesessions.Read{Session: "f2222222", Until: until})
+	if err != nil || !strings.Contains(out, "of the range: continue with from 1, offset ") {
+		t.Fatalf("windowed huge record: %v:\n%s", err, out)
+	}
+}

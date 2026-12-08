@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"ouroboros/internal/agent"
 	"ouroboros/internal/agents"
+	"ouroboros/internal/assistant"
 	"ouroboros/internal/history"
 	store "ouroboros/internal/schedule"
 	"ouroboros/internal/session"
@@ -457,5 +460,50 @@ func TestArchivistTextFitsAJob(t *testing.T) {
 		if !strings.Contains(archivistText, want) {
 			t.Fatalf("the default text lacks %q", want)
 		}
+	}
+}
+
+func TestArchivistLongTitleRememberFailureAndRunNowEdgeCases(t *testing.T) {
+	// Long conversation titles are clipped at archivistTitle runes.
+	longTitle := strings.Repeat("ä", archivistTitle+5)
+	c := conversations{
+		since:  time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+		listed: []history.Entry{entry("owner/s1", longTitle, "", time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))},
+	}
+	if block := c.block(); !strings.Contains(block, strings.Repeat("ä", archivistTitle)+"…") {
+		t.Fatalf("long title was not clipped: %q", block)
+	}
+
+	// Failure to persist Memories/Checked after a successful archivist pass is logged.
+	s, f, _, _, job := archivist(t, archivistName, agents.Archivist)
+	l := &logged{}
+	s.log = l.log
+	s.active = nil // runNow initializes active when nil
+	if _, err := s.runNow(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	inv := receive(t, f)
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.path, "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inv.result <- session.ScheduledResult{Text: "done"}
+	s.wg.Wait()
+	if !l.has("remember the pass of") {
+		t.Fatalf("expected remember report, got %q", l.lines)
+	}
+
+	// runNow fails when open() fails on a closed scheduler.
+	s.close()
+	if _, err := s.runNow(job.ID); err == nil {
+		t.Fatal("runNow succeeded on closed scheduler")
+	}
+
+	// toolNames returns the available tool names of an assistant.Builder.
+	builder := assistant.Builder{Tools: func() []agent.Tool { return []agent.Tool{{Name: "bash"}} }}
+	if names := toolNames(builder)(); len(names) == 0 {
+		t.Fatal("expected built-in tool names from Builder")
 	}
 }

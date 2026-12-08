@@ -447,3 +447,14 @@ func TestPollForgetsARoomThatRefuses(t *testing.T) {
 		t.Fatalf("kept %d conversations, sent %q", len(c.entries), conn.messages())
 	}
 }
+
+func TestPresentedWaitsForThreadAnswer(t *testing.T) {
+	got := presented(plugin.SessionEvent{
+		Kind:    plugin.SessionAsked,
+		Message: "thread-msg-1",
+		Args:    json.RawMessage(`{"question":"Which branch?"}`),
+	})
+	if got != "Waits for the thread to answer: Which branch?" {
+		t.Fatalf("presented = %q", got)
+	}
+}

@@ -286,6 +286,55 @@ func TestCheckTopicRepairAndLog(t *testing.T) {
 	if len(logged) != 2 || !strings.Contains(logged[0], "(json)") || !strings.Contains(logged[1], "(enum)") {
 		t.Fatalf("log: %q", logged)
 	}
+
+	// Fenced non-JSON reports the fence form, and a nil logger is a no-op.
+	logged = nil
+	llm = &repairLLM{replies: []string{"```json\nnope\n```", `{"disposition":"continue","reason":"ok"}`}}
+	if _, err := a.CheckTopic(context.Background(), TopicCheck{}); err != nil || len(logged) != 1 || !strings.Contains(logged[0], "(fence)") {
+		t.Fatalf("fenced non-json: %v, log %q", err, logged)
+	}
+	silent := New(func() (config.Config, error) { return topicTestConfig, nil }, Builder{
+		LLM:   func(string) (agent.LLM, error) { return &repairLLM{replies: []string{"nope", "nope"}}, nil },
+		Tools: func() []agent.Tool { return nil },
+	}, nil)
+	if _, err := silent.CheckTopic(context.Background(), TopicCheck{}); err == nil {
+		t.Fatal("expected invalid decision error with nil logger")
+	}
+
+	// Errors and unexpected tool calls during the repair round fail closed.
+	repairErr := &repairStepLLM{steps: []repairStep{{reply: openai.Message{Content: "nope"}}, {err: errTest}}}
+	repairAssistant := func(l agent.LLM) *Assistant {
+		return New(func() (config.Config, error) { return topicTestConfig, nil }, Builder{
+			LLM:   func(string) (agent.LLM, error) { return l, nil },
+			Tools: func() []agent.Tool { return nil },
+		}, discard)
+	}
+	if _, err := repairAssistant(repairErr).CheckTopic(context.Background(), TopicCheck{}); !errors.Is(err, errTest) {
+		t.Fatalf("repair transport error: %v", err)
+	}
+	repairTools := &repairStepLLM{steps: []repairStep{
+		{reply: openai.Message{Content: "nope"}},
+		{reply: openai.Message{Content: `{"disposition":"continue","reason":"ok"}`, ToolCalls: []openai.ToolCall{{ID: "t1"}}}},
+	}}
+	if _, err := repairAssistant(repairTools).CheckTopic(context.Background(), TopicCheck{}); err == nil || !strings.Contains(err.Error(), "unexpected tool calls") {
+		t.Fatalf("repair tool calls: %v", err)
+	}
+}
+
+type repairStep struct {
+	reply openai.Message
+	err   error
+}
+
+type repairStepLLM struct {
+	steps []repairStep
+	calls int
+}
+
+func (l *repairStepLLM) Complete(context.Context, string, []openai.Message, []openai.Tool) (openai.Message, error) {
+	s := l.steps[min(l.calls, len(l.steps)-1)]
+	l.calls++
+	return s.reply, s.err
 }
 
 // repairLLM answers with one reply after the other.

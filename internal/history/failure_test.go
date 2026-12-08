@@ -516,3 +516,106 @@ func TestNoteModelCannotBegin(t *testing.T) {
 		t.Fatal("the model was noted")
 	}
 }
+
+func TestNoteRecordAndPictureFailures(t *testing.T) {
+	// Answer query failure in Append when max(seq)/max(ordinal) succeeds but max(answer) fails.
+	a := at(t)
+	exec(t, a, "CREATE TEMP VIEW history_records AS SELECT 'owner/new' AS session_id, 1 AS seq, 1 AS ordinal, '' AS role")
+	if err := a.Append(Who{Session: "new"}, question, nil); err == nil {
+		t.Fatal("Append succeeded without answer column")
+	}
+
+	// noteRecord path validation and database open failure.
+	if _, err := at(t).noteRecord("bad", ModelChanged, "gpt"); err == nil {
+		t.Fatal("noteRecord accepted invalid session id")
+	}
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badArchive := Open(blocker)
+	defer badArchive.Close()
+	if _, err := badArchive.noteRecord("owner/s1", ModelChanged, "gpt"); err == nil {
+		t.Fatal("noteRecord opened database over a regular file")
+	}
+
+	// NotePicture path validation and database open failure.
+	if err := at(t).NotePicture("bad", "pic.png"); err == nil {
+		t.Fatal("NotePicture accepted invalid session id")
+	}
+	if err := badArchive.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture opened database over a regular file")
+	}
+
+	// NotePicture transaction begin failure.
+	root := t.TempDir()
+	dir := filepath.Join(root, "history")
+	initArchive := Open(dir)
+	if err := initArchive.BeginAnswer("owner/s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initArchive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, inTransaction)
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	txArchive := Open(moved)
+	defer txArchive.Close()
+	db, err := storage.Open(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopt(txArchive, db)
+	if err := txArchive.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture began transaction when already in transaction")
+	}
+
+	// NotePicture insert session failure.
+	p1 := at(t)
+	exec(t, p1, broken("BEFORE INSERT ON history_sessions"))
+	if err := p1.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture ignored session insert failure")
+	}
+
+	// NotePicture scan deleted/answering failure.
+	p2 := at(t)
+	if err := p2.BeginAnswer("owner/s1"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, p2, "UPDATE history_sessions SET deleted='not-an-int' WHERE id='owner/s1'")
+	if err := p2.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture ignored deleted scan failure")
+	}
+
+	// NotePicture undelete failure when deleted != 0 && answering != 0.
+	p3 := at(t)
+	if err := p3.Append(Who{Session: "s1"}, question, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p3.Delete("owner/s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p3.BeginAnswer("owner/s1"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, p3, broken("BEFORE UPDATE OF deleted ON history_sessions"))
+	if err := p3.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture ignored undelete failure")
+	}
+
+	// NotePicture max(answer) query failure.
+	p4 := at(t)
+	exec(t, p4, "CREATE TEMP VIEW history_records AS SELECT 'owner/s1' AS session_id, '' AS role")
+	if err := p4.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture ignored max(answer) failure")
+	}
+
+	// NotePicture appendRecord failure.
+	p5 := at(t)
+	exec(t, p5, broken("BEFORE INSERT ON history_records"))
+	if err := p5.NotePicture("owner/s1", "pic.png"); err == nil {
+		t.Fatal("NotePicture ignored record insert failure")
+	}
+}

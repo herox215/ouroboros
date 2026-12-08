@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +158,50 @@ func TestOneSessionWithoutEvents(t *testing.T) {
 	}
 	if track.Title != "Neu" {
 		t.Errorf("the session is %+v", track.Session)
+	}
+}
+
+func TestSessionErrorsUnlistedSessionAndBrokenBoard(t *testing.T) {
+	// Ready failure in Sessions().
+	wOpenErr := newWindow(&profile{sessions: &fakeSessions{openErr: errTest}}, "Luna")
+	t.Cleanup(wOpenErr.Close)
+	if _, err := wOpenErr.Sessions(); !errors.Is(err, errTest) {
+		t.Fatalf("Sessions with openErr = %v", err)
+	}
+
+	// List failure in Session() / sessions().
+	wListErr := newWindow(&profile{sessions: &fakeSessions{listErr: errTest}}, "Luna")
+	t.Cleanup(wListErr.Close)
+	if _, err := wListErr.Session("abc"); !errors.Is(err, errTest) {
+		t.Fatalf("Session with listErr = %v", err)
+	}
+
+	// Watch failure in Session().
+	wWatchErr := newWindow(&profile{sessions: &fakeSessions{watchErr: errTest}}, "Luna")
+	t.Cleanup(wWatchErr.Close)
+	if _, err := wWatchErr.Session("abc"); !errors.Is(err, errTest) {
+		t.Fatalf("Session with watchErr = %v", err)
+	}
+
+	// Unlisted session ID falls back to Session{ID: id}, and broken board file is ignored.
+	dir := home.Dir(t.TempDir())
+	if err := os.WriteFile(dir.Board(), []byte("{broken json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wUnlisted := newWindow(&profile{
+		dir: dir,
+		sessions: &fakeSessions{
+			list: []plugin.SessionInfo{{ID: "known", Title: "Known"}},
+			past: []plugin.SessionEvent{{Kind: plugin.SessionMessage, Text: "hi", At: sessionsEpoch}},
+		},
+	}, "Luna")
+	t.Cleanup(wUnlisted.Close)
+	track, err := wUnlisted.Session("unlisted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track.ID != "unlisted" || track.Title != "" || len(track.Events) != 1 {
+		t.Fatalf("unlisted session track = %+v", track)
 	}
 }
 

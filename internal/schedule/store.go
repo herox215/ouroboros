@@ -423,9 +423,13 @@ var (
 // saving. If no IANA name is discoverable, require an explicit zone.
 func MachineZone() (string, error) {
 	candidates := []string{strings.TrimPrefix(os.Getenv("TZ"), ":"), time.Local.String()}
-	if path, err := filepath.EvalSymlinks(localtimeFile); err == nil {
-		if _, name, ok := strings.Cut(path, "/zoneinfo/"); ok {
-			candidates = append(candidates, name)
+	for _, lookup := range []func(string) (string, error){os.Readlink, filepath.EvalSymlinks} {
+		if path, err := lookup(localtimeFile); err == nil {
+			for _, sep := range []string{"/zoneinfo/", "/zoneinfo.default/"} {
+				if _, name, ok := strings.Cut(path, sep); ok {
+					candidates = append(candidates, name)
+				}
+			}
 		}
 	}
 	if b, err := os.ReadFile(timezoneFile); err == nil {

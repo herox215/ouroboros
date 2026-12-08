@@ -3,6 +3,8 @@ package matrix
 import (
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark/ast"
 )
 
 func TestFormatHTML(t *testing.T) {
@@ -29,6 +31,14 @@ func TestFormatHTML(t *testing.T) {
 		{"table", "| a | b |\n|---|---|\n| 1 | 2 |\n", "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>"},
 		{"soft break", "a\nb\n", "<p>a<br>b</p>"},
 		{"hard break", "a  \nb\n", "<p>a<br>b</p>"},
+		{"indented code", "    x := 1\n", "<pre><code>x := 1\n</code></pre>"},
+		{"thematic break", "---\n", "<hr>"},
+		{"multiline html block", "<div>\nsecond\n</div>\n", "<p>&lt;div&gt;\n<br>second\n<br>&lt;/div&gt;\n</p>"},
+		{"ordered list start", "3. third\n", `<ol start="3"><li>third</li></ol>`},
+		{"long language fence", "```abcdefghijklmnopqrstuvwxyz123456\nx\n```\n", `<pre><code class="language-abcdefghijklmnopqrstuvwx">x` + "\n</code></pre>"},
+		{"autolink", "<https://example.org>\n", `<p><a href="https://example.org">https://example.org</a></p>`},
+		{"image with alt", "![my *alt*](https://example.org/a.png)\n", `<p><a href="https://example.org/a.png">my alt</a></p>`},
+		{"image without alt", "![](https://example.org/a.png)\n", `<p><a href="https://example.org/a.png">https://example.org/a.png</a></p>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := formatHTML(tc.markdown); got != tc.want {
@@ -54,5 +64,39 @@ func TestFormatHTMLStaysInThePermittedSubset(t *testing.T) {
 				t.Errorf("%q: %q carries %q", markdown, got, forbidden)
 			}
 		}
+	}
+}
+
+func TestHTMLRendererASTFallbacks(t *testing.T) {
+	var r htmlRenderer
+	doc := ast.NewDocument()
+	p := ast.NewParagraph()
+	p.AppendChild(p, ast.NewString([]byte("hi")))
+	doc.AppendChild(doc, p)
+	r.block(doc)
+	if got := r.buf.String(); got != "<p>hi</p>" {
+		t.Fatalf("block default/String = %q", got)
+	}
+
+	r.buf.Reset()
+	wrap := ast.NewParagraph()
+	wrap.AppendChild(wrap, ast.NewString([]byte("in")))
+	r.inline(wrap)
+	if got := r.buf.String(); got != "in" {
+		t.Fatalf("inline default = %q", got)
+	}
+
+	r.buf.Reset()
+	span := ast.NewCodeSpan()
+	span.AppendChild(span, ast.NewString([]byte("a<b")))
+	em := ast.NewEmphasis(1)
+	em.AppendChild(em, ast.NewString([]byte("&c")))
+	span.AppendChild(span, em)
+	r.codeText(span)
+	if got := r.buf.String(); got != "a&lt;b&amp;c" {
+		t.Fatalf("codeText = %q", got)
+	}
+	if got := r.plain(span); got != "a<b&c" {
+		t.Fatalf("plain = %q", got)
 	}
 }

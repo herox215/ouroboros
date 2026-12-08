@@ -2,13 +2,16 @@ package schedule
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
+	"ouroboros/internal/agents"
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/home"
 	"ouroboros/internal/kernel"
 	store "ouroboros/internal/schedule"
+	"ouroboros/internal/session"
 	"ouroboros/plugin"
 )
 
@@ -70,5 +73,68 @@ func TestPluginCompositionAndKernelStop(t *testing.T) {
 	case <-f.calls:
 		t.Fatal("retired plugin restarted")
 	default:
+	}
+}
+
+func TestPluginArchivistMemoriesAndConversationsHooks(t *testing.T) {
+	for _, brokenHistory := range []bool{false, true} {
+		dir := home.Dir(t.TempDir())
+		if brokenHistory {
+			if err := os.WriteFile(dir.History(), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(dir.Schedule()+".defaults", []byte(seededTools), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st, err := store.Open(dir.Schedule())
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		job, err := st.Create(store.Job{
+			Name:     archivistName,
+			Text:     "Tidy",
+			At:       now.Add(-time.Minute).Format(time.RFC3339),
+			Zone:     "UTC",
+			Ask:      "never",
+			Agent:    agents.Archivist,
+			Memories: "stale",
+		}, now.Add(-2*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Update(job.ID, func(j *store.Job) error { j.Memories = "stale"; return nil }, now.Add(-2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		f := &fakeSessions{calls: make(chan invocation, 5)}
+		provider := plugin.NewService("fixture", func(*plugin.Context, struct{}) (struct {
+			Sessions plugin.Sessions
+			Builder  assistant.Builder
+		}, error) {
+			return struct {
+				Sessions plugin.Sessions
+				Builder  assistant.Builder
+			}{Sessions: pluginSessions{fake: f}}, nil
+		})
+		k := kernel.New()
+		if err := k.Start(Plugin(dir), provider); err != nil {
+			t.Fatal(err)
+		}
+		serving := plugin.All[plugin.Serving](k.Context())
+		serving[0].Start()
+		c := receive(t, f)
+		c.result <- session.ScheduledResult{Text: "tidied"}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if reopened, err := store.Open(dir.Schedule()); err == nil {
+				if got, err := reopened.Get(job.ID); err == nil && len(got.Runs) == 1 {
+					break
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		serving[0].Stop()
+		k.Stop()
 	}
 }

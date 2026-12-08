@@ -375,3 +375,22 @@ func TestOwnEffort(t *testing.T) {
 		t.Fatalf("efforts no agent can have: %+v, %v", list, err)
 	}
 }
+
+func TestChangeErrors(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(filepath.Join(blocker, "agents.json")).Set(Archivist, Agent{Name: "Mnemosyne"}); err == nil {
+		t.Fatal("locked below a regular file")
+	}
+
+	old := marshalAgents
+	t.Cleanup(func() { marshalAgents = old })
+	boom := errors.New("marshal failed")
+	marshalAgents = func(any, string, string) ([]byte, error) { return nil, boom }
+	if err := Open(filepath.Join(dir, "agents.json")).Set(Archivist, Agent{Name: "Mnemosyne"}); !errors.Is(err, boom) {
+		t.Fatalf("marshal failure: %v", err)
+	}
+}

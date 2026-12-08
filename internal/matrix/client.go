@@ -284,7 +284,7 @@ func fitsOneEvent(body, formatted string) bool {
 // are. Encoding the text with encoding/json would count <, > and & as six
 // bytes each, which canonicaljson, the encoder before encryption, undoes.
 func EncodedLen(text string) int {
-	b, err := canonicaljson.Marshal(validUTF8(text))
+	b, err := marshalCanonical(validUTF8(text))
 	if err != nil || len(b) < 2 {
 		return len(text)
 	}
@@ -310,7 +310,7 @@ func validContent(content any) any {
 	if _, err := canonicaljson.Marshal(content); err == nil {
 		return content
 	}
-	raw, err := json.Marshal(content)
+	raw, err := marshalFallback(content)
 	if err != nil {
 		return content // the sender reports the reason it knows
 	}
@@ -621,3 +621,8 @@ func (c *Client) handleInvite(ctx context.Context, room id.RoomID, state []*even
 	}
 	_, _ = c.cli.JoinRoomByID(ctx, room)
 }
+
+var (
+	marshalCanonical = canonicaljson.Marshal
+	marshalFallback  = json.Marshal
+)

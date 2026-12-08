@@ -172,4 +172,18 @@ func TestChangeKeepsTheLoginOfTheSameAccountOnly(t *testing.T) {
 			t.Fatalf("accepted the login %+v", result)
 		}
 	}
+
+	// If saving fails after login, change returns a sanitized refusal.
+	saveFail := store{t.TempDir()}
+	change.Password = "secret"
+	err := saveFail.change(context.Background(), change, func(_ context.Context, _, _, user, _ string) (loginResult, error) {
+		if err := os.MkdirAll(filepath.Join(saveFail.path("settings.json"), "in"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return loginResult{UserID: user, Token: "token", DeviceID: "device"}, nil
+	})
+	var refusal plugin.GatewayRefusal
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "cannot be written") {
+		t.Fatalf("expected write refusal, got %v", err)
+	}
 }

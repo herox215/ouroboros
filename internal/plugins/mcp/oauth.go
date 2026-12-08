@@ -33,14 +33,16 @@ const (
 	redirectURL  = "http://127.0.0.1:53682/callback"
 )
 
-// signInTimeout bounds how long ouro waits for the browser to come back.
-const signInTimeout = 5 * time.Minute
+// signInTimeout bounds how long ouro waits for the browser to come back;
+// tests shorten it.
+var signInTimeout = 5 * time.Minute
 
-// listen and openBrowser are what tests replace: the port the browser comes
-// back to, and the browser itself.
+// listen, openBrowser and goos are what tests replace: the port the browser
+// comes back to, the browser itself, and the system it runs on.
 var (
 	listen      = net.Listen
 	openBrowser = open
+	goos        = runtime.GOOS
 )
 
 // stored is the secret part of the credentials of a server: what it signs in
@@ -497,7 +499,7 @@ func parsePasted(text string) (*auth.AuthorizationResult, error) {
 // there is none: the owner can open it from the log.
 func open(address string) {
 	program, args := "xdg-open", []string{address}
-	switch runtime.GOOS {
+	switch goos {
 	case "darwin":
 		program = "open"
 	case "windows":

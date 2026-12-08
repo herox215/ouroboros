@@ -2,6 +2,7 @@ package computer
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -193,6 +194,10 @@ func TestResultText(t *testing.T) {
 	}}}
 	if got := r.text(); got != "a\nb" {
 		t.Errorf("text %q", got)
+	}
+	var dst map[string]any
+	if err := (&result{&mcpsdk.CallToolResult{StructuredContent: math.NaN()}}).structured(&dst); err == nil {
+		t.Error("expected structured marshal error for NaN")
 	}
 }
 

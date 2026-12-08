@@ -164,6 +164,9 @@ func TestFiles(t *testing.T) {
 	if got := d.Catalog(); got != filepath.Join(string(d), "catalog.json") {
 		t.Errorf("catalog %q", got)
 	}
+	if got := d.Appearance(); got != filepath.Join(string(d), "appearance") {
+		t.Errorf("appearance %q", got)
+	}
 	if got := d.Services(); got != filepath.Join(string(d), "services.json") {
 		t.Errorf("services %q", got)
 	}
@@ -401,6 +404,79 @@ func TestYolo(t *testing.T) {
 	}
 	if err := d.SetYolo(false); err != nil || d.Yolo() || d.Cyberpsycho() {
 		t.Fatalf("yolo off: %v, yolo %v, cyber %v", err, d.Yolo(), d.Cyberpsycho())
+	}
+}
+
+func TestModes(t *testing.T) {
+	if got, err := ParseMode("off"); err != nil || got != ModeOff {
+		t.Fatalf("ParseMode(off) = %q, %v", got, err)
+	}
+	if _, err := ParseMode("bogus"); err == nil {
+		t.Fatal("ParseMode(bogus) succeeded")
+	}
+
+	d := Dir(t.TempDir())
+	// Turning off a mode that is already off does nothing.
+	if err := d.SetYolo(false); err != nil {
+		t.Fatalf("SetYolo(false) while off: %v", err)
+	}
+	if err := d.SetCyberpsycho(false); err != nil {
+		t.Fatalf("SetCyberpsycho(false) while off: %v", err)
+	}
+	if err := d.SetCyberpsycho(true); err != nil || !d.Cyberpsycho() {
+		t.Fatalf("SetCyberpsycho(true): %v", err)
+	}
+	if err := d.SetCyberpsycho(false); err != nil || d.Cyberpsycho() {
+		t.Fatalf("SetCyberpsycho(false): %v", err)
+	}
+
+	// Legacy flag files are respected when no mode file exists.
+	if err := os.WriteFile(filepath.Join(string(d), "cyberpsycho"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Mode(); got != ModeCyberpsycho {
+		t.Fatalf("legacy cyberpsycho = %q", got)
+	}
+	if err := os.Remove(filepath.Join(string(d), "cyberpsycho")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(string(d), "yolo"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Mode(); got != ModeYolo {
+		t.Fatalf("legacy yolo = %q", got)
+	}
+	if err := os.Remove(filepath.Join(string(d), "yolo")); err != nil {
+		t.Fatal(err)
+	}
+
+	// An unknown value in the mode file reads as ModeOff, and SetMode refuses unknown modes.
+	if err := os.WriteFile(filepath.Join(string(d), "mode"), []byte("bogus\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Mode(); got != ModeOff {
+		t.Fatalf("corrupt mode = %q", got)
+	}
+	if err := d.SetMode(Mode("bogus")); err == nil {
+		t.Fatal("SetMode(bogus) succeeded")
+	}
+
+	// SetMode(ModeOff) fails if a legacy flag path cannot be removed.
+	brokenOff := Dir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(string(brokenOff), "yolo", "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := brokenOff.SetMode(ModeOff); err == nil {
+		t.Fatal("SetMode(ModeOff) succeeded despite non-empty yolo directory")
+	}
+
+	// SetMode(ModeYolo) fails if the mode path cannot be written.
+	brokenWrite := Dir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(string(brokenWrite), "mode", "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := brokenWrite.SetMode(ModeYolo); err == nil {
+		t.Fatal("SetMode(ModeYolo) succeeded despite mode directory")
 	}
 }
 

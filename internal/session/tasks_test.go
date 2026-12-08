@@ -304,3 +304,29 @@ func TestTaskKeepsTheNodeFromItsBuild(t *testing.T) {
 		t.Fatal("not replaced once the task ended")
 	}
 }
+
+func TestDelegatingReserve(t *testing.T) {
+	s := service(t, &fakeAgent{})
+	s.mu.Lock()
+	se := s.get("s1")
+	s.mu.Unlock()
+	d := delegating{s: s, se: se}
+
+	release, err := d.Reserve(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Reserve(assistant.MaxDelegates); err == nil {
+		t.Fatal("expected tooMany error")
+	}
+	release()
+	release()
+	if se.waited != 0 {
+		t.Fatalf("waited = %d", se.waited)
+	}
+
+	s.Close()
+	if _, err := d.Reserve(1); !errors.Is(err, ErrStopped) {
+		t.Fatalf("closed reserve: %v", err)
+	}
+}

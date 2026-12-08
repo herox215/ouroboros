@@ -14,6 +14,7 @@ import (
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
+	"ouroboros/internal/kernel"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/session"
 	"ouroboros/plugin"
@@ -309,5 +310,201 @@ func TestChangeEffortFails(t *testing.T) {
 	_, owner, _ := node(t)
 	if _, err := changeEffort(context.Background(), owner, providers, failing{}, "x", args{Effort: "low", Scope: "session"}); err == nil {
 		t.Fatal("session: want an error")
+	}
+}
+
+// brokenList fails whenever the sessions are listed.
+type brokenList struct{ held }
+
+func (brokenList) List(context.Context) ([]session.Info, error) {
+	return nil, fmt.Errorf("disk offline")
+}
+
+// TestPluginWiring starts the plugin in a kernel with a provider and a session
+// service and runs the contributed tool through its registered providers.
+func TestPluginWiring(t *testing.T) {
+	_, owner, _ := node(t)
+	k := kernel.New()
+	provideSessions := plugin.NewService("sessions", func(*plugin.Context, struct{}) (struct{ Sessions *session.Service }, error) {
+		return struct{ Sessions *session.Service }{Sessions: session.New(nil)}, nil
+	})
+	provideQuota := plugin.New("quota", func(ctx *plugin.Context, _ struct{}) error {
+		plugin.Add(ctx, quota())
+		return nil
+	})
+	if err := k.Start(provideSessions, provideQuota, Plugin(owner)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Stop)
+	tools := plugin.All[plugin.Tool](k.Context())
+	if len(tools) != 1 || tools[0].Name != Tool {
+		t.Fatalf("tools: %+v", tools)
+	}
+	out, err := tools[0].Run(context.Background(), json.RawMessage(`{"command":"usage"}`))
+	if err != nil || !strings.Contains(out, "balance: 1.00 USD") {
+		t.Fatalf("out %q, %v", out, err)
+	}
+}
+
+// TestConfigureAndDecodeErrors covers invalid tool configuration, empty allowed
+// commands, malformed call arguments, and a command absent from the registry.
+func TestConfigureAndDecodeErrors(t *testing.T) {
+	_, owner, _ := node(t)
+	tl := tool(owner, func() []plugin.Provider { return nil }, nil)
+	if _, err := tl.Configure(json.RawMessage(`{"unknown":true}`)); err == nil || !strings.Contains(err.Error(), "settings of the tool command") {
+		t.Fatalf("unknown field: %v", err)
+	}
+	none, err := tl.Configure(json.RawMessage(`{"commands":[]}`))
+	if err != nil || !strings.Contains(none.Description, "No command is configured") {
+		t.Fatalf("empty commands: %+v, %v", none, err)
+	}
+	if _, err := none.Run(context.Background(), json.RawMessage(`{"command":"usage"}`)); err == nil || !strings.Contains(err.Error(), "this tool runs none") {
+		t.Fatalf("run with none allowed: %v", err)
+	}
+	if _, err := none.Run(context.Background(), json.RawMessage(`{`)); err == nil {
+		t.Fatal("malformed arguments: want an error")
+	}
+	if _, err := runFor(nil, []string{"ghost"})(context.Background(), json.RawMessage(`{"command":"ghost"}`)); err == nil || !strings.Contains(err.Error(), "no such command") {
+		t.Fatalf("unregistered command: %v", err)
+	}
+}
+
+// TestUsageAndSessionMatchingBranches covers context formatting variants,
+// missing conversations, session listing errors, substring matching, and
+// truncation of long ambiguous session lists.
+func TestUsageAndSessionMatchingBranches(t *testing.T) {
+	h := held{
+		info: []session.Info{
+			{ID: "s1", Title: "Alpha target"},
+			{ID: "s2"},
+			{ID: "s3", Title: "Three"},
+			{ID: "s4", Title: "Four"},
+			{ID: "s5", Title: "Five"},
+			{ID: "s6", Title: "Six"},
+			{ID: "s7", Title: "Missing context"},
+			{ID: "s8", Title: "Small cache"},
+			{ID: "s9", Title: "Bytes only"},
+			{ID: "s10", Title: "Fresh"},
+		},
+		usage: map[string]session.ContextUsage{
+			"s1":  {ID: "s1", Title: "Alpha target", Bytes: 2048, Running: true, Cache: assistant.Cache{Tokens: 500, Cached: 250}},
+			"s8":  {ID: "s8", Cache: assistant.Cache{Tokens: 400, Cached: 100}},
+			"s9":  {ID: "s9", Bytes: 1024, Running: true},
+			"s10": {ID: "s10"},
+		},
+	}
+
+	if out, err := contextText(context.Background(), h, "", ""); err != nil || out != "" {
+		t.Fatalf("no id: %q, %v", out, err)
+	}
+	if out, err := contextText(context.Background(), h, "unknown-current", ""); err != nil || out != "" {
+		t.Fatalf("unheld current conversation: %q, %v", out, err)
+	}
+	if _, err := contextText(context.Background(), h, "", "Missing context"); !strings.Contains(fmt.Sprint(err), "no such session") && err == nil {
+		t.Fatalf("named session without context: %v", err)
+	}
+	if out, err := contextText(context.Background(), h, "", "target"); err != nil || !strings.Contains(out, "500 tokens sent with the last call, 250 cached (50%)") || !strings.Contains(out, "an answer is on its way") {
+		t.Fatalf("substring match and sub-1k tokens: %q, %v", out, err)
+	}
+	if out, err := contextText(context.Background(), h, "s9", ""); err != nil || !strings.Contains(out, "no tokens reported of the last call") || !strings.Contains(out, "an answer is on its way") {
+		t.Fatalf("bytes without tokens: %q, %v", out, err)
+	}
+	if out, err := contextText(context.Background(), h, "s10", ""); err != nil || !strings.Contains(out, "no call of the LLM yet") {
+		t.Fatalf("fresh session: %q, %v", out, err)
+	}
+	if _, err := sessionNamed(context.Background(), brokenList{}, "s1"); err == nil || !strings.Contains(err.Error(), "cannot list the sessions") {
+		t.Fatalf("broken list: %v", err)
+	}
+	if _, err := sessionNamed(context.Background(), h, "s"); err == nil || !strings.Contains(err.Error(), "s2,") || !strings.Contains(err.Error(), "and 5 more") {
+		t.Fatalf("ambiguous over five: %v", err)
+	}
+
+	// Corrupt config makes usage fail when reading CurrentUsage.
+	dir, owner, _ := node(t)
+	if err := os.WriteFile(filepath.Join(string(dir), "config.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tl := tool(owner, func() []plugin.Provider { return []plugin.Provider{quota()} }, nil)
+	if _, err := tl.Run(context.Background(), json.RawMessage(`{"command":"usage"}`)); err == nil {
+		t.Fatal("corrupt config: want an error")
+	}
+}
+
+// TestChangeModelScopesAndErrors covers all scopes and failure paths of
+// change_model and checkModel.
+func TestChangeModelScopesAndErrors(t *testing.T) {
+	dir, owner, a := node(t)
+	tl := tool(owner, func() []plugin.Provider { return []plugin.Provider{quota()} }, nil)
+
+	for _, scope := range []string{"sessions", "thread", "peers"} {
+		in, _ := json.Marshal(map[string]string{"command": "change_model", "model": "new", "scope": scope})
+		out, err := tl.Run(context.Background(), in)
+		if err != nil || !strings.Contains(out, `"new"`) {
+			t.Fatalf("scope %s: %q, %v", scope, out, err)
+		}
+	}
+
+	if _, err := tl.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":" "}`)); err == nil || !strings.Contains(err.Error(), "needs a model") {
+		t.Fatalf("missing model: %v", err)
+	}
+	if _, err := tl.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new","scope":"bogus"}`)); err == nil || !strings.Contains(err.Error(), "no such scope") {
+		t.Fatalf("bad scope: %v", err)
+	}
+	if _, err := tl.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new","access":"missing"}`)); err == nil || !strings.Contains(err.Error(), "no access missing") {
+		t.Fatalf("missing access: %v", err)
+	}
+
+	// Provider listing no models (with and without a provider error).
+	emptyTool := tool(owner, func() []plugin.Provider {
+		return []plugin.Provider{{
+			Name:   "quota",
+			Models: func(context.Context, llm.Access) (llm.Models, error) { return llm.Models{}, nil },
+		}}
+	}, nil)
+	if _, err := emptyTool.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil || !strings.Contains(err.Error(), "lists no models") {
+		t.Fatalf("empty models: %v", err)
+	}
+	errTool := tool(owner, func() []plugin.Provider {
+		return []plugin.Provider{{
+			Name: "quota",
+			Models: func(context.Context, llm.Access) (llm.Models, error) {
+				return llm.Models{}, fmt.Errorf("upstream down")
+			},
+		}}
+	}, nil)
+	if _, err := errTool.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil || !strings.Contains(err.Error(), "upstream down") {
+		t.Fatalf("provider error: %v", err)
+	}
+
+	// Unconfigured node: no default access for the scope, and checkModel fails
+	// when an explicit access is passed.
+	bareDir := home.Dir(t.TempDir())
+	if err := os.WriteFile(filepath.Join(string(bareDir), "config.json"), []byte(`{"name":"bare"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bareOwner := plugin.OwnerOf(bareDir, nil)
+	bareTool := tool(bareOwner, func() []plugin.Provider { return []plugin.Provider{quota()} }, nil)
+	if _, err := bareTool.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil || !strings.Contains(err.Error(), "no access is set up") {
+		t.Fatalf("no access set up: %v", err)
+	}
+	if _, err := bareTool.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new","access":"`+a.ID+`"}`)); err == nil || !strings.Contains(err.Error(), "cannot list the models") {
+		t.Fatalf("unconfigured models list: %v", err)
+	}
+
+	// Corrupt config when saving after checkModel succeeded, and on entry to CurrentLLMs.
+	corruptOnSave := tool(owner, func() []plugin.Provider {
+		return []plugin.Provider{{
+			Name: "quota",
+			Models: func(context.Context, llm.Access) (llm.Models, error) {
+				_ = os.WriteFile(filepath.Join(string(dir), "config.json"), []byte("{"), 0o600)
+				return llm.Models{Chat: []string{"new"}}, nil
+			},
+		}}
+	}, nil)
+	if _, err := corruptOnSave.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil {
+		t.Fatal("save failure: want an error")
+	}
+	if _, err := tl.Run(context.Background(), json.RawMessage(`{"command":"change_model","model":"new"}`)); err == nil {
+		t.Fatal("corrupt CurrentLLMs: want an error")
 	}
 }

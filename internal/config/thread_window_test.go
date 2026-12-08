@@ -31,6 +31,23 @@ func TestThreadWindowIsChecked(t *testing.T) {
 	if got := (Config{ThreadWindow: &v}).ThreadSessions(); got != 2*time.Hour {
 		t.Errorf("a window of 2h: %v", got)
 	}
+	if err := ValidThreadWindow("3h"); err != nil {
+		t.Errorf("ValidThreadWindow(3h): %v", err)
+	}
+	for _, tt := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{time.Hour, "1 hour"},
+		{3 * time.Hour, "3 hours"},
+		{time.Minute, "1 minute"},
+		{90 * time.Minute, "90 minutes"},
+		{90 * time.Second, "1m30s"},
+	} {
+		if got := Span(tt.d); got != tt.want {
+			t.Errorf("Span(%v) = %q, want %q", tt.d, got, tt.want)
+		}
+	}
 }
 
 // peer_tool_max that is no number from 1 to MaxPeerToolMax is not read from

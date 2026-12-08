@@ -19,11 +19,11 @@ var frontendAssets embed.FS
 var webpageAssets embed.FS
 
 // frontendFiles are the files of the window: index.html, app.js, app.css.
-func frontendFiles() (fs.FS, error) { return fs.Sub(frontendAssets, "frontend") }
+var frontendFiles = func() (fs.FS, error) { return fs.Sub(frontendAssets, "frontend") }
 
 // webpageFiles are the files of the page: the shell that hosts the window in a
 // browser, and what makes it an app on a phone.
-func webpageFiles() (fs.FS, error) { return fs.Sub(webpageAssets, "webpage") }
+var webpageFiles = func() (fs.FS, error) { return fs.Sub(webpageAssets, "webpage") }
 
 // assetVersion names the build of the page this binary serves. A page that
 // runs asks after it when it reaches the node again, and loads itself anew
@@ -31,7 +31,9 @@ func webpageFiles() (fs.FS, error) { return fs.Sub(webpageAssets, "webpage") }
 // the window that stayed open would otherwise show the one of the build
 // before it until someone reloads it by hand. An empty name says that the
 // files of the page are not readable, and then no page compares anything.
-var assetVersion = sync.OnceValue(func() string {
+var assetVersion = sync.OnceValue(readAssetVersion)
+
+func readAssetVersion() string {
 	fsys, err := frontendFiles()
 	if err != nil {
 		return ""
@@ -45,4 +47,4 @@ var assetVersion = sync.OnceValue(func() string {
 		sum.Write(body)
 	}
 	return hex.EncodeToString(sum.Sum(nil))[:12]
-})
+}

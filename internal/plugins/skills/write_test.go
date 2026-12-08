@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -280,6 +281,22 @@ func TestWriteFileNameTooLong(t *testing.T) {
 // A write the file system refuses part way fails and leaves neither the
 // file nor a temporary one. The limit on the size of files makes it fail.
 func TestWriteThatFailsLeavesNothing(t *testing.T) {
+	// RLIMIT_FSIZE is process-wide: isolate it from Go's testlog.txt writes
+	// while forwarding -test.gocoverdir so coverage is still recorded.
+	if os.Getenv("OURO_SKILLS_FSIZE_FIXTURE") != "1" {
+		args := []string{"-test.run=^TestWriteThatFailsLeavesNothing$"}
+		for _, arg := range os.Args[1:] {
+			if strings.HasPrefix(arg, "-test.gocoverdir=") {
+				args = append(args, arg)
+			}
+		}
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env = append(os.Environ(), "OURO_SKILLS_FSIZE_FIXTURE=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fsize fixture failed: %v\n%s", err, out)
+		}
+		return
+	}
 	l := library{t.TempDir(), nil}
 	signal.Ignore(syscall.SIGXFSZ) // the write fails instead of ending the process
 	defer signal.Reset(syscall.SIGXFSZ)

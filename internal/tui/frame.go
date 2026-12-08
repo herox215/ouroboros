@@ -56,7 +56,7 @@ func (m *Model) sideWidth() int {
 // conversation.
 func (m *Model) railWidth() int {
 	switch {
-	case m.width >= railFrom && (m.detailShown() || m.jobsShown):
+	case m.width >= railFrom && (railShown(m) || m.jobsShown):
 		return columnWidth(m.width)
 	case m.jobsShown:
 		return min(columnWidth(m.width), m.width/3)
@@ -1284,3 +1284,6 @@ func (m *Model) toolChart(s stand, inner int) []string {
 	}
 	return append(lines, mutedStyle.Render(summary))
 }
+
+// railShown reports whether the column on the right is shown beside a wide window.
+var railShown = (*Model).detailShown

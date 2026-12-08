@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,7 +14,10 @@ import (
 	"ouroboros/internal/assistant"
 	store "ouroboros/internal/board"
 	"ouroboros/internal/chat"
+	"ouroboros/internal/home"
+	"ouroboros/internal/kernel"
 	"ouroboros/internal/session"
+	"ouroboros/plugin"
 )
 
 // scripted is the agent of a node whose answers do what the board asks of
@@ -150,4 +154,69 @@ func TestTheBoardWithTheSessionsOfANode(t *testing.T) {
 	if line := l.last(); line != "" {
 		t.Fatalf("the log: %q", line)
 	}
+}
+
+type noopBoardAgent struct{ *scripted }
+
+func (noopBoardAgent) Run(context.Context, string, string, func(assistant.Step), func(string)) (string, error) {
+	return "Nothing to do.", nil
+}
+
+func TestPluginReadsAgentsAndReportsCorruptAgentsFile(t *testing.T) {
+	old := defaultEvery
+	defaultEvery = 5 * time.Millisecond
+	t.Cleanup(func() { defaultEvery = old })
+
+	dir := home.Dir(t.TempDir())
+	if err := os.WriteFile(filepath.Join(string(dir), "agents.json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dir.Board(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Create("Dark mode", "the settings need one", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	sessions := session.New(noopBoardAgent{&scripted{}})
+	t.Cleanup(sessions.Close)
+
+	type deps struct {
+		Service *session.Service
+		Builder assistant.Builder
+	}
+	k := kernel.New()
+	var kctx *plugin.Context
+	if err := k.Start(
+		plugin.NewService("deps", func(ctx *plugin.Context, _ struct{}) (deps, error) {
+			kctx = ctx
+			return deps{
+				Service: sessions,
+				Builder: assistant.Builder{Tools: func() []agent.Tool { return nil }},
+			}, nil
+		}),
+		Plugin(dir),
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Stop)
+
+	servings := plugin.All[plugin.Serving](kctx)
+	if len(servings) != 1 {
+		t.Fatalf("servings: %d", len(servings))
+	}
+	servings[0].Start()
+	t.Cleanup(servings[0].Stop)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		b, _ := os.ReadFile(dir.Service().LogFile)
+		if strings.Contains(string(b), "the agents cannot be read, the built-in ones work on tickets") {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	b, _ := os.ReadFile(dir.Service().LogFile)
+	t.Fatalf("expected corrupt agents report in log, got %q", b)
 }

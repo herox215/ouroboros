@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -335,5 +336,13 @@ func TestRecoveredIsASignal(t *testing.T) {
 	got := m.signals(time.Second, 1, 0, 0, "ok", nil)
 	if len(got) != 1 || got[0] != (Signal{SignalRecovered, "a call of bash failed, a later one worked"}) {
 		t.Fatalf("signals %+v", got)
+	}
+}
+
+func TestLoadedTopicIgnoresUncleanTopic(t *testing.T) {
+	a := New(func() (config.Config, error) { return config.Config{}, nil }, Builder{}, discard)
+	a.loadedTopic("chat", agent.Step{Tool: toolMemoryLoad, Done: true, Args: json.RawMessage(`{"topic":"` + strings.Repeat("x", memory.MaxTopic+1) + `"}`)})
+	if _, loaded := a.topicsOf("chat"); len(loaded) != 0 {
+		t.Fatalf("loaded %v", loaded)
 	}
 }

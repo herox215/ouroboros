@@ -23,8 +23,9 @@ import (
 type faults struct {
 	exec     func(query string, err error) error // told of each statement and its error, returns the error to give
 	query    func(query string) error            // an error for a query instead of running it, or nil
-	affected error                               // of every RowsAffected
-	commit   error                               // of every commit, which rolls back instead
+	rows     func(query string, r driver.Rows) driver.Rows
+	affected error // of every RowsAffected
+	commit   error // of every commit, which rolls back instead
 }
 
 // faultConnector opens real SQLite connections to dsn that fail as its
@@ -74,7 +75,11 @@ func (c *faultConn) QueryContext(ctx context.Context, query string, args []drive
 			return nil, err
 		}
 	}
-	return c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	rows, err := c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	if err == nil && c.rows != nil {
+		rows = c.rows(query, rows)
+	}
+	return rows, err
 }
 
 type faultTx struct {
@@ -391,5 +396,233 @@ func TestListFails(t *testing.T) {
 		if l, err := s.List(ctx, false, 0); !errors.Is(err, unread) || len(l.Memories) != 0 || l.Total != 0 {
 			t.Errorf("%s: %+v, %v", step, l, err)
 		}
+	}
+}
+
+type errRows struct {
+	driver.Rows
+	err     error
+	badScan bool
+	sent    bool
+}
+
+func (r *errRows) Next(dest []driver.Value) error {
+	if r.badScan && !r.sent {
+		r.sent = true
+		dest[0], dest[1] = "general", "not-a-number"
+		return nil
+	}
+	if r.err != nil {
+		return r.err
+	}
+	return r.Rows.Next(dest)
+}
+
+func TestMigrationAndOperationFailures(t *testing.T) {
+	boom := errors.New("fault injected")
+
+	// Migration failures at sqlite_master, pragma_table_info, SELECT, Scan, rows.Err, INSERT, plus topicOf("/").
+	if got := topicOf("/"); got != General {
+		t.Fatalf("topicOf(/) = %q", got)
+	}
+	{
+		f := &faults{query: func(q string) error {
+			if strings.Contains(q, "sqlite_master") {
+				return boom
+			}
+			return nil
+		}}
+		if _, err := New(faultDB(t, t.TempDir(), f)); !errors.Is(err, boom) {
+			t.Fatalf("migrate sqlite_master fault = %v", err)
+		}
+	}
+
+	setupLegacy := func(t *testing.T, badVersion bool) string {
+		t.Helper()
+		dir := t.TempDir()
+		db, err := storage.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ver := "1"
+		if badVersion {
+			ver = "'not-an-int'"
+		}
+		if _, err := db.Exec(`CREATE TABLE memories (id TEXT PRIMARY KEY, project TEXT NOT NULL, key TEXT NOT NULL,
+			content TEXT NOT NULL, version INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL, source TEXT NOT NULL);
+			INSERT INTO memories VALUES ('a','/','k','v',` + ver + `,'t','t','s');`); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		return dir
+	}
+
+	for name, cfg := range map[string]func() *faults{
+		"pragma": func() *faults {
+			return &faults{query: func(q string) error {
+				if strings.Contains(q, "pragma_table_info") {
+					return boom
+				}
+				return nil
+			}}
+		},
+		"select": func() *faults {
+			return &faults{query: func(q string) error {
+				if strings.Contains(q, "FROM memories") {
+					return boom
+				}
+				return nil
+			}}
+		},
+		"rows-err": func() *faults {
+			return &faults{rows: func(q string, r driver.Rows) driver.Rows {
+				if strings.Contains(q, "FROM memories") {
+					return &errRows{Rows: r, err: boom}
+				}
+				return r
+			}}
+		},
+		"insert": func() *faults {
+			return &faults{exec: func(q string, err error) error {
+				if strings.HasPrefix(q, "INSERT INTO topic_memories") {
+					return boom
+				}
+				return err
+			}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := setupLegacy(t, false)
+			if _, err := New(faultDB(t, dir, cfg())); !errors.Is(err, boom) {
+				t.Fatalf("%s = %v", name, err)
+			}
+		})
+	}
+	if _, err := New(faultDB(t, setupLegacy(t, true), &faults{})); err == nil {
+		t.Fatal("expected migrate scan error for non-integer version")
+	}
+
+	// Operational branches and injected faults on a live store.
+	f := &faults{}
+	s, err := New(faultDB(t, t.TempDir(), f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Validation & topic cleaning errors in Add, Forget, Load, Undo.
+	if _, _, err := s.Add(ctx, General, "", "v", "owner", time.Time{}); err == nil {
+		t.Fatal("Add accepted empty key")
+	}
+	if _, err := s.Forget(ctx, "\xff", "k"); err == nil {
+		t.Fatal("Forget accepted invalid UTF-8 topic")
+	}
+	if _, err := s.Load(ctx, "\xff", "", 0); err == nil {
+		t.Fatal("Load accepted invalid UTF-8 topic")
+	}
+	if err := s.Undo(ctx, Entry{ID: "missing", Version: 1}, Entry{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Undo missing = %v", err)
+	}
+
+	// Seed entries for history, core, update, load, list, previous.
+	first, _, err := s.Add(ctx, General, "tea", "oolong", "owner", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, was, err := s.Add(ctx, General, "tea", "sencha", "owner", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Add(ctx, General, "other", "matcha", "owner", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	coreEntry, _, err := s.Add(ctx, Core, "name", "Lu", "owner", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Update on Core topic runs full(), and duplicate key fails UPDATE statement.
+	if updatedCore, err := s.Update(ctx, coreEntry.ID, coreEntry.Version, "name", "Luna", "owner"); err != nil || updatedCore.Content != "Luna" {
+		t.Fatalf("Update Core = %+v, %v", updatedCore, err)
+	}
+	if _, err := s.Update(ctx, second.ID, second.Version, "other", "clash", "owner"); err == nil {
+		t.Fatal("Update allowed duplicate key in same topic")
+	}
+
+	// Previous with limit <= 0 and List with all == true.
+	if prev, err := s.Previous(ctx, 0); err != nil || len(prev) == 0 {
+		t.Fatalf("Previous(0) = %+v, %v", prev, err)
+	}
+	if all, err := s.List(ctx, true, 0); err != nil || all.Hidden != 0 || len(all.Memories) != all.Total {
+		t.Fatalf("List(all=true) = %+v, %v", all, err)
+	}
+
+	// full() query fault during Add to Core.
+	f.query = func(q string) error {
+		if strings.Contains(q, "sum(length(content))") {
+			return boom
+		}
+		return nil
+	}
+	if _, _, err := s.Add(ctx, Core, "extra", "val", "owner", time.Time{}); !errors.Is(err, boom) {
+		t.Fatalf("full() query fault = %v", err)
+	}
+	f.query = nil
+
+	// keep() fault in Forget, Undo (with prior version), and Update.
+	f.exec = func(q string, err error) error {
+		if strings.HasPrefix(q, "INSERT INTO memory_history") {
+			return boom
+		}
+		return err
+	}
+	if _, err := s.Forget(ctx, General, "tea"); !errors.Is(err, boom) {
+		t.Fatalf("Forget keep fault = %v", err)
+	}
+	if err := s.Undo(ctx, second, was); !errors.Is(err, boom) {
+		t.Fatalf("Undo keep fault = %v", err)
+	}
+	if _, err := s.Update(ctx, first.ID, second.Version, "tea", "hojicha", "owner"); !errors.Is(err, boom) {
+		t.Fatalf("Update keep fault = %v", err)
+	}
+
+	// used() fault during FTS Load does not fail Load.
+	f.exec = func(q string, err error) error {
+		if strings.Contains(q, "SET used=used+1") {
+			return boom
+		}
+		return err
+	}
+	if hits, err := s.Load(ctx, General, "sencha", 5); err != nil || len(hits) != 1 {
+		t.Fatalf("Load with used() fault = %+v, %v", hits, err)
+	}
+	f.exec = nil
+
+	// Topics scan fault.
+	f.rows = func(q string, r driver.Rows) driver.Rows {
+		if strings.Contains(q, "GROUP BY topic_key") {
+			return &errRows{Rows: r, badScan: true}
+		}
+		return r
+	}
+	if _, err := s.Topics(ctx); err == nil {
+		t.Fatal("Topics ignored scan error")
+	}
+	f.rows = nil
+
+	// Canceled context faults for Fingerprint, CoreMemories, Topics, Previous.
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Fingerprint(stopped); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Fingerprint(stopped) = %v", err)
+	}
+	if _, err := s.CoreMemories(stopped); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CoreMemories(stopped) = %v", err)
+	}
+	if _, err := s.Topics(stopped); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Topics(stopped) = %v", err)
+	}
+	if _, err := s.Previous(stopped, 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Previous(stopped) = %v", err)
 	}
 }

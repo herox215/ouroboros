@@ -98,3 +98,19 @@ func TestIntegrity(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteErrors(t *testing.T) {
+	dir := t.TempDir()
+	// A time outside RFC 3339 cannot be marshaled as JSON.
+	if err := Write(filepath.Join(dir, "health.json"), Record{Ran: true, At: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}); err == nil {
+		t.Error("expected Write to fail when Record cannot be marshaled")
+	}
+	// A parent path that is a regular file keeps MkdirAll from creating the directory.
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(filepath.Join(blocker, "health.json"), Record{Ran: true}); err == nil {
+		t.Error("expected Write to fail when parent directory cannot be created")
+	}
+}

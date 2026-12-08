@@ -105,8 +105,10 @@ var show = func(ctx context.Context, m *tui.Model) error {
 	// that many ticks halves the wait, and costs nothing while nothing
 	// moves: a tick with no frame pending is a check and a lock.
 	m.Live()
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithFPS(120)).Run()
-	return err
+	p := tea.NewProgram(m, tea.WithFPS(120))
+	defer context.AfterFunc(ctx, p.Quit)()
+	_, err := p.Run()
+	return errors.Join(err, ctx.Err())
 }
 
 // run shows the terminal UI until the user quits, with the screens and commands

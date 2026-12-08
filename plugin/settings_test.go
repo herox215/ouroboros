@@ -613,3 +613,39 @@ func TestSettingString(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSettingsAndHelpers(t *testing.T) {
+	o, dir, _ := built(t, off())
+	if _, err := o.Change(plugin.Setting{Kind: plugin.SetWeb, On: true}, tools(), providers); err == nil || !strings.Contains(err.Error(), "asks for a user first") {
+		t.Fatalf("enable web without user: %v", err)
+	}
+	if _, err := o.Change(plugin.Setting{Kind: plugin.SetWebUser, Value: "   "}, tools(), providers); err == nil {
+		t.Fatal("expected invalid web user error")
+	}
+	if msg, err := o.Change(plugin.Setting{Kind: plugin.SetWebUser, Value: "alice"}, tools(), providers); err != nil || msg == "" {
+		t.Fatalf("set web user: %q, %v", msg, err)
+	}
+	if msg, err := o.Change(plugin.Setting{Kind: plugin.SetWeb, On: true}, tools(), providers); err != nil || !strings.Contains(msg, "page is served") {
+		t.Fatalf("enable web with user: %q, %v", msg, err)
+	}
+	if _, err := o.Change(plugin.Setting{Kind: plugin.SetWebPort, Value: "0"}, tools(), providers); err == nil || !strings.Contains(err.Error(), "web.port is a number") {
+		t.Fatalf("invalid web port: %v", err)
+	}
+	if msg, err := o.Change(plugin.Setting{Kind: plugin.SetWebPort, Value: "8443"}, tools(), providers); err != nil || !strings.Contains(msg, "served there") {
+		t.Fatalf("valid web port: %q, %v", msg, err)
+	}
+	cfg, err := config.Load(dir)
+	if err != nil || !cfg.Web.Enabled || cfg.Web.User != "alice" || cfg.Web.Port != 8443 {
+		t.Fatalf("saved web config: %+v, %v", cfg.Web, err)
+	}
+
+	if got := (plugin.GatewayRefusal{Reason: "invalid token"}).Error(); got != "invalid token" {
+		t.Fatalf("GatewayRefusal.Error: %q", got)
+	}
+	if ctx := plugin.WithWatchSource(t.Context(), plugin.SourceWindow); ctx == nil {
+		t.Fatal("WithWatchSource returned nil context")
+	}
+	if _, err := plugin.AskOwner(t.Context(), json.RawMessage(`{"question":"Proceed?"}`)); err == nil {
+		t.Fatal("AskOwner without owner callback should fail")
+	}
+}

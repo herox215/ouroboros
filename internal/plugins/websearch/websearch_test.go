@@ -299,3 +299,39 @@ func TestSearchArgumentBounds(t *testing.T) {
 		t.Fatalf("asked %v", asked)
 	}
 }
+
+type zeroReader struct{}
+
+func (zeroReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestExaToolErrorEmptyOutputAndLimitedReader(t *testing.T) {
+	forbidFallback(t)
+
+	errServer := mcp(t, func(w http.ResponseWriter, id, _ json.RawMessage) {
+		reply(w, id, `{"isError":true,"content":[{"type":"text","text":"quota exceeded"}]}`)
+	})
+	defer errServer.Close()
+	s := &search{client: errServer.Client(), endpoint: errServer.URL, private: true}
+	if _, err := s.run(context.Background(), args{Query: "ouro"}); err == nil || !strings.Contains(err.Error(), "the search of Exa failed: quota exceeded") {
+		t.Fatalf("tool error = %v", err)
+	}
+
+	emptyServer := mcp(t, func(w http.ResponseWriter, id, _ json.RawMessage) {
+		reply(w, id, `{"content":[{"type":"text","text":"   "}]}`)
+	})
+	defer emptyServer.Close()
+	s = &search{client: emptyServer.Client(), endpoint: emptyServer.URL, private: true}
+	if out, err := s.run(context.Background(), args{Query: "ouro"}); err != nil || out != "no search results found" {
+		t.Fatalf("empty output = %q, %v", out, err)
+	}
+
+	var buf [8]byte
+	eofLim := &limited{ReadCloser: io.NopCloser(bytes.NewReader(nil)), read: maxResponse}
+	if n, err := eofLim.Read(buf[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("limited EOF = %d, %v", n, err)
+	}
+	stallLim := &limited{ReadCloser: io.NopCloser(zeroReader{}), read: maxResponse}
+	if n, err := stallLim.Read(buf[:]); n != 0 || !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("limited stall = %d, %v", n, err)
+	}
+}

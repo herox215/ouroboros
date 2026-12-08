@@ -6,9 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"ouroboros/internal/config"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/home"
 	"ouroboros/internal/kernel"
+	"ouroboros/internal/llm/llmtest"
+	"ouroboros/internal/setup"
 	"ouroboros/plugin"
 )
 
@@ -189,5 +192,62 @@ func TestWindowShowsIsWhatTheNodeTells(t *testing.T) {
 	}
 	if !windowShows(fakeWatchers{windows: 1}) {
 		t.Fatal("a window that watches the thread is not open")
+	}
+}
+
+func TestPluginWithOwnerWiresProfileCapabilities(t *testing.T) {
+	old := show
+	t.Cleanup(func() { show = old })
+	var captured *profile
+	show = func(_ context.Context, p *profile, _ string) error {
+		captured = p
+		return nil
+	}
+
+	dir := home.Dir(t.TempDir())
+	prov := llmtest.Provider("one")
+	s := setup.New(dir, func() []plugin.Provider { return []plugin.Provider{prov} }, config.Config{})
+	if _, err := s.Login(context.Background(), "one", &llmtest.Dialog{Answers: map[string][]string{"Token": {"good-1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("one-large", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	owner := plugin.OwnerOf(dir, nil)
+	files := &guard.Guard{Home: string(dir), Workspace: t.TempDir()}
+	var ctx *plugin.Context
+	k := kernel.New()
+	if err := k.Start(
+		sessionProvider(&fakeSessions{}),
+		Plugin(owner, dir, files),
+		plugin.New("spy", func(c *plugin.Context, _ struct{}) error {
+			plugin.Add(c, prov)
+			ctx = c
+			return nil
+		}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	commands := plugin.All[plugin.Command](ctx)
+	if len(commands) != 1 {
+		t.Fatalf("commands: %+v", commands)
+	}
+	if err := commands[0].Run(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if captured == nil {
+		t.Fatal("profile was not handed to show")
+	}
+	if _, err := captured.agentModels(); err != nil {
+		t.Fatalf("agentModels: %v", err)
+	}
+	if _, err := captured.providerList(); err != nil {
+		t.Fatalf("providerList: %v", err)
+	}
+	if _, err := captured.gatewayList(context.Background()); err != nil {
+		t.Fatalf("gatewayList: %v", err)
+	}
+	if _, err := captured.memoryList(context.Background()); err != nil {
+		t.Fatalf("memoryList: %v", err)
 	}
 }

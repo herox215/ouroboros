@@ -578,3 +578,19 @@ func TestPageListsTheModels(t *testing.T) {
 		t.Fatalf("the models without the owner: %d, %q", res.StatusCode, got)
 	}
 }
+
+func TestUpdateAgentFailsWhenThreadStatusBreaksMidCall(t *testing.T) {
+	calls := 0
+	p := &profile{
+		status: func() (plugin.NodeStatus, error) {
+			calls++
+			if calls == 1 {
+				return plugin.NodeStatus{Name: "pythia"}, nil
+			}
+			return plugin.NodeStatus{}, errors.New("status lost")
+		},
+	}
+	if _, err := p.updateAgent("thread", AgentChange{Name: "Delphi"}); err == nil || !strings.Contains(err.Error(), "status lost") {
+		t.Fatalf("updateAgent error = %v, want status lost", err)
+	}
+}

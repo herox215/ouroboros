@@ -985,3 +985,41 @@ func TestOwnerPicksModelsForSessionsAndTheThread(t *testing.T) {
 		t.Fatal("a model for the thread for a configuration that cannot be read: want error")
 	}
 }
+
+func TestOwnerWebPasswordModeAndChanges(t *testing.T) {
+	s := clitest.Settings(t)
+	clitest.Env(t, s)
+	if err := config.Save(s.Home, clitest.NodeConfig(s)); err != nil {
+		t.Fatal(err)
+	}
+	o := owner(t, s)
+
+	if err := o.SetWebPassword("short"); err == nil {
+		t.Fatal("expected short password error")
+	}
+	if err := o.SetWebPassword("correct-horse-battery-staple"); err != nil {
+		t.Fatalf("set web password: %v", err)
+	}
+	if cfg := clitest.MustLoad(t, s); cfg.Web.Password == "" || cfg.Web.Password == "correct-horse-battery-staple" {
+		t.Fatalf("hashed password: %q", cfg.Web.Password)
+	}
+	if err := o.SetWebPassword(""); err != nil {
+		t.Fatalf("clear web password: %v", err)
+	}
+	if cfg := clitest.MustLoad(t, s); cfg.Web.Password != "" {
+		t.Fatalf("cleared password: %q", cfg.Web.Password)
+	}
+
+	if err := o.SetMode("not-a-mode"); err == nil {
+		t.Fatal("expected invalid mode error")
+	}
+	_, _ = o.Changes()
+
+	broken := clitest.Settings(t)
+	if err := os.WriteFile(filepath.Join(broken.Home, "config.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner(t, broken).SetWebPassword(""); err == nil {
+		t.Fatal("expected SetWebPassword failure on broken config")
+	}
+}

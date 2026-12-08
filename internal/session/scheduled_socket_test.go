@@ -133,8 +133,9 @@ func breakArchive(t *testing.T, arch *history.Archive, dir, sql string) {
 // start.
 func TestScheduledNotKept(t *testing.T) {
 	for want, sql := range map[string]string{
-		"scheduled session cannot be kept": "CREATE TRIGGER broken BEFORE INSERT ON history_sessions BEGIN SELECT RAISE(ABORT,'broken'); END",
-		"scheduled title cannot be kept":   "CREATE TRIGGER broken BEFORE UPDATE OF title ON history_sessions BEGIN SELECT RAISE(ABORT,'broken'); END",
+		"scheduled session cannot be kept":              "CREATE TRIGGER broken BEFORE INSERT ON history_sessions BEGIN SELECT RAISE(ABORT,'broken'); END",
+		"scheduled title cannot be kept":                "CREATE TRIGGER broken BEFORE UPDATE OF title ON history_sessions BEGIN SELECT RAISE(ABORT,'broken'); END",
+		"agent of the scheduled session cannot be kept": "CREATE TRIGGER broken BEFORE UPDATE OF agent ON history_sessions BEGIN SELECT RAISE(ABORT,'broken'); END",
 	} {
 		t.Run(want, func(t *testing.T) {
 			dir := t.TempDir()

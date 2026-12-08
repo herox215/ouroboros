@@ -490,6 +490,8 @@ func TestRemoveTakesAContributionBack(t *testing.T) {
 	}
 	k.Stop()
 	held.Remove() // and neither is taking back one whose plugin has stopped
+	var none *Item
+	none.Remove() // nor is removing a nil item
 	if got := All[word](k.Context()); len(got) != 0 {
 		t.Fatalf("after the stop %v", got)
 	}

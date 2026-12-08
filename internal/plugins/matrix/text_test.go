@@ -90,3 +90,26 @@ func TestEncodedRuneAgreesWithTheEventJSON(t *testing.T) {
 		check(r)
 	}
 }
+
+func TestMessagePartsFenceAndCutEdgeCases(t *testing.T) {
+	// A fenced code line without a newline that exceeds messageLimit is split mid-line,
+	// adding a newline before the closing fence.
+	longCode := "```go\n" + strings.Repeat("x", messageLimit) + "\n```\n"
+	parts := messageParts(longCode)
+	if len(parts) < 2 || !strings.HasSuffix(parts[0], "\n```\n") || !strings.HasPrefix(parts[1], "```go\n") {
+		t.Fatalf("long fenced line parts = %d", len(parts))
+	}
+
+	// cutEncoded takes at least one rune even when that first rune costs more than room.
+	if got := cutEncoded("üa", 1); got != len("ü") {
+		t.Fatalf("cutEncoded(üa, 1) = %d, want %d", got, len("ü"))
+	}
+
+	// Inline backticks on one line do not open a fence, and a 4-space indented fence does not close one.
+	if got := fenceOpen("```inline```\n"); got != "" {
+		t.Fatalf("fenceOpen(inline) = %q", got)
+	}
+	if fenceEnds("    ```\n", "```") {
+		t.Fatal("4-space indented backticks closed fence")
+	}
+}

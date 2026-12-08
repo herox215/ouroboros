@@ -326,3 +326,67 @@ func TestTail(t *testing.T) {
 		}
 	}
 }
+
+func TestRebuildCyberpsychoHealthAndWorkingTreeChanges(t *testing.T) {
+	s := clitest.Settings(t)
+	dir := home.Dir(s.Home)
+	if err := dir.SetCyberpsycho(true); err != nil {
+		t.Fatal(err)
+	}
+
+	src, _ := updatetest.NewRepo(t, "v1")
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module fake\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "bad"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "bad", "bad_test.go"), []byte("package bad\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"boom\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Create > 8 untracked files so changeLines truncates and prints "+N more".
+	for i := range 9 {
+		if err := os.WriteFile(filepath.Join(src, "extra-"+string(rune('a'+i))), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exePath := filepath.Join(t.TempDir(), "ouro")
+	exe := func() (string, error) { return exePath, nil }
+
+	// Block health.json with a non-empty directory to cover health.Write failure logging,
+	// and fail the build too so both test failure and build failure are reported together.
+	if err := os.MkdirAll(filepath.Join(dir.HealthFile(), "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	updatetest.Build(t, src, "echo build failed; exit 1")
+	updater := &update.Updater{Source: src, Dir: filepath.Join(s.Home, "update")}
+	run := updateplugin.Tool(dir, updater, exe, "./bad/")
+	if _, err := run(context.Background()); err == nil || !strings.Contains(err.Error(), "(the tests: failing: ./bad/: TestBad)") {
+		t.Fatalf("expected combined build and test failure, got %v", err)
+	}
+	logBytes, _ := os.ReadFile(dir.Service().LogFile)
+	if !strings.Contains(string(logBytes), "the health of the node is not kept") {
+		t.Fatalf("expected health write failure log, got %q", logBytes)
+	}
+
+	// Unblock health.json and let the build succeed while ./bad/ fails: cyberpsycho installs anyway
+	// and lists the uncommitted working tree changes with "+N more".
+	if err := os.RemoveAll(dir.HealthFile()); err != nil {
+		t.Fatal(err)
+	}
+	updatetest.Build(t, src, "true")
+	got, err := run(context.Background())
+	if err != nil {
+		t.Fatalf("cyberpsycho rebuild with failing tests: %v", err)
+	}
+	for _, want := range []string{
+		"health: the tests failed in ./bad/: TestBad; the build was installed anyway.",
+		"Not committed — the working tree has them:",
+		"\n+4 more\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("output lacks %q:\n%s", want, got)
+		}
+	}
+}
