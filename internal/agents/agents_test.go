@@ -10,7 +10,7 @@ import (
 )
 
 func TestBuiltinValidAndOf(t *testing.T) {
-	for _, id := range []string{Thread, Archivist, Orchestrator} {
+	for _, id := range []string{Thread, Archivist} {
 		if !Builtin(id) || !Valid(id) || Of(id) != id {
 			t.Fatalf("%q is not an agent", id)
 		}
@@ -40,7 +40,7 @@ func TestBuiltinValidAndOf(t *testing.T) {
 	if !strings.Contains((Agent{Kind: Thread}).About(), "personal agent") {
 		t.Fatal("the agent of the thread is for nothing")
 	}
-	for id, reserved := range map[string]bool{Thread: false, Archivist: true, Orchestrator: true, "agent-0a1b2c3d": false} {
+	for id, reserved := range map[string]bool{Thread: false, Archivist: true, "agent-0a1b2c3d": false} {
 		if Reserved(id) != reserved {
 			t.Fatalf("%s reserved: %v", id, Reserved(id))
 		}
@@ -53,18 +53,18 @@ func TestBuiltinValidAndOf(t *testing.T) {
 func TestDefaults(t *testing.T) {
 	s := Open(filepath.Join(t.TempDir(), "agents.json"))
 	list, err := s.List("pythia")
-	want := []Agent{{ID: Thread, Kind: Thread, Name: "pythia"}, {ID: Archivist, Kind: Archivist, Name: "Archivist", Reserved: true}, {ID: Orchestrator, Kind: Orchestrator, Name: "Orchestrator", Reserved: true}}
-	if err != nil || !slices.Equal(list, want) {
+	want := []Agent{{ID: Thread, Kind: Thread, Name: "pythia"}, {ID: Archivist, Kind: Archivist, Name: "Archivist", Reserved: true}}
+	if err != nil || !slices.EqualFunc(list, want, Agent.equal) {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
-	if a, err := s.Get(Thread, "pythia"); err != nil || a != want[0] {
+	if a, err := s.Get(Thread, "pythia"); err != nil || !a.equal(want[0]) {
 		t.Fatalf("the agent of the thread: %+v, %v", a, err)
 	}
 	if _, err := s.Get("helper", "pythia"); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("no agent: %v", err)
 	}
 	var none *Store
-	if list, err := none.List("pythia"); err != nil || !slices.Equal(list, want) {
+	if list, err := none.List("pythia"); err != nil || !slices.EqualFunc(list, want, Agent.equal) {
 		t.Fatalf("the agents of no store: %+v, %v", list, err)
 	}
 	if err := none.Set(Archivist, Agent{Name: "Mnemosyne"}); err == nil {
@@ -81,14 +81,12 @@ func TestSet(t *testing.T) {
 	if err := s.Set(Archivist, Agent{Name: "  Mnemosyne ", Soul: " Careful.\r\n\tNever hasty. "}, "pythia"); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := Open(path).Get(Archivist, "pythia"); err != nil || a != (Agent{ID: Archivist, Kind: Archivist, Name: "Mnemosyne", Soul: "Careful.\n\tNever hasty.", Reserved: true}) {
+	if a, err := Open(path).Get(Archivist, "pythia"); err != nil || !a.equal(Agent{ID: Archivist, Kind: Archivist, Name: "Mnemosyne", Soul: "Careful.\n\tNever hasty.", Reserved: true}) {
 		t.Fatalf("the file keeps %+v: %v", a, err)
 	}
 	// What a reserved agent is for is fixed.
-	for _, id := range []string{Archivist, Orchestrator} {
-		if err := s.Set(id, Agent{Name: "Mnemosyne", Description: "Does tasks."}, "pythia"); !errors.Is(err, ErrReserved) {
-			t.Fatalf("what %s is for was changed: %v", id, err)
-		}
+	if err := s.Set(Archivist, Agent{Name: "Mnemosyne", Description: "Does tasks."}, "pythia"); !errors.Is(err, ErrReserved) {
+		t.Fatalf("what %s is for was changed: %v", Archivist, err)
 	}
 	if err := s.Set(Thread, Agent{Description: "The thread alone, no sessions."}, "pythia"); err != nil {
 		t.Fatal(err)
@@ -111,29 +109,26 @@ func TestSet(t *testing.T) {
 	}{
 		{"helper", Agent{Name: "Delphi"}, "no such agent"},
 		{"agent-0a1b2c3d", Agent{Name: "Delphi"}, "no such agent"},
-		{Orchestrator, Agent{Name: ""}, "cannot be empty"},
-		{Orchestrator, Agent{Name: "two\nlines"}, "one line"},
-		{Orchestrator, Agent{Name: strings.Repeat("ä", 65)}, "at most 64"},
-		{Orchestrator, Agent{Name: "PYTHIA"}, "already"},
-		{Orchestrator, Agent{Name: "mnemosyne"}, "already"},
+		{Archivist, Agent{Name: ""}, "cannot be empty"},
+		{Archivist, Agent{Name: "two\nlines"}, "one line"},
+		{Archivist, Agent{Name: strings.Repeat("ä", 65)}, "at most 64"},
+		{Archivist, Agent{Name: "PYTHIA"}, "already"},
 		{Thread, Agent{Description: "two\nlines"}, "one line"},
 		{Thread, Agent{Description: strings.Repeat("x", MaxDescription+1)}, "at most 300"},
-		{Orchestrator, Agent{Name: "Dispatch", Soul: strings.Repeat("x", MaxSoul+1)}, "at most 8000"},
-		{Orchestrator, Agent{Name: "Dispatch", Soul: "a\x00b"}, "control characters"},
-		{Orchestrator, Agent{Name: "Dispatch", Soul: "\xff"}, "no valid text"},
+		{Archivist, Agent{Name: "Mnemosyne", Soul: strings.Repeat("x", MaxSoul+1)}, "at most 8000"},
+		{Archivist, Agent{Name: "Mnemosyne", Soul: "a\x00b"}, "control characters"},
+		{Archivist, Agent{Name: "Mnemosyne", Soul: "\xff"}, "no valid text"},
 	} {
 		if err := s.Set(refused.id, refused.a, "pythia"); err == nil || !strings.Contains(err.Error(), refused.why) {
 			t.Fatalf("setting %s %+v: %v", refused.id, refused.a, err)
 		}
 	}
-	if err := s.Set(Orchestrator, Agent{Name: strings.Repeat("ä", 64)}); err != nil {
+	if err := s.Set(Archivist, Agent{Name: strings.Repeat("ä", 64)}); err != nil {
 		t.Fatalf("a name of 64 characters: %v", err)
 	}
 	// A built-in agent as it is by default leaves the file.
-	for _, id := range []string{Archivist, Orchestrator} {
-		if err := s.Set(id, Agent{Name: map[string]string{Archivist: "Archivist", Orchestrator: "Orchestrator"}[id]}); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.Set(Archivist, Agent{Name: "Archivist"}); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.Set(Thread, Agent{}); err != nil {
 		t.Fatal(err)
@@ -141,9 +136,6 @@ func TestSet(t *testing.T) {
 	b, err := os.ReadFile(path)
 	if err != nil || strings.TrimSpace(string(b)) != "{}" {
 		t.Fatalf("the file of agents as they are by default: %s, %v", b, err)
-	}
-	if err := s.Set(Archivist, Agent{Name: "orchestrator"}); err == nil {
-		t.Fatal("the archivist took the name of the orchestrator")
 	}
 	if err := s.Set(Archivist, Agent{Name: "Archivist", Soul: "Neat."}); err != nil {
 		t.Fatal(err)
@@ -165,7 +157,7 @@ func TestCreateAndDelete(t *testing.T) {
 		t.Fatalf("a second agent of the owner: %+v, %v", other, err)
 	}
 	list, err := Open(path).List("pythia")
-	if err != nil || len(list) != 5 || list[3] != made || list[4] != other {
+	if err != nil || len(list) != 4 || !list[2].equal(made) || !list[3].equal(other) {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
 	for _, name := range []string{"pythia", "researcher", "ARCHIVIST", ""} {
@@ -176,7 +168,7 @@ func TestCreateAndDelete(t *testing.T) {
 	if err := s.Set(made.ID, Agent{Name: "Scholar", Soul: "Patient."}, "pythia"); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := s.Get(made.ID, "pythia"); err != nil || a != (Agent{ID: made.ID, Kind: Custom, Name: "Scholar", Soul: "Patient."}) {
+	if a, err := s.Get(made.ID, "pythia"); err != nil || !a.equal(Agent{ID: made.ID, Kind: Custom, Name: "Scholar", Soul: "Patient."}) {
 		t.Fatalf("the agent of the owner changed: %+v, %v", a, err)
 	}
 	if err := s.Set(made.ID, Agent{Name: "Reviewer"}); err == nil {
@@ -213,7 +205,7 @@ func TestFileThatCannotBeRead(t *testing.T) {
 	}
 	s := Open(path)
 	list, err := s.List("pythia")
-	if err == nil || len(list) != 3 || list[1].Name != "Archivist" {
+	if err == nil || len(list) != 2 || list[1].Name != "Archivist" {
 		t.Fatalf("a broken file: %+v, %v", list, err)
 	}
 	if a, err := s.Get(Archivist, "pythia"); err == nil || a.Name != "Archivist" {
@@ -237,9 +229,8 @@ func TestFileThatCannotBeRead(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"agents":[
 		{"id":"thread","name":"Delphi"},
 		{"id":"helper","name":"x"},
-		{"id":"archivist","name":"two\nlines"},
-		{"id":"orchestrator","name":"Dispatch","description":"Does tasks.","soul":"Brisk."},
-		{"id":"orchestrator","name":"Again"},
+		{"id":"archivist","name":"Mnemosyne","description":"Does tasks.","soul":"Brisk."},
+		{"id":"archivist","name":"Again"},
 		{"id":"agent-0a1b2c3d"},
 		{"id":"agent-0a1b2c3e","name":" Padded"},
 		{"id":"agent-0a1b2c3f","name":"Researcher","soul":"Thorough."}
@@ -247,12 +238,12 @@ func TestFileThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err = s.List("pythia")
-	if err != nil || len(list) != 4 || list[0].Name != "pythia" || list[1].Name != "Archivist" || list[2].Name != "Dispatch" || list[3].Name != "Researcher" {
+	if err != nil || len(list) != 3 || list[0].Name != "pythia" || list[1].Name != "Mnemosyne" || list[2].Name != "Researcher" {
 		t.Fatalf("what no agent can be: %+v, %v", list, err)
 	}
 	// What a reserved agent is for is not read: it is fixed.
-	if list[2].Description != "" || list[2].Soul != "Brisk." {
-		t.Fatalf("the orchestrator of the file: %+v", list[2])
+	if list[1].Description != "" || list[1].Soul != "Brisk." {
+		t.Fatalf("the archivist of the file: %+v", list[1])
 	}
 	if err := os.Chmod(path, 0); err == nil && os.Getuid() != 0 {
 		if _, err := s.List("pythia"); err == nil {
@@ -275,7 +266,7 @@ func TestOwnModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := Open(path).List("pythia")
-	if err != nil || list[1].Model != "gpt-5-mini" || list[3].Model != "gpt-5" || list[0].OwnModel() {
+	if err != nil || list[1].Model != "gpt-5-mini" || list[2].Model != "gpt-5" || list[0].OwnModel() {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
 	for _, refused := range []Agent{
@@ -308,7 +299,7 @@ func TestOwnModel(t *testing.T) {
 	}
 	// Half of a model is no agent, and nor is a name kept for the agent of
 	// the thread, which is called as its profile.
-	if err := os.WriteFile(path, []byte(`{"agents":[{"id":"thread","access":"a","model":"m"},{"id":"archivist","model":"m"},{"id":"orchestrator","access":"a","model":"m"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"agents":[{"id":"thread","access":"a","model":"m"},{"id":"archivist","model":"m"},{"id":"agent-0a1b2c3d","name":"Researcher","access":"a","model":"m"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := s.List("pythia"); err != nil || !list[0].OwnModel() || list[1].Model != "" || list[2].Model != "m" {
@@ -335,7 +326,7 @@ func TestOwnEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := Open(path).List("pythia")
-	if err != nil || list[1].Effort != "low" || list[3].Effort != "high" || list[0].OwnEffort() {
+	if err != nil || list[1].Effort != "low" || list[2].Effort != "high" || list[0].OwnEffort() {
 		t.Fatalf("the agents: %+v, %v", list, err)
 	}
 	for _, refused := range []Agent{
@@ -367,11 +358,11 @@ func TestOwnEffort(t *testing.T) {
 	}
 	// A file from before efforts loads as it did; an effort no agent can
 	// have is left out, one of the agent of the thread is kept.
-	if err := os.WriteFile(path, []byte(`{"agents":[{"id":"thread","effort":"high"},{"id":"archivist","name":"Mnemosyne"},{"id":"orchestrator","effort":"minimal"},{"id":"agent-0a1b2c3d","name":"Researcher","effort":"xhigh"},{"id":"agent-0a1b2c3e","name":"Reviewer","effort":"enormous"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"agents":[{"id":"thread","effort":"high"},{"id":"archivist","name":"Mnemosyne","effort":"minimal"},{"id":"agent-0a1b2c3d","name":"Researcher","effort":"xhigh"},{"id":"agent-0a1b2c3e","name":"Reviewer","effort":"enormous"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	list, err = s.List("pythia")
-	if err != nil || len(list) != 4 || list[0].Effort != "high" || list[2].Effort != "minimal" || list[3].Effort != "xhigh" || list[3].Name != "Researcher" {
+	if err != nil || len(list) != 3 || list[0].Effort != "high" || list[1].Effort != "minimal" || list[2].Effort != "xhigh" || list[2].Name != "Researcher" {
 		t.Fatalf("efforts no agent can have: %+v, %v", list, err)
 	}
 }

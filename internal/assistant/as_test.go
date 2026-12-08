@@ -43,11 +43,11 @@ func TestAnswerRunsAsItsAgent(t *testing.T) {
 	if got := system(WithAgent(context.Background(), agents.Archivist)); got != `You are "Archivist", an agent of the owner of this Ouroboros node, beside "me", their personal agent, who talks with them. `+rest {
 		t.Fatalf("the archivist: %q", got)
 	}
-	if err := store.Set(agents.Orchestrator, agents.Agent{Name: "Dispatch"}, cfg.Name); err != nil {
+	if err := store.Set(agents.Archivist, agents.Agent{Name: "Mnemosyne"}, cfg.Name); err != nil {
 		t.Fatal(err)
 	}
-	if got := system(WithAgent(context.Background(), agents.Orchestrator)); !strings.HasPrefix(got, `You are "Dispatch", an agent of the owner`) || !strings.HasSuffix(got, rest) {
-		t.Fatalf("the renamed orchestrator: %q", got)
+	if got := system(WithAgent(context.Background(), agents.Archivist)); !strings.HasPrefix(got, `You are "Mnemosyne", an agent of the owner`) || !strings.HasSuffix(got, rest) {
+		t.Fatalf("the renamed archivist: %q", got)
 	}
 	// The thread has a prompt of its own, whatever the answer names.
 	thread := system(WithThread(context.Background(), &fakeThread{}))
@@ -69,8 +69,8 @@ func TestAgentOf(t *testing.T) {
 	if got := AgentOf(context.Background()); got != agents.Thread {
 		t.Fatalf("no agent: %q", got)
 	}
-	if got := AgentOf(WithAgent(context.Background(), agents.Orchestrator)); got != agents.Orchestrator {
-		t.Fatalf("the orchestrator: %q", got)
+	if got := AgentOf(WithAgent(context.Background(), agents.Archivist)); got != agents.Archivist {
+		t.Fatalf("the archivist: %q", got)
 	}
 }
 
@@ -203,7 +203,7 @@ func TestDelegateToAnAgent(t *testing.T) {
 	if !strings.HasPrefix(got, `You are "me", an agent of the owner of this Ouroboros node, and you are helping "Researcher" with one task`) {
 		t.Fatalf("the agent of the thread helping the researcher: %q", got)
 	}
-	for _, reserved := range []string{agents.Archivist, agents.Orchestrator} {
+	for _, reserved := range []string{agents.Archivist} {
 		got, err := a.Ask(context.Background(), "chat", `!delegate {"tasks":[{"task":"?system","agent":"`+reserved+`"}]}`, nil)
 		if err != nil || !strings.Contains(got, "is a system agent, which is handed no task") {
 			t.Fatalf("a task for the %s: %q, %v", reserved, got, err)
@@ -338,7 +338,7 @@ func TestThreadStartsASessionAsAnAgent(t *testing.T) {
 		strings.Contains(described, "archivist") {
 		t.Fatalf("session_new: %q", described)
 	}
-	for agentID, why := range map[string]string{agents.Orchestrator: "is a system agent", "agent-00000000": `there is no agent "agent-00000000"`} {
+	for agentID, why := range map[string]string{agents.Archivist: "is a system agent", "agent-00000000": `there is no agent "agent-00000000"`} {
 		got, err := a.Ask(ctx, "thread", `!session_new {"text":"go","agent":"`+agentID+`"}`, nil)
 		if got := result(t, got, err); !strings.Contains(got, why) {
 			t.Fatalf("a session as %s: %s", agentID, got)

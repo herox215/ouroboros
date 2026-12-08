@@ -1,14 +1,13 @@
 // Package agents holds the agents of a profile: who a session of it is. Every
 // session runs as one of them, and its answers say who they are by it: the
 // agent of the thread, which is called as the profile is and talks with the
-// owner, the archivist, which tidies the memories, the orchestrator, which
-// looks at the board, and the agents the owner made. What an agent does is
-// told by the work it is given; who it is, is told here: its name, what it is
-// for and its soul.
+// owner, the archivist, which tidies the memories, and the agents the owner
+// made. What an agent does is told by the work it is given; who it is, is told
+// here: its name, what it is for and its soul.
 //
 // The agent of the thread takes the name of the profile, which the
 // configuration keeps; everything else is kept in a file of the profile. The
-// three built-in agents are always there, with their defaults until the owner
+// built-in agents are always there, with their defaults until the owner
 // changes them; the owner's own come and go.
 package agents
 
@@ -39,16 +38,13 @@ const (
 	Thread = "thread"
 	// Archivist tidies the memories, in the job the schedule seeds.
 	Archivist = "archivist"
-	// Orchestrator looks at the board when it changed, and starts the
-	// sessions that work on its tickets.
-	Orchestrator = "orchestrator"
 )
 
 // Custom is the kind of an agent the owner made.
 const Custom = "custom"
 
 // IDs are the built-in agents of a profile, in the order they are listed.
-var IDs = []string{Thread, Archivist, Orchestrator}
+var IDs = []string{Thread, Archivist}
 
 // customPrefix begins the ID of every agent the owner made, see Valid.
 const customPrefix = "agent-"
@@ -71,28 +67,26 @@ const (
 // defaults are the names of the built-in agents the owner did not rename.
 // The agent of the thread has none: it is called as the profile is.
 var defaults = map[string]string{
-	Archivist:    "Archivist",
-	Orchestrator: "Orchestrator",
+	Archivist: "Archivist",
 }
 
 // abouts are what the built-in agents are for: that of a reserved agent,
 // which is fixed, and that of the agent of the thread while the owner wrote
 // nothing else.
 var abouts = map[string]string{
-	Thread:       "The owner's personal agent, who talks with them: for any task that no other agent is made for.",
-	Archivist:    "Keeps the owner's memories in order: merges, corrects and drops what is remembered.",
-	Orchestrator: "Runs the board: has its tickets refined and implemented, and reports what came of them.",
+	Thread:    "The owner's personal agent, who talks with them: for any task that no other agent is made for.",
+	Archivist: "Keeps the owner's memories in order: merges, corrects and drops what is remembered.",
 }
 
 // Builtin reports whether id is one of the built-in agents, see IDs.
 func Builtin(id string) bool { return slices.Contains(IDs, id) }
 
 // Reserved reports whether id is an agent the system keeps for its own work:
-// the archivist and the orchestrator. What they are for is fixed, the owner
-// gives them a name and a soul alone, and no agent hands them a task: they
-// do only the work ouro gives them. The agent of the thread is built in too,
-// but not reserved: the owner says what it is for, and others may choose it.
-func Reserved(id string) bool { return id == Archivist || id == Orchestrator }
+// the archivist. What it is for is fixed, the owner gives it a name and a soul
+// alone, and no agent hands it a task: it does only the work ouro gives it.
+// The agent of the thread is built in too, but not reserved: the owner says
+// what it is for, and others may choose it.
+func Reserved(id string) bool { return id == Archivist }
 
 // Valid reports whether id can name an agent of a profile: a built-in one,
 // or one the owner made, which a profile has only while it keeps it. A
@@ -131,15 +125,16 @@ func Of(id string) string {
 // and the sessions that run as it. Reserved says that it is kept for the work
 // of the system, see Reserved.
 type Agent struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Soul        string `json:"soul,omitempty"`
-	Access      string `json:"access,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
-	Reserved    bool   `json:"reserved,omitempty"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Soul        string   `json:"soul,omitempty"`
+	Access      string   `json:"access,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Accounts    []string `json:"accounts,omitempty"`
+	Reserved    bool     `json:"reserved,omitempty"`
 }
 
 // OwnModel reports whether a answers with a model of its own, see Agent.
@@ -169,18 +164,19 @@ var ErrReserved = errors.New("what a system agent is for is fixed")
 // entry is an agent as the file keeps it: of a built-in agent only what the
 // owner changed, Name "" for its default.
 type entry struct {
-	ID          string `json:"id"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	Soul        string `json:"soul,omitempty"`
-	Access      string `json:"access,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Soul        string   `json:"soul,omitempty"`
+	Access      string   `json:"access,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Accounts    []string `json:"accounts,omitempty"`
 }
 
 // entryOf is a as the file keeps it.
 func entryOf(a Agent) entry {
-	return entry{ID: a.ID, Name: a.Name, Description: a.Description, Soul: a.Soul, Access: a.Access, Model: a.Model, Effort: a.Effort}
+	return entry{ID: a.ID, Name: a.Name, Description: a.Description, Soul: a.Soul, Access: a.Access, Model: a.Model, Effort: a.Effort, Accounts: slices.Clone(a.Accounts)}
 }
 
 // file is what the file of the agents holds: the built-in agents the owner
@@ -286,12 +282,12 @@ func (s *Store) Set(id string, a Agent, taken ...string) error {
 			}
 		}
 		switch {
-		case at >= 0 && Builtin(id) && e == (entry{ID: id}):
+		case at >= 0 && Builtin(id) && e.isDefault(id):
 			// A built-in agent as it is by default needs no entry.
 			f.Agents = slices.Delete(f.Agents, at, at+1)
 		case at >= 0:
 			f.Agents[at] = e
-		case e != (entry{ID: id}):
+		case !e.isDefault(id):
 			f.Agents = append(f.Agents, e)
 		}
 		return nil
@@ -351,7 +347,18 @@ func normalize(a *Agent) error {
 	if err := validText("what an agent is for", a.Description, MaxDescription, false); err != nil {
 		return err
 	}
-	return validText("the soul of an agent", a.Soul, MaxSoul, true)
+	if err := validText("the soul of an agent", a.Soul, MaxSoul, true); err != nil {
+		return err
+	}
+	if a.ID == Archivist && len(a.Accounts) > 0 {
+		return ErrArchivistAccounts
+	}
+	accs, err := normalizeAccounts(a.Accounts)
+	if err != nil {
+		return err
+	}
+	a.Accounts = accs
+	return nil
 }
 
 // validText reports why s cannot be field, of at most max characters, on
@@ -392,7 +399,7 @@ func (f file) list(thread string) []Agent {
 		if at := slices.IndexFunc(f.Agents, func(e entry) bool { return e.ID == id }); at >= 0 {
 			e := f.Agents[at]
 			a.Name, a.Description, a.Soul, a.Access, a.Model = cmp.Or(e.Name, a.Name), e.Description, e.Soul, e.Access, e.Model
-			a.Effort = e.Effort
+			a.Effort, a.Accounts = e.Effort, slices.Clone(e.Accounts)
 		}
 		if id == Thread {
 			a.Name = thread
@@ -400,7 +407,7 @@ func (f file) list(thread string) []Agent {
 		list = append(list, a)
 	}
 	for _, e := range f.custom() {
-		list = append(list, Agent{ID: e.ID, Kind: Custom, Name: e.Name, Description: e.Description, Soul: e.Soul, Access: e.Access, Model: e.Model, Effort: e.Effort})
+		list = append(list, Agent{ID: e.ID, Kind: Custom, Name: e.Name, Description: e.Description, Soul: e.Soul, Access: e.Access, Model: e.Model, Effort: e.Effort, Accounts: slices.Clone(e.Accounts)})
 	}
 	return list
 }
@@ -490,7 +497,7 @@ func (s *Store) read() (file, error) {
 
 // valid reports whether e can be an agent as the file keeps it.
 func valid(e entry) bool {
-	a := Agent{ID: e.ID, Name: e.Name, Description: e.Description, Soul: e.Soul, Access: e.Access, Model: e.Model, Effort: e.Effort}
+	a := Agent{ID: e.ID, Name: e.Name, Description: e.Description, Soul: e.Soul, Access: e.Access, Model: e.Model, Effort: e.Effort, Accounts: slices.Clone(e.Accounts)}
 	if Builtin(e.ID) && e.Name == "" {
 		a.Name = "Default"
 	}
@@ -498,7 +505,8 @@ func valid(e entry) bool {
 		return false
 	}
 	before := a
-	return normalize(&a) == nil && a == before
+	before.Accounts = slices.Clone(a.Accounts)
+	return normalize(&a) == nil && a.equal(before)
 }
 
 // marshalAgents encodes the file of the agents; tests replace it to fail.

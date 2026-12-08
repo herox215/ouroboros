@@ -21,7 +21,7 @@ func TestEffortOfTheAgentOfASession(t *testing.T) {
 	}
 	// An agent without an effort of its own thinks as the node does.
 	s.mu.Lock()
-	se.agent = agents.Orchestrator
+	se.agent = "agent-0a1b2c3d"
 	s.mu.Unlock()
 	if got := s.effort(se); got != "high" {
 		t.Fatalf("the effort of the node: %q", got)

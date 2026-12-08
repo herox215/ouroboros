@@ -45,12 +45,12 @@ func TestSessionsRunAsTheirAgent(t *testing.T) {
 	if got := <-ran; got != agents.Thread {
 		t.Fatalf("a job that names no agent ran as %q", got)
 	}
-	looked, result, err := s.RunWork(t.Context(), Work{Name: "Board orchestrator", Text: "look", Agent: agents.Orchestrator})
+	looked, result, err := s.RunWork(t.Context(), Work{Name: "Board worker", Text: "look", Agent: "agent-0a1b2c3d"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	scheduledResult(t, result)
-	if got := <-ran; got != agents.Orchestrator {
+	if got := <-ran; got != "agent-0a1b2c3d" {
 		t.Fatalf("the work ran as %q", got)
 	}
 	owned, err := s.New(t.Context())
@@ -58,7 +58,7 @@ func TestSessionsRunAsTheirAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := map[string]string{archived: agents.Archivist, plain: agents.Thread, looked: agents.Orchestrator, owned: agents.Thread}
+	want := map[string]string{archived: agents.Archivist, plain: agents.Thread, looked: "agent-0a1b2c3d", owned: agents.Thread}
 	list, err := s.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
