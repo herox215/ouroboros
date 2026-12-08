@@ -97,6 +97,50 @@ volumes:
   - use `network_mode: host` on Linux if local UDP broadcast discovery on the LAN
     is required.
 
+## Multi-Board Workflows, Git Worktrees & Host Gitea
+
+In Docker, the persistent `/data` and `/workspaces` volumes, mandatory Git
+worktree isolation, forge accounts, and host-gateway networking work together
+out of the box (see [`docs/boards.md`](boards.md) for the full Multi-Board
+reference):
+
+1. **Add verified Forge accounts in the Web UI:**
+   - Open **Options → Accounts** and add your `gitea`, `github`, or `gitlab`
+     account(s).
+   - For a Gitea instance running on the Docker host, set **Base URL** to
+     `http://host.docker.internal:3000` (matching the `host-gateway` mapping in
+     `docker-compose.yml`).
+   - Ouro verifies the token live against `/api/v1/user` (or `/user` /
+     `/api/v4/user`) and stores the secret token strictly in
+     `/data/credentials.json`.
+2. **Assign accounts to agents:**
+   - Open **Options → Agents** and attach the verified forge account(s) to the
+     agents allowed to write, comment, move tickets, or submit PR/MR reviews.
+   - Write authorization is enforced statically and fails closed
+     (`403 unauthorized`) if an agent has no assigned account for that board's
+     platform and base URL.
+3. **Connect a Gitea (or GitHub/GitLab) board:**
+   - Create a board with `source: "gitea"`, `base_url: "http://host.docker.internal:3000"`,
+     `repo: "owner/name"`, optional `project` (Gitea Project name/ID) or
+     `lane_labels`, and `read_account` set to a verified Gitea account ID.
+   - Board definitions persist in `/data/boards/boards.json` and sync/session
+     state persists in `/data/boards/<boardID>/state.json`.
+4. **Mandatory Git worktrees under `/workspaces`:**
+   - When an agent is dispatched on a ticket (via `@mention`, an optional
+     trigger rule, or `board_run`), Ouro auto-clones the repository into
+     `/workspaces/<profile-id>/.ouro-boards/<boardID>/repo` and creates a
+     per-ticket worktree at
+     `/workspaces/<profile-id>/.ouro-boards/<boardID>/worktrees/<ticketKey>`.
+   - The base checkout (`repo/`) is statically write-protected by
+     `internal/guard`, while concurrent tickets work independently in their own
+     worktrees inside `/workspaces`.
+   - For private host Gitea repositories cloned over HTTP or SSH, configure a
+     Git credential helper or mount SSH keys under `/home/ouro/.ssh` so `git`
+     can fetch and push non-interactively (`GIT_TERMINAL_PROMPT=0`).
+   - Clean, pushed worktrees are pruned automatically once their ticket reaches
+     a terminal lane; dirty or unpushed worktrees are preserved and flagged
+     `protected` until cleaned up manually.
+
 ## Sandbox Behaviour in Containers (`OURO_SANDBOX`)
 
 - **Owner sessions & Board workers:** The `bash` and `service` tools in

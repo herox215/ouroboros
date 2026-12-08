@@ -33,6 +33,10 @@ Resume sessions, search past conversations, and explicitly save memories across 
 
 Hand independent tasks to helper agents and bring their results back into one answer.
 
+### Multi-board workflows
+
+Connect local JSON, folder-per-lane Markdown, Gitea, GitHub, and GitLab boards in one place — with per-agent forge accounts, proactive `@mention` listening, optional trigger rules, and isolated Git worktrees per ticket. See [docs/boards.md](docs/boards.md).
+
 ### An agent that can rebuild itself
 
 Let Ouro modify, test and rebuild its own source, with your permission.
@@ -73,7 +77,8 @@ ouro update              # build and install the newest main
 ## Docs
 
 The full manual — terminal UI, sessions, profiles, every tool, providers, peers, trust, the log —
-is [docs/manual.md](docs/manual.md). Docker and headless server deployment: [docs/docker.md](docs/docker.md).
+is [docs/manual.md](docs/manual.md). Multi-board workflows, forge accounts, and Git worktrees:
+[docs/boards.md](docs/boards.md). Docker and headless server deployment: [docs/docker.md](docs/docker.md).
 Desktop and Waybar: [integrations](integrations/README.md). Behind an API gateway: [GATEWAYS.md](GATEWAYS.md).
 
 ## License
