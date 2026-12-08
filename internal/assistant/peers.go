@@ -55,9 +55,16 @@ func (p *Peers) Recall(recall func(ctx context.Context, contextID string) []chat
 }
 
 // Ready reports whether the peers of the node can be answered: the error of
-// a configuration no agent can be built from.
+// a configuration no agent can be built from. In web setup mode, before an LLM
+// is chosen in the browser, it checks the configured tool lists so invalid
+// configurations still fail startup while peer messages wait for setup.
 func (p *Peers) Ready() error {
 	_, err := p.current("")
+	if errors.Is(err, config.ErrIncomplete) {
+		if cfg, cfgErr := p.config(); cfgErr == nil && cfg.WebSetup() {
+			return p.builder.Check(cfg)
+		}
+	}
 	return err
 }
 

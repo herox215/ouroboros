@@ -522,6 +522,36 @@ func TestPick(t *testing.T) {
 	if switched, err := fresh.Pick(a.ID, "one-small"); !errors.Is(err, config.ErrIncomplete) || switched {
 		t.Fatalf("not set up: %v, %v", switched, err)
 	}
+
+	// A node in headless Web-UI setup mode (Name + Web.Ready, no LLM yet) can
+	// list models and pick its initial default model, completing setup.
+	webDir := home.Dir(t.TempDir())
+	if err := config.Save(string(webDir), config.Config{
+		Name: "web-node",
+		Web:  config.Web{Enabled: true, User: "admin", Password: "argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0$a2V5a2V5a2V5"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	webSetup, err := Open(webDir, s.book.Providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := webSetup.Models(context.Background()); err != nil || len(listed) != 0 {
+		t.Fatalf("web setup Models before login: %+v, %v", listed, err)
+	}
+	acc, err := webSetup.book.Store.Put(credentials.Access{Provider: "one", Credentials: llm.Credentials{Secret: []byte(`{"token":"good-web"}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := webSetup.SetEffort("low"); err != nil {
+		t.Fatalf("web setup SetEffort: %v", err)
+	}
+	if switched, err := webSetup.Pick(acc.ID, "one-large"); err != nil || switched {
+		t.Fatalf("first Pick in web setup = %v, %v", switched, err)
+	}
+	if after, _ := webDir.Config(); !after.Complete() || after.PrivateKey == "" || after.Tools == nil || after.Effort != "low" {
+		t.Fatalf("after first Pick in web setup: %+v", after)
+	}
 }
 
 func TestLoginFails(t *testing.T) {

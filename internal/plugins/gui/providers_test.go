@@ -644,6 +644,37 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		t.Fatalf("%+v, %v", list, err)
 	}
 
+	// Web-UI setup mode (WebReady without an LLM yet) lists providers, empty
+	// scopes, allows signing in and picking the first model, and reports a clear
+	// message if a chat message is sent beforehand.
+	setupDir := home.Dir(t.TempDir())
+	if err := config.Save(string(setupDir), config.Config{
+		Name: "web-setup",
+		Web:  config.Web{Enabled: true, User: "admin", Password: "argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0$a2V5a2V5a2V5"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setupProviders := func() []plugin.Provider { return []plugin.Provider{llmtest.Provider("one")} }
+	setupOwner := plugin.OwnerOf(setupDir, nil)
+	unconfiguredSessions := &fakeSessions{steerErr: plugin.ErrNotSetUp}
+	setupProfile := &profile{
+		dir:      setupDir,
+		status:   setupOwner.Status,
+		sessions: unconfiguredSessions,
+		llms:     ownerLLMs{Owner: setupOwner, providers: setupProviders},
+	}
+	if plist, err := setupProfile.providerList(); err != nil || len(plist.Providers) != 1 || len(plist.Accesses) != 0 {
+		t.Fatalf("web setup providerList = %+v, %v", plist, err)
+	}
+	if llist, err := setupProfile.llmList(); err != nil || len(llist.Scopes) != 4 || llist.Scopes[0].Access != "" {
+		t.Fatalf("web setup llmList = %+v, %v", llist, err)
+	}
+	setupWin := newWindow(setupProfile, "web-setup")
+	t.Cleanup(setupWin.Close)
+	if err := setupWin.Send("hello before setup"); !errors.Is(err, plugin.ErrNotSetUp) || !strings.Contains(err.Error(), "no LLM provider and model are configured yet") {
+		t.Fatalf("Send before provider setup = %v", err)
+	}
+
 	// The accesses of a node whose store cannot be read.
 	p.llms = owner
 	if err := os.WriteFile(filepath.Join(string(p.dir.Root()), "credentials.json"), []byte("{"), 0o600); err != nil {

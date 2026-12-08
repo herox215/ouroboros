@@ -22,6 +22,7 @@ import (
 	"ouroboros/internal/discovery"
 	"ouroboros/internal/home"
 	"ouroboros/internal/identity"
+	"ouroboros/internal/sandbox"
 )
 
 // shutdownTimeout is how long requests that are being answered may take when
@@ -94,8 +95,12 @@ func (s Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !cfg.Complete() {
+	if !cfg.Servable() {
 		return config.ErrIncomplete
+	}
+	sandboxMode, err := sandbox.Configure(cfg.Sandbox)
+	if err != nil {
+		return err
 	}
 	id, err := s.Home.Identity()
 	if err != nil {
@@ -115,6 +120,9 @@ func (s Server) Run(ctx context.Context) error {
 	}
 	defer udp.Close()
 	logger := log.New(s.Log, "", log.LstdFlags)
+	if sandboxMode == sandbox.ModeContainer {
+		logger.Print("sandbox: container mode active (enclosing container provides host isolation; restricted per-command policies fail closed)")
+	}
 	var agents []*agent
 	for _, profile := range append([]Server{s}, s.Profiles...) {
 		a, err := profile.agent(logger, s.Version)
@@ -226,7 +234,11 @@ func (s Server) Run(ctx context.Context) error {
 
 	for _, a := range agents {
 		cfg := a.now()
-		logger.Printf("ouroboros %s (%s) listening on :%d → %s", a.id.ID(), cfg.Name, port, cfg.Model)
+		target := cfg.Model
+		if target == "" {
+			target = "web setup (no LLM configured yet)"
+		}
+		logger.Printf("ouroboros %s (%s) listening on :%d → %s", a.id.ID(), cfg.Name, port, target)
 		if allowed := cfg.PeerTools(); len(allowed) > 0 {
 			names := make([]string, len(allowed))
 			for i, e := range allowed {
@@ -335,7 +347,7 @@ func (s Server) current(cfg config.Config) func() config.Config {
 	return func() config.Config {
 		mu.Lock()
 		defer mu.Unlock()
-		if now, err := s.Home.Config(); err == nil && now.Complete() {
+		if now, err := s.Home.Config(); err == nil && (now.Complete() || (!cfg.Complete() && now.Servable())) {
 			cfg = now
 		}
 		return cfg
@@ -394,10 +406,17 @@ func card(cfg config.Config, version string) a2a.AgentCard {
 		Skills: []a2a.Skill{{
 			ID:          "chat",
 			Name:        "Chat",
-			Description: "Chat with " + cfg.Model,
+			Description: skillDescription(cfg.Model),
 			Tags:        []string{"chat", "llm"},
 		}},
 	}
+}
+
+func skillDescription(model string) string {
+	if model == "" {
+		return "Chat (LLM setup pending)"
+	}
+	return "Chat with " + model
 }
 
 func logRequests(logger *log.Logger, next http.Handler) http.Handler {

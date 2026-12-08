@@ -386,7 +386,7 @@ var listTime = 15 * time.Second
 // back, and shows with the reason and the models it listed the last time.
 // It fails with config.ErrIncomplete for a node that is not set up.
 func (s *Session) Models(ctx context.Context) ([]Listed, error) {
-	if !s.cfg.Complete() {
+	if !s.cfg.Servable() {
 		return nil, config.ErrIncomplete
 	}
 	accesses, err := s.Accesses()
@@ -472,10 +472,14 @@ func (s *Session) Pick(id, model string) (switched bool, err error) {
 		return false, err
 	}
 	err = config.Update(string(s.home), func(c *config.Config) error {
-		if !c.Complete() {
+		if !c.Servable() {
 			return config.ErrIncomplete
 		}
-		switched = c.Access != id
+		*c = withTools(*c)
+		if c.PrivateKey == "" {
+			c.PrivateKey = identity.Generate().Private()
+		}
+		switched = c.Access != "" && c.Access != id
 		c.Access, c.Model = id, model
 		return nil
 	})
@@ -524,7 +528,7 @@ func (s *Session) pickForScope(id, model string, fields func(*config.Config) (*s
 		return err
 	}
 	return config.Update(string(s.home), func(c *config.Config) error {
-		if !c.Complete() {
+		if !c.Servable() {
 			return config.ErrIncomplete
 		}
 		access, want := fields(c)
@@ -544,7 +548,7 @@ func (s *Session) SetEffort(effort string) error {
 		return fmt.Errorf("%w: %q", ErrNoEffort, effort)
 	}
 	return config.Update(string(s.home), func(c *config.Config) error {
-		if !c.Complete() {
+		if !c.Servable() {
 			return config.ErrIncomplete
 		}
 		c.Effort = effort
@@ -577,7 +581,7 @@ func (s *Session) ToggleFallback(id, model string) ([]config.Fallback, error) {
 	}
 	var list []config.Fallback
 	err := config.Update(string(s.home), func(c *config.Config) error {
-		if !c.Complete() {
+		if !c.Servable() {
 			return config.ErrIncomplete
 		}
 		if at := slices.Index(c.Fallbacks, this); at >= 0 {

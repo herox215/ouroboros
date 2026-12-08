@@ -476,7 +476,11 @@ func (w *Window) Send(text string) error {
 		source = "gui"
 	}
 	ctx := plugin.WithMessageSource(w.ctx, plugin.MessageSource{Interface: source})
-	return w.profile.sessions.Steer(ctx, plugin.ThreadID, text)
+	err := w.profile.sessions.Steer(ctx, plugin.ThreadID, text)
+	if errors.Is(err, plugin.ErrNotSetUp) {
+		return fmt.Errorf("no LLM provider and model are configured yet: add a provider and choose a model in Options (%w)", err)
+	}
+	return err
 }
 
 // Stop cancels the answer on its way in the thread. The node also stops the

@@ -589,8 +589,8 @@ internal/modelsdev/modelsdev.go:135:43 CONDITIONALS_BOUNDARY  # the expression o
 internal/modelsdev/modelsdev.go:135:43 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; TestRefresh asserts no fetch a minute before the hour, and one at the hour
 internal/modelsdev/modelsdev.go:33:16 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; TestRefresh asserts a fetch a minute before a day and at a day
 internal/modelsdev/modelsdev.go:35:15 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; the bound of a fetch that does not end
-internal/node/server.go:29:27 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds
-internal/node/server.go:86:21 ARITHMETIC_BASE  # a package variable (headerTime): set before any test runs, gremlins never sees it covered; killed by TestRunClosesConnectionsThatSendNothing
+internal/node/server.go:30:27 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds
+internal/node/server.go:87:21 ARITHMETIC_BASE  # a package variable (headerTime): set before any test runs, gremlins never sees it covered; killed by TestRunClosesConnectionsThatSendNothing
 internal/node/socket.go:107:76 CONDITIONALS_NEGATION  # a condition after a function literal in the same statement; negated, TestBequeathSocket gets no error for a closed listener
 internal/openai/client.go:32:17 ARITHMETIC_BASE  # a duration in the declaration of a variable
 internal/openai/trace.go:113:12 CONDITIONALS_NEGATION  # a case expression; killed by TestTrace

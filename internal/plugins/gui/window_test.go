@@ -433,3 +433,59 @@ func TestStaleWatchTellsNothing(t *testing.T) {
 		t.Fatalf("told %d batches and %d ends of a stale watch", emitted, ended)
 	}
 }
+
+type cancelingWatchSessions struct {
+	*fakeSessions
+	onWatch func()
+}
+
+func (s *cancelingWatchSessions) Watch(ctx context.Context, id string) ([]plugin.SessionEvent, <-chan plugin.SessionEvent, error) {
+	if s.onWatch != nil {
+		s.onWatch()
+	}
+	return s.fakeSessions.Watch(ctx, id)
+}
+
+func TestWindowAssetsCancelDuringOpenAnsweredQuestionAndDefaultSource(t *testing.T) {
+	s := &fakeSessions{}
+	w := testWindow(t, s)
+	if got := w.Assets(); got == "" || got != assetVersion() {
+		t.Fatalf("Assets() = %q, want %q", got, assetVersion())
+	}
+
+	// Empty source falls back to "gui" in Send.
+	w.source = ""
+	if err := w.Send("hello"); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.steers) != 1 || s.steers[0].source != "gui" {
+		t.Fatalf("steers = %+v, want source gui", s.steers)
+	}
+
+	// An answered question before the cutoff clears the open-question prelude slot.
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	sAnswered := &fakeSessions{past: []plugin.SessionEvent{
+		{Kind: plugin.SessionAsked, Args: json.RawMessage(`{"question":"Old?","options":["a","b"]}`), At: t0},
+		{Kind: plugin.SessionAsked, Done: true, Text: "a", At: t0.Add(time.Minute)},
+		{Kind: plugin.SessionMessage, Text: "recent", At: t0.Add(10 * time.Hour)},
+		{Kind: plugin.SessionAnswer, Text: "done", At: t0.Add(11 * time.Hour)},
+	}}
+	wAnswered := testWindow(t, sAnswered)
+	snap, err := wAnswered.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range snap.Events {
+		if ev.Kind == plugin.SessionAsked {
+			t.Fatalf("answered old question leaked into initial prelude: %+v", snap.Events)
+		}
+	}
+
+	// Closing/canceling the window while Watch succeeds causes Open to abort with ctx.Err().
+	cw := &cancelingWatchSessions{fakeSessions: &fakeSessions{live: make(chan plugin.SessionEvent)}}
+	wCancel := testWindow(t, cw)
+	cw.onWatch = func() { wCancel.cancel() }
+	if _, err := wCancel.Open(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Open after cancel during Watch = %v, want context.Canceled", err)
+	}
+}

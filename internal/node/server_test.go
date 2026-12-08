@@ -184,6 +184,53 @@ func TestRunServesUntilStopped(t *testing.T) {
 	}
 }
 
+func TestRunWebSetupModeAndContainerSandboxLog(t *testing.T) {
+	dir := home.Dir(t.TempDir())
+	if err := config.Save(string(dir), config.Config{
+		Name:    "web-setup-node",
+		Sandbox: config.SandboxContainer,
+		Web:     config.Web{Enabled: true, User: "admin", Password: "argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0$a2V5a2V5a2V5"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	s := testServer(dir)
+	s.Log = &logBuf
+	p, stop := run(t, s)
+
+	got := fetchCard(t, dir, p.Port)
+	if got.Name != "web-setup-node" || len(got.Skills) != 1 || got.Skills[0].Description != "Chat (LLM setup pending)" {
+		t.Fatalf("card in web setup mode = %+v", got)
+	}
+	// Renaming while still in WebSetup mode updates the live card.
+	if err := config.Update(string(dir), func(c *config.Config) error {
+		c.Name = "renamed-setup-node"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fetchCard(t, dir, p.Port); got.Name != "renamed-setup-node" {
+		t.Fatalf("card after rename in web setup = %+v", got)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"sandbox: container mode active",
+		"web setup (no LLM configured yet)",
+	} {
+		if !strings.Contains(logBuf.String(), want) {
+			t.Fatalf("log lacks %q:\n%s", want, logBuf.String())
+		}
+	}
+
+	// An invalid OURO_SANDBOX environment variable refuses to start.
+	t.Setenv("OURO_SANDBOX", "invalid-mode")
+	if err := s.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "invalid OURO_SANDBOX") {
+		t.Fatalf("Run with invalid OURO_SANDBOX = %v", err)
+	}
+}
+
 // A node whose port is taken serves on a free one and says so wherever it
 // tells its port: in the PID file and to those who discover it.
 func TestRunFallsBackToFreePort(t *testing.T) {

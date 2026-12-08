@@ -268,3 +268,26 @@ func TestPeersFollowTheListsOfSinglePeers(t *testing.T) {
 	ask(2)
 	ask(2)
 }
+
+func TestPeersReadyInWebSetupMode(t *testing.T) {
+	cfg := config.Config{
+		Name: "web-setup",
+		Web:  config.Web{Enabled: true, User: "admin", Password: "argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0$a2V5a2V5a2V5"},
+	}
+	b := Builder{
+		LLM:      overHTTP,
+		Accesses: &accesses{rev: "1"},
+		Tools:    func() []agent.Tool { return PeerTools(nil, func() string { return "" }) },
+	}
+	peers := b.Peers(func() (config.Config, error) { return cfg, nil }, discard)
+	if err := peers.Ready(); err != nil {
+		t.Fatalf("web setup Ready: %v", err)
+	}
+	if _, err := peers.Respond(from("luna"), "c", "hello"); !errors.Is(err, config.ErrIncomplete) {
+		t.Fatalf("web setup Respond before LLM: %v", err)
+	}
+	cfg.Tools = &config.Tools{A2A: config.Named("no_such_tool")}
+	if err := peers.Ready(); err == nil {
+		t.Fatal("web setup Ready allowed unknown tools.a2a")
+	}
+}

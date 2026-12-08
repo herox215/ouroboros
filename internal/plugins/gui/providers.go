@@ -218,7 +218,7 @@ func (p *profile) uses() (map[string][]string, error) {
 	}
 	uses := map[string][]string{}
 	for _, s := range list.Scopes {
-		if s.Scope == scopeOwner || s.Own {
+		if (s.Scope == scopeOwner || s.Own) && s.Access != "" {
 			uses[s.Access] = append(uses[s.Access], s.Scope)
 		}
 	}
@@ -239,7 +239,7 @@ func (p *profile) llmList() (LLMList, error) {
 	if err != nil {
 		return LLMList{}, err
 	}
-	if !status.Configured {
+	if !status.Configured && !status.WebReady {
 		return LLMList{}, plugin.ErrNotSetUp
 	}
 	current, err := p.llms.CurrentLLMs()
