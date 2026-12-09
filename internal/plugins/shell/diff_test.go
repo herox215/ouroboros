@@ -120,7 +120,7 @@ func TestDiffCommandExit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	command := "printf 'Diff in src/check.rs:1:\n'; head -c 100000 /dev/zero; printf '\ncheck failed\n' >&2; exit 7"
-	p, err := launch(ctx, cancel, t.TempDir(), settings{}, command, nil)
+	p, err := launch(ctx, cancel, t.TempDir(), settings{}, command, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -126,6 +127,9 @@ func (s Server) Run(ctx context.Context) error {
 			target = "web setup (no LLM configured yet)"
 		}
 		logger.Printf("ouroboros %s (%s) listening on %s → %s", a.id, cfg.Name, s.Home.Socket(), target)
+		if mode := bashSandboxMode(cfg); mode != "" {
+			logger.Printf("ouroboros %s (%s) bash sandbox: %s (node mode: %s)", a.id, cfg.Name, mode, sandboxMode)
+		}
 	}
 	if err := localSrv.Serve(local); !errors.Is(err, http.ErrServerClosed) {
 		lease.Release()
@@ -176,4 +180,25 @@ func (s Server) current(cfg config.Config) func() config.Config {
 		}
 		return cfg
 	}
+}
+
+// bashSandboxMode reports the configured bash tool sandbox summary for startup
+// logging ("box (network)" / "box (no network)"), or "" when bash runs unsandboxed.
+func bashSandboxMode(cfg config.Config) string {
+	for _, e := range cfg.OwnerTools() {
+		if e.Tool != "bash" || len(e.Settings) == 0 {
+			continue
+		}
+		var s struct {
+			Sandbox string `json:"sandbox"`
+			Network bool   `json:"network"`
+		}
+		if json.Unmarshal(e.Settings, &s) == nil && s.Sandbox == "box" {
+			if s.Network {
+				return "box (network)"
+			}
+			return "box (no network)"
+		}
+	}
+	return ""
 }

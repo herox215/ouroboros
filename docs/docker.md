@@ -151,19 +151,28 @@ reference):
 
 ## Sandbox Behaviour in Containers (`OURO_SANDBOX`)
 
-- **Owner sessions & Board workers:** The `bash` and `service` tools in
-  `internal/plugins/shell` execute directly as the non-root `ouro` user inside the container.
+- **Default owner sessions & Board workers (`"sandbox": "none"` or unset):** The
+  `bash` and `service` tools in `internal/plugins/shell` execute directly as the
+  non-root `ouro` user inside the container.
+- **Per-profile `Guard.Box` bash sandbox (`"sandbox": "box"`):** Profiles can
+  opt into per-command filesystem, secret, `protectedBases`, and network
+  isolation via `tools.h2a`, e.g.:
+  `{"tool": "bash", "sandbox": "box", "network": true, "allow": ["/workspaces"], "deny": ["/workspaces/.env"]}`.
+  `ouro serve` logs the configured bash sandbox mode at startup and surfaces it
+  in the tool description and UI remarks.
 - **`OURO_SANDBOX=container` (default in Docker):** Declares that the Docker
   container itself provides host isolation. `ouro serve` logs an explicit notice at
   startup. In `internal/sandbox`, unrestricted container commands run directly,
-  while any restricted or network-isolated sandbox policy **fails closed**
-  (`sandbox.ErrRestricted`) rather than running unsandboxed.
+  while any restricted or network-isolated sandbox policy — including `bash` with
+  `"sandbox": "box"` — **fails closed** (`sandbox.ErrRestricted`) rather than
+  silently falling back to unsandboxed execution.
 - **`OURO_SANDBOX=host` (nested `bubblewrap`):** `/usr/bin/bwrap` is preinstalled
   in the image. Because Docker's default seccomp/AppArmor profile blocks nested
   user/network namespaces (`Operation not permitted`), running `OURO_SANDBOX=host`
-  without granting namespace permissions fails closed with a clear error (no silent
-  fallback). To enable nested `bubblewrap`, uncomment `security_opt` and `cap_add`
-  in `docker-compose.yml`.
+  with `"sandbox": "box"` without granting namespace permissions fails closed with
+  a clear error (no silent fallback). To enable nested `bubblewrap` for
+  `"sandbox": "box"`, set `OURO_SANDBOX=host` and uncomment `security_opt` and
+  `cap_add` in `docker-compose.yml`.
 
 ## Healthcheck
 
