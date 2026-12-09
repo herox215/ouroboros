@@ -48,8 +48,12 @@ type Options struct {
 }
 
 // Plugin contributes the tools that read the transcripts of Claude Code.
+// When using the default directory and ~/.claude/projects does not exist on
+// this machine, no tools are registered so worker prompts do not pay ~1.2k
+// tokens of unused tool schemas on every LLM call.
 func Plugin(o Options) plugin.Plugin {
-	if o.Dir == "" {
+	explicit := o.Dir != ""
+	if !explicit {
 		o.Dir = Default()
 	}
 	log := o.Log
@@ -57,6 +61,14 @@ func Plugin(o Options) plugin.Plugin {
 		log = func(string, ...any) {}
 	}
 	return plugin.New("claude-sessions", func(ctx *plugin.Context, _ struct{}) error {
+		if !explicit {
+			if o.Dir == "" {
+				return nil
+			}
+			if _, err := os.Stat(o.Dir); err != nil {
+				return nil
+			}
+		}
 		s := &sessions{archive: claudesessions.Open(o.Dir), log: log}
 		for _, tool := range s.tools() {
 			plugin.Add(ctx, tool)

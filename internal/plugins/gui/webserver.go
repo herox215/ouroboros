@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	store "ouroboros/internal/board"
 	"ouroboros/internal/home"
 	"ouroboros/internal/web"
 )
@@ -630,10 +631,14 @@ func (w *webFront) history(rw http.ResponseWriter, r *http.Request) {
 	if client == nil {
 		return
 	}
-	before, err := strconv.Atoi(r.URL.Query().Get("before"))
-	if err != nil {
-		http.Error(rw, "the cursor is a number", http.StatusBadRequest)
-		return
+	before := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("before")); raw != "" {
+		var err error
+		before, err = strconv.Atoi(raw)
+		if err != nil {
+			http.Error(rw, "the cursor is a number", http.StatusBadRequest)
+			return
+		}
 	}
 	snapshot, err := client.window.History(before)
 	if err != nil {
@@ -919,8 +924,11 @@ func fail(rw http.ResponseWriter, err error) {
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	status := http.StatusConflict
-	if errors.Is(err, context.Canceled) {
+	switch {
+	case errors.Is(err, context.Canceled):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, store.ErrBoardNotFound), errors.Is(err, store.ErrItemNotFound):
+		status = http.StatusNotFound
 	}
 	rw.WriteHeader(status)
 	_, _ = io.WriteString(rw, err.Error())
