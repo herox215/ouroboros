@@ -78,11 +78,19 @@ func Plugin(dir home.Dir, wt *worktree.Manager) plugin.Plugin {
 		}
 
 		eng := newEngine(svc, n.Service, toolNames(n.Builder), dir.Log)
+		svc.SetSyncHook(eng.processSync)
 		n.Service.Apart = eng.apart
 		plugin.Add(ctx, svc)
 		plugin.Add(ctx, plugin.Serving{Start: eng.start, Stop: eng.stop})
 		ctx.OnStop(eng.stop)
+		hasBoards := func() bool {
+			boards, err := svc.ListBoards()
+			return err == nil && len(boards) > 0
+		}
 		for _, t := range eng.threadTools() {
+			if t.Name != ToolBoardList {
+				t.Ready = hasBoards
+			}
 			plugin.Add(ctx, t)
 		}
 		plugin.Add(ctx, eng.screen())
@@ -232,6 +240,13 @@ func (b *engine) syncOne(ctx context.Context, cfg store.BoardConfig) {
 		b.report("sync board %s: %v", cfg.ID, err)
 		return
 	}
+	b.processSync(ctx, cfg, res)
+}
+
+func (b *engine) processSync(ctx context.Context, cfg store.BoardConfig, res store.SyncResult) {
+	// Detach from short-lived HTTP request contexts (e.g. POST /api/board/sync)
+	// so dispatched board sessions keep running after the HTTP response returns.
+	runCtx := context.WithoutCancel(ctx)
 	rt, _ := b.svc.Runtime(cfg.ID) // SyncBoard already opened and cached RuntimeStore.
 	b.reconcileAbortedSessions(rt)
 	for _, ev := range res.Events {
@@ -240,9 +255,9 @@ func (b *engine) syncOne(ctx context.Context, cfg store.BoardConfig) {
 			continue
 		}
 		_ = rt.MarkEventSeen(key, b.now().UTC())
-		b.handleEvent(ctx, cfg, ev)
+		b.handleEvent(runCtx, cfg, ev)
 	}
-	b.cleanupTerminalWorktrees(ctx, cfg, rt)
+	b.cleanupTerminalWorktrees(runCtx, cfg, rt)
 }
 
 func (b *engine) handleEvent(ctx context.Context, cfg store.BoardConfig, ev store.BoardEvent) {

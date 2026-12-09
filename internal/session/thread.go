@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -573,8 +574,66 @@ func (s *Service) hand(ctx context.Context, id, text string, pictures []chat.Ima
 		s.busy()
 		return title, "queued: the answer on its way there takes it", nil
 	}
+	if other := s.activeInDirectory(se); other != nil {
+		se.queue = append(se.queue, message)
+		s.emit(se, Event{Kind: Queued, Text: text, Source: message.source, Routed: true})
+		s.busy()
+		return title, fmt.Sprintf("queued: waiting for active session %s in %s to finish first", handle(other.id), se.directory), nil
+	}
 	s.begin(se, p, append(ready(se), message)...)
 	return title, "the session answers it now", nil
+}
+
+// sameDirectory reports whether two explicit project directories refer to the
+// same cleaned path. Empty directories (default workspace) never serialize
+// against each other so parallel helpers keep running concurrently.
+func sameDirectory(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// activeInDirectory returns another currently running session working in the
+// same explicit project directory as se, or nil if none. s.mu is held.
+func (s *Service) activeInDirectory(se *session) *session {
+	if strings.TrimSpace(se.directory) == "" {
+		return nil
+	}
+	for _, other := range s.sessions {
+		if other != se && other.cancel != nil && sameDirectory(other.directory, se.directory) {
+			return other
+		}
+	}
+	return nil
+}
+
+// drainDirWaiters starts the next queued session waiting on dir once no other
+// session is active in dir. s.mu and the process lock are held.
+func (s *Service) drainDirWaiters(dir string, p *process) {
+	if s.closed || strings.TrimSpace(dir) == "" {
+		return
+	}
+	for _, other := range s.sessions {
+		if other.cancel != nil && sameDirectory(other.directory, dir) {
+			return
+		}
+	}
+	var next *session
+	for _, other := range s.sessions {
+		if other.cancel != nil || !sameDirectory(other.directory, dir) || len(other.queue) == 0 {
+			continue
+		}
+		if next == nil || other.id < next.id {
+			next = other
+		}
+	}
+	if next != nil {
+		if msgs := ready(next); len(msgs) > 0 {
+			s.begin(next, p, msgs...)
+		}
+	}
 }
 
 // threadSource is where the owner wrote what the thread hands on: where

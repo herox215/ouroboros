@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -64,6 +65,16 @@ type Service struct {
 	mu       sync.Mutex
 	backends map[string]Backend
 	runtimes map[string]*RuntimeStore
+	syncHook func(context.Context, BoardConfig, SyncResult)
+}
+
+// SetSyncHook registers an optional callback invoked after every successful
+// SyncBoard call so orchestrators can dispatch trigger rules and @mentions
+// even when a sync is initiated manually (e.g. from the Web UI).
+func (s *Service) SetSyncHook(fn func(context.Context, BoardConfig, SyncResult)) {
+	s.mu.Lock()
+	s.syncHook = fn
+	s.mu.Unlock()
 }
 
 // NewService constructs a Service, running one-time auto-migration from
@@ -210,6 +221,9 @@ func (s *Service) SaveBoard(cfg BoardConfig) (BoardConfig, error) {
 	if err := cfg.Validate(); err != nil {
 		return BoardConfig{}, err
 	}
+	if err := s.validateLocalPaths(cfg); err != nil {
+		return BoardConfig{}, err
+	}
 	if !s.registry.Has(cfg.Source) {
 		return BoardConfig{}, fmt.Errorf("%w: %q", ErrUnknownSource, cfg.Source)
 	}
@@ -230,6 +244,56 @@ func (s *Service) SaveBoard(cfg BoardConfig) (BoardConfig, error) {
 	delete(s.backends, cfg.ID)
 	s.mu.Unlock()
 	return cfg.Clone(), nil
+}
+
+func (s *Service) validateLocalPaths(cfg BoardConfig) error {
+	if s.dataDir == "" {
+		return nil
+	}
+	dataRoot := resolveBoardPath(s.dataDir)
+	managedBoards := filepath.Join(dataRoot, "boards")
+	if p := strings.TrimSpace(cfg.Path); p != "" {
+		target := resolveBoardPath(p)
+		if pathWithin(target, dataRoot) && !pathWithin(target, managedBoards) {
+			return fmt.Errorf("%w: path %q must not point into node data directory", ErrInvalidConfig, p)
+		}
+	}
+	if ws := strings.TrimSpace(cfg.Workspace); ws != "" {
+		target := resolveBoardPath(ws)
+		if target == dataRoot {
+			return fmt.Errorf("%w: workspace %q must not point to node data directory", ErrInvalidConfig, ws)
+		}
+		for _, sensitive := range []string{"credentials.json", "config.json", "history", "gateways"} {
+			if pathWithin(target, filepath.Join(dataRoot, sensitive)) {
+				return fmt.Errorf("%w: workspace %q must not point to node state %q", ErrInvalidConfig, ws, sensitive)
+			}
+		}
+	}
+	return nil
+}
+
+func resolveBoardPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real)
+	}
+	// If the leaf does not exist yet, resolve its parent directory.
+	dir := filepath.Dir(abs)
+	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(filepath.Join(realDir, filepath.Base(abs)))
+	}
+	return filepath.Clean(abs)
+}
+
+func pathWithin(target, root string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func (s *Service) validateReadAccount(cfg BoardConfig) error {
@@ -288,6 +352,12 @@ func (s *Service) SyncBoard(ctx context.Context, boardID string) (SyncResult, er
 	}
 	if err := rt.UpdateSync(res, s.now().UTC()); err != nil {
 		return SyncResult{}, err
+	}
+	s.mu.Lock()
+	hook := s.syncHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook(ctx, cfg, res)
 	}
 	return res, nil
 }

@@ -391,6 +391,7 @@ func (b Builder) ownerTools(cfg config.Config, thread bool) ([]agent.Tool, error
 	if !thread {
 		allowed = slices.DeleteFunc(allowed, func(t agent.Tool) bool { return t.ThreadOnly })
 	}
+	allowed = slices.DeleteFunc(allowed, func(t agent.Tool) bool { return t.Ready != nil && !t.Ready() })
 	return allowed, nil
 }
 
@@ -570,10 +571,23 @@ func (a *Assistant) Run(ctx context.Context, contextID, text string, observe fun
 	to.topics, to.loaded = a.topicsOf(contextID)
 	a.keep(contextID, answered{time.Now(), signals, trail, to.memories})
 	a.track(contextID, trail[0], signals, to)
-	if len(signals) > 0 {
+	if reviewableSignals(signals) {
 		go a.reviewed(contextID, signals, trail, a.reviewTools(cfg), to)
 	}
 	return reply, err
+}
+
+// reviewableSignals reports whether signals contain anything a memory review
+// can act on. SignalLowCache alone reflects provider/cache telemetry rather than
+// a user preference or environment lesson, so it does not justify an extra
+// medium-effort review LLM call.
+func reviewableSignals(signals []Signal) bool {
+	for _, s := range signals {
+		if s.Kind != SignalLowCache {
+			return true
+		}
+	}
+	return false
 }
 
 // ArchiveHook is the name of the agent.AnswerHook that archives every answer:

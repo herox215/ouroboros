@@ -178,7 +178,7 @@ func (c BoardConfig) Validate() error {
 // ValidBoardID reports whether id is a non-empty, filesystem-safe board identifier
 // matching [a-zA-Z0-9][a-zA-Z0-9._-]*.
 func ValidBoardID(id string) bool {
-	if id == "" || strings.Contains(id, "..") {
+	if id == "" || len(id) > 64 || strings.Contains(id, "..") {
 		return false
 	}
 	for i := 0; i < len(id); i++ {

@@ -429,6 +429,9 @@ func write(c *guard.Checker, args writeArgs) (string, error) {
 		if info.IsDir() {
 			return "", fmt.Errorf("%s is a directory: write writes a file", args.Path)
 		}
+		if info.Mode().Perm()&0o222 == 0 {
+			return "", fmt.Errorf("%s is read-only (%04o): refusing to overwrite", args.Path, info.Mode().Perm())
+		}
 		done, perm = "replaced", info.Mode().Perm()
 	}
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
@@ -520,6 +523,9 @@ func edit(c *guard.Checker, args editArgs) (string, error) {
 	}
 	if len(edited) > maxWriteBytes {
 		return "", fmt.Errorf("%s would have %d bytes: a file is written with at most %d", args.Path, len(edited), maxWriteBytes)
+	}
+	if info.Mode().Perm()&0o222 == 0 {
+		return "", fmt.Errorf("%s is read-only (%04o): refusing to edit", args.Path, info.Mode().Perm())
 	}
 	if err := safefile.Write(real, []byte(edited), info.Mode().Perm()); err != nil {
 		return "", err

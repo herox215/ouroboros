@@ -11,11 +11,13 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	store "ouroboros/internal/board"
 	"ouroboros/internal/home"
 	"ouroboros/internal/web"
 )
@@ -28,6 +30,9 @@ import (
 const (
 	sessionCookie = "ouro_web"
 	clientCookie  = "ouro_web_client"
+	// maxSendTextBytes bounds a single chat message text sent via /api/send
+	// so accidental multi-megabyte pastes do not overwhelm local LLM contexts.
+	maxSendTextBytes = 256 << 10
 	// clientHeader is how the page names its tab on the requests of the app.
 	clientHeader = "X-Ouro-Client"
 	// clientParam is the same name in the query of the stream: an EventSource
@@ -629,10 +634,14 @@ func (w *webFront) history(rw http.ResponseWriter, r *http.Request) {
 	if client == nil {
 		return
 	}
-	before, err := strconv.Atoi(r.URL.Query().Get("before"))
-	if err != nil {
-		http.Error(rw, "the cursor is a number", http.StatusBadRequest)
-		return
+	before := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("before")); raw != "" {
+		var err error
+		before, err = strconv.Atoi(raw)
+		if err != nil {
+			http.Error(rw, "the cursor is a number", http.StatusBadRequest)
+			return
+		}
 	}
 	snapshot, err := client.window.History(before)
 	if err != nil {
@@ -795,6 +804,10 @@ func (w *webFront) send(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "the message cannot be read: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	if len(body.Text) > maxSendTextBytes {
+		http.Error(rw, fmt.Sprintf("the message exceeds the %d KiB limit", maxSendTextBytes>>10), http.StatusBadRequest)
+		return
+	}
 	if err := client.window.Send(body.Text); err != nil {
 		fail(rw, err)
 		return
@@ -819,13 +832,21 @@ func (w *webFront) stop(rw http.ResponseWriter, r *http.Request) {
 }
 
 // sameOrigin refuses a change that no page of this one made: the header is
-// what a form of another site cannot set.
+// what a form of another site cannot set, and when an Origin header is present
+// its host must match the request host.
 func (w *webFront) sameOrigin(rw http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get(webHeader) == "1" {
-		return true
+	if r.Header.Get(webHeader) != "1" {
+		http.Error(rw, "no page of the thread sent this", http.StatusForbidden)
+		return false
 	}
-	http.Error(rw, "no page of the thread sent this", http.StatusForbidden)
-	return false
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && r.Host != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			http.Error(rw, "cross-origin request refused", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
 }
 
 // events streams what the thread tells, one event of the page at a time, for
@@ -910,8 +931,11 @@ func fail(rw http.ResponseWriter, err error) {
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	status := http.StatusConflict
-	if errors.Is(err, context.Canceled) {
+	switch {
+	case errors.Is(err, context.Canceled):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, store.ErrBoardNotFound), errors.Is(err, store.ErrItemNotFound), errors.Is(err, errSessionNotFound):
+		status = http.StatusNotFound
 	}
 	rw.WriteHeader(status)
 	_, _ = io.WriteString(rw, err.Error())

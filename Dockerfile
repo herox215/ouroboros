@@ -5,11 +5,13 @@ FROM golang:1.27 AS builder
 WORKDIR /src
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
-RUN make build-headless BIN=/out/ouro
+RUN --mount=type=cache,target=/go/pkg/mod \
+	--mount=type=cache,target=/root/.cache/go-build \
+	make build-headless BIN=/out/ouro
 
 FROM debian:bookworm-slim
 

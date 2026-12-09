@@ -506,6 +506,10 @@ type session struct {
 	// on its way, which it shows only if a question follows, as the question
 	// rests on those words, see along and release.
 	held []Event
+	// reporting is true while the thread is delivering a completed background
+	// report; new owner messages stay queued until the report finishes so they
+	// cannot preempt or swallow it.
+	reporting bool
 }
 
 // queued is a message that waits for the answer on its way to take it: one
@@ -719,6 +723,7 @@ func (s *Service) begin(se *session, p *process, messages ...queued) {
 	p.answering++
 	p.release = false // somebody wants the node
 	se.routed, se.said, se.pictures = false, nil, nil
+	se.reporting = se.id == ThreadID && len(messages) > 0 && isBackgroundReport(messages[0])
 	inputs := s.taken(se, messages)
 	texts := make([]string, len(inputs))
 	for i, m := range inputs {
@@ -886,11 +891,35 @@ func (s *Service) saying(se *session, id, text string) {
 	s.emit(se, Event{Kind: Say, PresentationID: id, Text: text})
 }
 
+// isBackgroundReport reports whether m is an internal completed-session report
+// queued for the thread to present to the owner.
+func isBackgroundReport(m queued) bool {
+	return m.generated && strings.HasPrefix(m.text, backgroundHead)
+}
+
+// backgroundReports extracts only queued background reports from se.queue,
+// leaving owner messages queued for the next turn. s.mu is held.
+func backgroundReports(se *session) []queued {
+	var reports, rest []queued
+	for _, m := range se.queue {
+		if isBackgroundReport(m) {
+			reports = append(reports, m)
+		} else {
+			rest = append(rest, m)
+		}
+	}
+	se.queue = rest
+	return reports
+}
+
 // steered hands the answer on its way in se the messages that are queued
 // for it, as far as they are ready: see ready and taken.
 func (s *Service) steered(se *session) []chat.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if se.id == ThreadID && se.reporting {
+		return s.taken(se, backgroundReports(se))
+	}
 	if se.routed {
 		return s.taken(se, ready(se))
 	}
@@ -1142,6 +1171,7 @@ func (s *Service) answer(ctx context.Context, se *session, text string, named <-
 	defer s.mu.Unlock()
 	se.cancel()
 	se.cancel = nil
+	se.reporting = false
 	// What no question followed is not shown at all, and not held on either.
 	se.held = nil
 	p := s.node
@@ -1199,6 +1229,8 @@ func (s *Service) answer(ctx context.Context, se *session, text string, named <-
 			se.queue = append(messages, se.queue...)
 		case len(messages) > 0:
 			s.begin(se, p, messages...)
+		default:
+			s.drainDirWaiters(se.directory, p)
 		}
 	}
 	s.busy()

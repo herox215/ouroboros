@@ -2,12 +2,15 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
 	"ouroboros/internal/agents"
 	"ouroboros/plugin"
 )
+
+var errSessionNotFound = errors.New("session not found")
 
 // The window lists the sessions of its profile beside the thread: the
 // conversations the thread handed work to, what each does now, and what
@@ -81,6 +84,8 @@ func (w *Window) Session(id string) (SessionTrack, error) {
 	track := SessionTrack{Events: w.lately(past)}
 	if i := slices.IndexFunc(list, func(s Session) bool { return s.ID == id }); i >= 0 {
 		track.Session = list[i]
+	} else if len(past) == 0 {
+		return SessionTrack{}, errSessionNotFound
 	} else {
 		track.Session = Session{ID: id}
 	}

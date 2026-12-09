@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -280,6 +281,9 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 			return "", errors.New(assistant.ToolBash + " runs a command in the background within an answer alone")
 		}
 	}
+	if err := checkCommandSecrets(g, a.Command); err != nil {
+		return "", err
+	}
 	dir, policy, err := prepare(ctx, assistant.ToolBash, g, s, a.Dir)
 	if err != nil {
 		return "", err
@@ -309,7 +313,11 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 		}
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	p, err := launch(ctx, cancel, dir, s, a.Command, nil, policy)
+	var extraSecrets []string
+	if g != nil {
+		extraSecrets = loadGuardSecretValues(g.Secrets)
+	}
+	p, err := launchWithSecrets(ctx, cancel, dir, s, a.Command, nil, policy, extraSecrets)
 	if err != nil {
 		cancel()
 		return "", err
@@ -369,12 +377,20 @@ func closeFiles(files []*os.File) {
 // serviceScript. When policy is non-nil, the command runs inside
 // sandbox.Command and fails closed if the sandbox is unavailable.
 func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settings, command string, svc *serviceStart, policy *sandbox.Policy) (*process, error) {
+	return launchWithSecrets(ctx, cancel, dir, s, command, svc, policy, nil)
+}
+
+func launchWithSecrets(ctx context.Context, cancel context.CancelFunc, dir string, s settings, command string, svc *serviceStart, policy *sandbox.Policy, extraSecrets []string) (*process, error) {
 	env := environment(os.Environ(), s.Env)
-	var redact *secretRedactor
+	var secretVals []string
 	if auth := gitauth.Of(ctx); auth != nil {
 		env = auth.Env(env)
-		redact = newSecretRedactor(auth.Secrets())
+		secretVals = append(secretVals, auth.Secrets()...)
 	}
+	if len(extraSecrets) > 0 {
+		secretVals = append(secretVals, extraSecrets...)
+	}
+	redact := newSecretRedactor(secretVals)
 	// A pipe fails when one of its commands does: what the agent pipes
 	// into tail or grep does not hide that it failed.
 	args := []string{"-o", "pipefail", "-c", command}
@@ -540,6 +556,85 @@ func (r *secretRedactor) flush(dst func([]byte) (int, error)) {
 	}
 	_, _ = dst([]byte(gitauth.Redact(r.pending, r.secrets...)))
 	r.pending = ""
+}
+
+// checkCommandSecrets refuses shell commands that directly reference the
+// node's credentials file (e.g. /data/credentials.json), providing
+// defense-in-depth when bash runs outside a mount-namespace sandbox (such as
+// container mode).
+func checkCommandSecrets(g *guard.Guard, command string) error {
+	if g == nil || len(g.Secrets) == 0 {
+		return nil
+	}
+	for _, p := range g.Secrets {
+		if p == "" {
+			continue
+		}
+		clean := filepath.Clean(p)
+		base := filepath.Base(clean)
+		if base != "credentials.json" {
+			continue
+		}
+		if strings.Contains(command, clean) || strings.Contains(command, base) {
+			return fmt.Errorf("running bash command is refused: it references %s, which holds the secrets of this node", clean)
+		}
+		if real, err := filepath.EvalSymlinks(clean); err == nil && real != clean && strings.Contains(command, real) {
+			return fmt.Errorf("running bash command is refused: it references %s, which holds the secrets of this node", clean)
+		}
+	}
+	return nil
+}
+
+// loadGuardSecretValues extracts secret string values from JSON secret files
+// listed in g.Secrets so secretRedactor scrubs them from command output even
+// if a command accesses them indirectly.
+func loadGuardSecretValues(paths []string) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if len(v) < 8 {
+			return
+		}
+		if _, ok := seen[v]; ok {
+			return
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				walk(strings.ToLower(k), val)
+			}
+		case []any:
+			for _, elem := range x {
+				walk(key, elem)
+			}
+		case string:
+			if strings.Contains(key, "key") || strings.Contains(key, "token") ||
+				strings.Contains(key, "secret") || strings.Contains(key, "password") ||
+				strings.Contains(key, "refresh") || strings.Contains(key, "bearer") {
+				add(x)
+			}
+		}
+	}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc any
+		if json.Unmarshal(data, &doc) == nil {
+			walk("", doc)
+		}
+	}
+	return out
 }
 
 // take returns what the command printed since it was last asked.
