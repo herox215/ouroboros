@@ -708,7 +708,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 		if err := ctx.Err(); err != nil {
 			return abandon(err)
 		}
-		msgs = chat.MessagesForModel(msgs)
+		msgs = compactForModel(chat.MessagesForModel(msgs))
 		a.inspect(contextID, Inspection{Messages: msgs, Tools: a.specs})
 		sent := 0
 		if observe.Call != nil {

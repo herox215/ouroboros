@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"ouroboros/internal/agent"
@@ -198,7 +200,7 @@ func threadTools(window string) []agent.Tool {
 			"Leave out text only when all the owner's words since your last answer belong to this new concern, word for word.",
 		Schema: `{"type":"object","properties":{` +
 			`"text":{"type":"string","description":"only for the part of the owner's message about the new topic, or for what their words mean where only this conversation explains them: in their voice and language"},` +
-			`"directory":{"type":"string","description":"the absolute project directory of the session; leave it out for your workspace"},` +
+			`"directory":{"type":"string","description":"the absolute project directory of the session — always set this when the owner names a project path so concurrent sessions on the same directory serialize safely; leave it out for your workspace"},` +
 			`"agent":{"type":"string","description":"the ID of the agent the session runs as, of those listed; leave it out for yourself"}` +
 			`},"required":[]}`,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -308,6 +310,7 @@ func inThread(ctx context.Context, bot *agent.Agent, cfg config.Config) *agent.A
 	// the thread runs it itself, like the commands of the node.
 	tools := threadTools(window)
 	own, board := false, false
+	var workerTools []string
 	for _, t := range bot.Tools() {
 		if t.Name == ToolUserQuestion ||
 			t.Name == "memory_load" || t.Name == "memory_add" || t.Name == "memory_forget" ||
@@ -325,9 +328,15 @@ func inThread(ctx context.Context, bot *agent.Agent, cfg config.Config) *agent.A
 			} else if t.Name != ToolTicketComment && t.Name != ToolBoardRead {
 				own = true
 			}
+			continue
 		}
+		workerTools = append(workerTools, t.Name)
 	}
 	prompt := fmt.Sprintf(threadPrompt, cfg.Name, window, int(ThreadWindow.Hours()))
+	if len(workerTools) > 0 {
+		slices.Sort(workerTools)
+		prompt += "Background sessions started with " + ToolSessionNew + " have these tools: " + strings.Join(workerTools, ", ") + ". Never tell the owner a capability is unavailable when a background session has a tool for it: hand the request to a session with " + ToolSessionNew + ". "
+	}
 	if board {
 		prompt += threadBoardHint
 	}
