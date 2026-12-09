@@ -178,6 +178,15 @@ type Builder struct {
 	// Tools returns everything an agent can do. It is read when an agent is
 	// built; the owner's lists in config.Tools decide which of them it gets.
 	Tools func() []agent.Tool
+	// ContextWindow returns the context window size in tokens for access and
+	// model, or 0 when unknown. May be nil.
+	ContextWindow func(access, model string) int
+	// CompactionStatus returns the compaction status of a conversation when
+	// the built-in compaction provider is active. May be nil.
+	CompactionStatus func(contextID string) agent.CompactionStatus
+	// ForgetCompaction clears compaction state for a forgotten conversation.
+	// May be nil.
+	ForgetCompaction func(contextID string)
 	// memories keeps what the reviews of answers remember, and has the core
 	// memories that go into the prompt of the agent of the owner, see
 	// WithMemories. May be nil.
@@ -225,6 +234,14 @@ func (b Builder) revision(id string) string {
 		return ""
 	}
 	return b.Accesses.Revision(id)
+}
+
+// contextWindow returns the model's context window in tokens, 0 when unknown.
+func (b Builder) contextWindow(access, model string) int {
+	if b.ContextWindow == nil {
+		return 0
+	}
+	return b.ContextWindow(access, model)
 }
 
 // Assistant answers the owner of the node.
@@ -405,7 +422,9 @@ func (b Builder) build(cfg config.Config, prompt string, tools ...agent.Tool) (*
 		return nil, err
 	}
 	llm = b.withFallbacks(llm, cfg)
-	return agent.New(llm, cfg.Model, prompt, tools...).WithExtensions(cfg.ContextProvider, providers, hooks)
+	return agent.New(llm, cfg.Model, prompt, tools...).
+		WithContextWindow(b.contextWindow(cfg.Access, cfg.Model)).
+		WithExtensions(cfg.ContextProvider, providers, hooks)
 }
 
 // workspaceHint tells an agent where it works, "" without a workspace.
@@ -515,8 +534,9 @@ func (a *Assistant) Run(ctx context.Context, contextID, text string, observe fun
 			a.sizing.Lock()
 			if !c.Done {
 				a.sizes[contextID] = c.Sent
+				a.caches[contextID] = a.withContextMeta(a.caches[contextID], contextID, bot, cfg)
 			} else {
-				a.caches[contextID] = a.caches[contextID].withCall(c)
+				a.caches[contextID] = a.withContextMeta(a.caches[contextID].withCall(c), contextID, bot, cfg)
 			}
 			a.sizing.Unlock()
 			if say != nil && c.Done && c.Err == nil && c.ToolCalls > 0 {
@@ -773,11 +793,23 @@ func (a *Assistant) Context(contextID string) int {
 // call, and of all calls in it since the node started. A call the API told
 // nothing of does not count.
 type Cache struct {
-	Tokens    int         `json:"tokens,omitempty"`     // sent with the last call
-	Cached    int         `json:"cached,omitempty"`     // of those, cached
-	AllTokens int         `json:"all_tokens,omitempty"` // sent with all calls
-	AllCached int         `json:"all_cached,omitempty"` // of those, cached
-	Metrics   CallMetrics `json:"metrics,omitempty"`
+	Tokens        int                    `json:"tokens,omitempty"`         // sent with the last call
+	Cached        int                    `json:"cached,omitempty"`         // of those, cached
+	AllTokens     int                    `json:"all_tokens,omitempty"`     // sent with all calls
+	AllCached     int                    `json:"all_cached,omitempty"`     // of those, cached
+	ContextWindow int                    `json:"context_window,omitempty"` // active model context window in tokens, if known
+	Compaction    agent.CompactionStatus `json:"compaction,omitzero"`      // compaction state when compaction provider is active
+	Metrics       CallMetrics            `json:"metrics,omitempty"`
+}
+
+func (a *Assistant) withContextMeta(c Cache, contextID string, bot *agent.Agent, cfg config.Config) Cache {
+	if w := bot.Budgets().ContextTokens; w > 0 {
+		c.ContextWindow = w
+	}
+	if a.builder.CompactionStatus != nil && cfg.ContextProvider == agent.CompactionProvider {
+		c.Compaction = a.builder.CompactionStatus(contextID)
+	}
+	return c
 }
 
 // add is c with a call that sent tokens, of which cached were cached.
@@ -936,6 +968,9 @@ func (a *Assistant) Note(ctx context.Context, contextID, text string) error {
 func (a *Assistant) Forget(contextID string) {
 	a.memory.Forget(contextID)
 	a.forget(contextID)
+	if a.builder.ForgetCompaction != nil {
+		a.builder.ForgetCompaction(contextID)
+	}
 	a.learning.Lock()
 	delete(a.topics, contextID) // it starts anew, with the topics as they are then
 	a.learning.Unlock()

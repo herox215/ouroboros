@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"ouroboros/internal/agent"
 	"ouroboros/plugin"
 )
 
@@ -45,6 +46,39 @@ func TestChatShowsTheContext(t *testing.T) {
 		if got := contextSize(n); got != want {
 			t.Errorf("%d: %q; want %q", n, got, want)
 		}
+	}
+}
+
+func TestChatShowsContextUtilizationAndCompaction(t *testing.T) {
+	m, b := newModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
+	b.contextSize = 40_000
+	b.cache = plugin.SessionCache{
+		Tokens: 20_000, Cached: 10_000, AllTokens: 20_000, AllCached: 10_000,
+		ContextWindow: 200_000,
+		Compaction:    agent.CompactionStatus{Active: true, Compactions: 2},
+	}
+	answered(t, m, say(t, m, "with compaction"))
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "10% of 200k") || !strings.Contains(view, "compacted 2x") {
+		t.Fatalf("chat status missing utilization/compaction:\n%s", view)
+	}
+	if detail := strings.Join(m.sessionDetail(m.chat, 60), "\n"); !strings.Contains(ansi.Strip(detail), "compacted 2x") {
+		t.Fatalf("session detail missing compaction:\n%s", ansi.Strip(detail))
+	}
+	m.openContext()
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "10% of 200k") || !strings.Contains(view, "compacted 2x") {
+		t.Fatalf("context screen missing utilization/compaction:\n%s", view)
+	}
+	press(m, "esc")
+
+	if got := contextDisplay(4000, plugin.SessionCache{ContextWindow: 500}); !strings.Contains(got, "200% of 500") {
+		t.Fatalf("contextDisplay small window = %q", got)
+	}
+	if got := compactionText(plugin.SessionCache{Compaction: agent.CompactionStatus{Active: true}}); got != "compaction on" {
+		t.Fatalf("compactionText active = %q", got)
+	}
+	if got := compactionText(plugin.SessionCache{Compaction: agent.CompactionStatus{Active: true, Fallbacks: 1, LastError: "err"}}); got != "compaction fallback (1x)" {
+		t.Fatalf("compactionText fallback = %q", got)
 	}
 }
 

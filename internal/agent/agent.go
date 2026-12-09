@@ -431,6 +431,7 @@ type Agent struct {
 	specs      []chat.Tool
 	sizeOf     int // of specs, as JSON
 	memory     *Memory
+	budgets    Budgets
 	extensions extensions
 }
 
@@ -462,12 +463,13 @@ type conversation struct {
 // and may use tools.
 func New(llm LLM, model, system string, tools ...Tool) *Agent {
 	a := &Agent{
-		llm:    llm,
-		model:  model,
-		system: chat.Message{Role: "system", Content: system},
-		tools:  map[string]Tool{},
-		list:   slices.Clone(tools),
-		memory: NewMemory(),
+		llm:     llm,
+		model:   model,
+		system:  chat.Message{Role: "system", Content: system},
+		tools:   map[string]Tool{},
+		list:    slices.Clone(tools),
+		memory:  NewMemory(),
+		budgets: defaultBudgets(),
 	}
 	for _, t := range tools {
 		a.tools[t.Name] = t
@@ -506,8 +508,22 @@ func (a *Agent) WithLLM(llm LLM, model string) *Agent {
 // and the system prompt are shared; concurrent conversations are unaffected.
 func (a *Agent) WithTools(tools ...Tool) *Agent {
 	copy := *New(a.llm, a.model, a.system.Content, tools...)
-	copy.memory, copy.extensions = a.memory, a.extensions
+	copy.memory, copy.budgets, copy.extensions = a.memory, a.budgets, a.extensions
 	return &copy
+}
+
+// WithContextWindow returns a copy whose history and tool-result budgets are
+// derived from tokens (the active model's context window in tokens). Values
+// <= 0 use the default budgets.
+func (a *Agent) WithContextWindow(tokens int) *Agent {
+	copy := *a
+	copy.budgets = BudgetsForContext(tokens)
+	return &copy
+}
+
+// Budgets returns the history and tool-result budgets active for this agent.
+func (a *Agent) Budgets() Budgets {
+	return a.budgets.normalize()
 }
 
 // Tools returns the tools the agent was built with, in their order.
@@ -541,6 +557,8 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 	ctx = context.WithValue(ctx, observerKey{}, observe)
 	spent := &atomic.Int64{}
 	ctx = context.WithValue(ctx, spentKey{}, spent)
+	budgets := a.budgets.normalize()
+	ctx = context.WithValue(ctx, budgetKey{}, budgets.ToolBudget)
 	// What the user told meanwhile without asking comes before what it asks.
 	history := append(a.memory.history(contextID), a.memory.noted(contextID)...)
 	asked := len(history) // where this answer starts
@@ -550,9 +568,19 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 	}
 	history = append(history, copyMessages(input)...)
 	ctx = context.WithValue(ctx, talkKey{}, copyMessages(history))
-	processing := Processing{a.llm, a.model, Conversation{ID: contextID}}
+	processing := Processing{Model: a.llm, ModelName: a.model, Conversation: Conversation{ID: contextID}, Budgets: budgets}
 	var contributions, events []chat.Message
+	var diagMu sync.Mutex
 	var diagnostics []Diagnostic
+	recordDiagnostic := func(d Diagnostic) {
+		diagMu.Lock()
+		diagnostics = append(diagnostics, d)
+		diagMu.Unlock()
+		if observe.Diagnostic != nil {
+			observe.Diagnostic(d)
+		}
+	}
+	ctx = context.WithValue(ctx, diagnosticKey{}, recordDiagnostic)
 	emit := func(m chat.Message) error {
 		events = append(events, copyMessages([]chat.Message{m})[0])
 		if p := a.extensions.provider; p != nil && p.Observe != nil {
@@ -566,16 +594,14 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 		for _, h := range a.extensions.hooks {
 			if h.After != nil {
 				if err := h.After(ctx, AnswerOutcome{processing, copyMessages(events), reply, answerErr}); err != nil {
-					d := Diagnostic{h.Name, "after", err}
-					diagnostics = append(diagnostics, d)
-					if observe.Diagnostic != nil {
-						observe.Diagnostic(d)
-					}
+					recordDiagnostic(Diagnostic{h.Name, "after", err})
 				}
 			}
 		}
 		snapshot, _ := a.Inspection(contextID)
-		snapshot.Diagnostics = diagnostics
+		diagMu.Lock()
+		snapshot.Diagnostics = slices.Clone(diagnostics)
+		diagMu.Unlock()
 		snapshot.Err = answerErr
 		a.inspect(contextID, snapshot)
 	}()
@@ -584,7 +610,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 	// LLM goes on from there instead of starting over. Why it failed is not
 	// part of it: a peer must not learn the cause from a later answer.
 	abandon := func(err error) (string, error) {
-		a.memory.remember(contextID, Abandon(history))
+		a.memory.rememberWith(contextID, Abandon(history), budgets)
 		return "", err
 	}
 	for _, m := range history[asked:] {
@@ -635,7 +661,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 			return abandon(err)
 		}
 		msgs := sent(ctx, append([]chat.Message{a.system}, history...))
-		if note := notes(round, limit, int(spent.Load())); note != "" && msgs[len(msgs)-1].Role == "tool" {
+		if note := notes(round, limit, int(spent.Load()), budgets.ToolBudget); note != "" && msgs[len(msgs)-1].Role == "tool" {
 			msgs = append(msgs, chat.Message{Role: "user", Content: note})
 		}
 		if p := a.extensions.provider; p != nil {
@@ -708,7 +734,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 			} else if delivered {
 				continue
 			}
-			a.memory.remember(contextID, history)
+			a.memory.rememberWith(contextID, history, budgets)
 			return "", nil
 		}
 		// The tools run with the arguments as the model wrote them, so that
@@ -737,7 +763,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 			} else if delivered {
 				continue
 			}
-			a.memory.remember(contextID, history)
+			a.memory.rememberWith(contextID, history, budgets)
 			return msg.Content, nil
 		}
 		before := history[asked : len(history)-1]
@@ -793,7 +819,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 		// A tool that ended the answer ends it here, unless something came
 		// meanwhile for the LLM to take.
 		if answer.ended.Swap(false) && !delivered && len(steered) == 0 {
-			a.memory.remember(contextID, history)
+			a.memory.rememberWith(contextID, history, budgets)
 			return "", nil
 		}
 	}
@@ -813,7 +839,7 @@ const maxNotes = 32
 func (a *Agent) Note(ctx context.Context, contextID, text string) error {
 	note := chat.Message{Role: "user", Content: text, Source: chat.MessageSourceFrom(ctx), PresentationID: presentation.Current(ctx)}
 	a.memory.note(contextID, note)
-	told := AnswerOutcome{Processing{a.llm, a.model, Conversation{ID: contextID}}, []chat.Message{note}, "", nil}
+	told := AnswerOutcome{Processing{Model: a.llm, ModelName: a.model, Conversation: Conversation{ID: contextID}, Budgets: a.budgets.normalize()}, []chat.Message{note}, "", nil}
 	var failed error
 	for _, h := range a.extensions.hooks {
 		if h.After != nil {
@@ -889,9 +915,9 @@ func Abandon(msgs []chat.Message) []chat.Message {
 // is only sent, not remembered: the next call tells the next numbers. The
 // results stay as they are remembered, and with them what the provider
 // cached of the conversation.
-func notes(round, limit, spent int) string {
+func notes(round, limit, spent, toolBudget int) string {
 	var notes []string
-	if spent > Budget {
+	if spent > toolBudget {
 		notes = append(notes, gathered(spent))
 	}
 	// Once: an agent that knows what to do and does it, as one that builds
@@ -1137,10 +1163,14 @@ func (m *Memory) history(contextID string) []chat.Message {
 }
 
 func (m *Memory) remember(contextID string, msgs []chat.Message) {
+	m.rememberWith(contextID, msgs, defaultBudgets())
+}
+
+func (m *Memory) rememberWith(contextID string, msgs []chat.Message, b Budgets) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.clock++
-	msgs = slices.Clone(trim(msgs))
+	msgs = slices.Clone(trimWith(msgs, b))
 	now := time.Now() // the end of the answer of the messages that have no time yet
 	for i := range msgs {
 		msgs[i].At = cmp.Or(msgs[i].At, now)
@@ -1173,9 +1203,14 @@ func (m *Memory) remember(contextID string, msgs []chat.Message) {
 // the conversation from the first message that has it on: the cache of that
 // part is lost, but every later call sends less.
 func trim(msgs []chat.Message) []chat.Message {
+	return trimWith(msgs, defaultBudgets())
+}
+
+func trimWith(msgs []chat.Message, b Budgets) []chat.Message {
+	b = b.normalize()
 	size := sizes(msgs)
 	start := cut(msgs, size, len(msgs), size[0])
-	if len(msgs) <= maxHistory && size[0] <= maxHistoryBytes {
+	if len(msgs) <= b.MaxHistory && size[0] <= b.MaxHistoryBytes {
 		first, thought := -1, 0
 		for i, m := range msgs[start:] {
 			if m.Reasoning != "" && first < 0 {
@@ -1190,8 +1225,8 @@ func trim(msgs []chat.Message) []chat.Message {
 	}
 	bare := thoughtless(msgs)
 	less := sizes(bare)
-	at := cut(bare, less, keptHistory, keptHistoryBytes)
-	if less[at] > size[0]/2 && len(msgs)-at > len(msgs)/2 && size[0] <= hugeHistoryBytes {
+	at := cut(bare, less, b.KeptHistory, b.KeptHistoryBytes)
+	if less[at] > size[0]/2 && len(msgs)-at > len(msgs)/2 && size[0] <= b.HugeHistoryBytes {
 		return msgs[start:]
 	}
 	return bare[at:]

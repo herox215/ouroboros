@@ -350,6 +350,10 @@ func more(rest int) string {
 // took is a duration as the log writes it.
 func took(d time.Duration) string { return d.Round(time.Millisecond).String() }
 
+// ConfigSecrets returns sensitive strings of cfg that must not be logged or
+// sent unredacted into compaction summaries.
+func ConfigSecrets(cfg config.Config) []string { return secrets(cfg) }
+
 // secrets are the texts of cfg that never go into the log: the key of the API
 // of a configuration from before there were accesses.
 func secrets(cfg config.Config) []string {

@@ -11,6 +11,7 @@ import (
 	"ouroboros/internal/home"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/memory"
+	"ouroboros/internal/modelsdev"
 	"ouroboros/internal/presentation"
 	"ouroboros/plugin"
 )
@@ -44,6 +45,17 @@ func Plugin(dir home.Dir) plugin.Plugin {
 		})
 		// The accesses of the node, with the providers the plugins contributed.
 		book := llm.Book{Store: dir.Credentials(), Providers: func() []llm.Provider { return plugin.All[plugin.Provider](ctx) }}
+		models := modelsdev.Open(dir.Catalog(), dir.Log)
+		compactor := agent.NewCompactor(agent.CompactorOptions{
+			Secrets: func() []string {
+				var out []string
+				if cfg, err := dir.Config(); err == nil {
+					out = append(out, assistant.ConfigSecrets(cfg)...)
+				}
+				return append(out, book.Secrets()...)
+			},
+		})
+		plugin.Add(ctx, compactor.Provider())
 		builder := assistant.Builder{
 			LLM:              book.Model,
 			Accesses:         book,
@@ -51,8 +63,18 @@ func Plugin(dir home.Dir) plugin.Plugin {
 			AnswerHooks: func() []agent.AnswerHook {
 				return append([]agent.AnswerHook{archived}, plugin.All[plugin.AnswerHook](ctx)...)
 			},
-			Tools:     func() []agent.Tool { return plugin.All[plugin.Tool](ctx) },
-			Workspace: dir.WorkingDir(),
+			Tools: func() []agent.Tool { return plugin.All[plugin.Tool](ctx) },
+			ContextWindow: func(access, model string) int {
+				provider := book.Catalog(access)
+				if provider == "" {
+					return 0
+				}
+				n, _ := models.ContextWindow(provider, model)
+				return n
+			},
+			CompactionStatus: compactor.Status,
+			ForgetCompaction: compactor.Forget,
+			Workspace:        dir.WorkingDir(),
 		}.WithConfig(dir.Config, dir.Proposals()).WithMemories(memories.Store).WithAgents(dir.Agents()).WithAllowing(dir.Allow)
 		bot = assistant.New(dir.Config, builder, dir.Log).WithDebug(dir.Debug).WithYolo(dir.Yolo)
 		plugin.Add(ctx, plugin.ToolView{Tool: assistant.ToolDelegate, Show: assistant.Delegating, Detail: assistant.HowItEnded})

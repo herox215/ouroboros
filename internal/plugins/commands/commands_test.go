@@ -508,3 +508,58 @@ func TestChangeModelScopesAndErrors(t *testing.T) {
 		t.Fatal("corrupt CurrentLLMs: want an error")
 	}
 }
+
+func TestContextTextUtilizationAndCompaction(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		usage session.ContextUsage
+		wants []string
+	}{
+		{
+			name: "tokens_and_compacted",
+			usage: session.ContextUsage{
+				ID: "s1", Model: "gpt", Bytes: 40_000,
+				Cache: assistant.Cache{
+					Tokens: 50_000, Cached: 25_000, ContextWindow: 200_000,
+					Compaction: agent.CompactionStatus{Active: true, Compactions: 2, SummaryBytes: 2048},
+				},
+			},
+			wants: []string{"25% of 200.0k", "compacted 2x (summary 2.0 KiB)"},
+		},
+		{
+			name: "bytes_fallback_and_active",
+			usage: session.ContextUsage{
+				ID: "s2", Model: "gpt", Bytes: 16_000,
+				Cache: assistant.Cache{
+					ContextWindow: 32_000,
+					Compaction:    agent.CompactionStatus{Active: true},
+				},
+			},
+			wants: []string{"12% of 32.0k", "compaction active"},
+		},
+		{
+			name: "window_only_and_fallback_error",
+			usage: session.ContextUsage{
+				ID: "s3", Model: "gpt",
+				Cache: assistant.Cache{
+					ContextWindow: 128_000,
+					Compaction:    agent.CompactionStatus{Active: true, Fallbacks: 1, LastError: "timeout"},
+				},
+			},
+			wants: []string{"window 128.0k", "compaction fallback (1x, last error: timeout)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := held{usage: map[string]session.ContextUsage{tc.usage.ID: tc.usage}}
+			got, err := contextText(context.Background(), src, tc.usage.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.wants {
+				if !strings.Contains(got, w) {
+					t.Errorf("got %q, want substring %q", got, w)
+				}
+			}
+		})
+	}
+}

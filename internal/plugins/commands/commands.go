@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ouroboros/internal/agent"
 	"ouroboros/internal/session"
 	"ouroboros/plugin"
 )
@@ -244,10 +245,37 @@ func contextText(ctx context.Context, source usageSource, current, query string)
 	if u.Bytes > 0 {
 		line += fmt.Sprintf(" · context %.1f KiB", float64(u.Bytes)/1024)
 	}
+	if u.Cache.ContextWindow > 0 {
+		used := u.Cache.Tokens
+		if used == 0 {
+			used = u.Bytes / 4
+		}
+		if used > 0 {
+			line += fmt.Sprintf(" (%d%% of %s)", used*100/u.Cache.ContextWindow, kilo(u.Cache.ContextWindow))
+		} else {
+			line += fmt.Sprintf(" · window %s", kilo(u.Cache.ContextWindow))
+		}
+	}
+	if comp := compactionStatusText(u.Cache.Compaction); comp != "" {
+		line += " · " + comp
+	}
 	if u.Running {
 		line += " · an answer is on its way"
 	}
 	return "Context\n  " + line, nil
+}
+
+func compactionStatusText(st agent.CompactionStatus) string {
+	switch {
+	case !st.Active && st.Compactions == 0 && st.Fallbacks == 0:
+		return ""
+	case st.LastError != "":
+		return fmt.Sprintf("compaction fallback (%dx, last error: %s)", st.Fallbacks, st.LastError)
+	case st.Compactions > 0:
+		return fmt.Sprintf("compacted %dx (summary %.1f KiB)", st.Compactions, float64(st.SummaryBytes)/1024)
+	default:
+		return "compaction active"
+	}
 }
 
 // sessionNamed returns the ID of the session that query names: its ID, the
