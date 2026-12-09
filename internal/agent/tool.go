@@ -86,6 +86,9 @@ type Tool struct {
 	// with other concurrent tools requested in the same round. Defaults to
 	// false, which runs the tool strictly sequentially.
 	Concurrent bool
+	// Ready, when non-nil, reports whether this tool is currently usable and
+	// should be included in the model's tool schema.
+	Ready func() bool
 }
 
 // RunFunc is what runs a tool.

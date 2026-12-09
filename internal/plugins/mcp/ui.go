@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"ouroboros/internal/config"
@@ -63,7 +64,9 @@ func (m *manager) status(servers map[string]config.Server) string {
 			}
 		}
 	}
-	b.WriteString("\nEsc leaves. \"sign in\" opens the page of the server's authorization server.")
+	if fi, err := os.Stdout.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+		b.WriteString("\nEsc leaves. \"sign in\" opens the page of the server's authorization server.")
+	}
 	return b.String()
 }
 

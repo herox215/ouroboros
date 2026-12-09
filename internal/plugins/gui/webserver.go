@@ -30,6 +30,9 @@ import (
 const (
 	sessionCookie = "ouro_web"
 	clientCookie  = "ouro_web_client"
+	// maxSendTextBytes bounds a single chat message text sent via /api/send
+	// so accidental multi-megabyte pastes do not overwhelm local LLM contexts.
+	maxSendTextBytes = 256 << 10
 	// clientHeader is how the page names its tab on the requests of the app.
 	clientHeader = "X-Ouro-Client"
 	// clientParam is the same name in the query of the stream: an EventSource
@@ -801,6 +804,10 @@ func (w *webFront) send(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "the message cannot be read: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	if len(body.Text) > maxSendTextBytes {
+		http.Error(rw, fmt.Sprintf("the message exceeds the %d KiB limit", maxSendTextBytes>>10), http.StatusBadRequest)
+		return
+	}
 	if err := client.window.Send(body.Text); err != nil {
 		fail(rw, err)
 		return
@@ -927,7 +934,7 @@ func fail(rw http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		status = http.StatusServiceUnavailable
-	case errors.Is(err, store.ErrBoardNotFound), errors.Is(err, store.ErrItemNotFound):
+	case errors.Is(err, store.ErrBoardNotFound), errors.Is(err, store.ErrItemNotFound), errors.Is(err, errSessionNotFound):
 		status = http.StatusNotFound
 	}
 	rw.WriteHeader(status)

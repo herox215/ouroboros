@@ -15,9 +15,8 @@ const (
 )
 
 // titleEffort is how much the model thinks before it names a conversation:
-// a few words take little, and a model left to itself may think for long,
-// while the answer waits for the title.
-const titleEffort = "low"
+// a short title needs no extended reasoning, keeping naming latency minimal.
+const titleEffort = "none"
 
 // titleAsk follows the conversation the LLM is to name: a small model
 // answers what it read last, unless that is the task again.

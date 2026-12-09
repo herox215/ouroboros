@@ -83,7 +83,14 @@ func Plugin(dir home.Dir, wt *worktree.Manager) plugin.Plugin {
 		plugin.Add(ctx, svc)
 		plugin.Add(ctx, plugin.Serving{Start: eng.start, Stop: eng.stop})
 		ctx.OnStop(eng.stop)
+		hasBoards := func() bool {
+			boards, err := svc.ListBoards()
+			return err == nil && len(boards) > 0
+		}
 		for _, t := range eng.threadTools() {
+			if t.Name != ToolBoardList {
+				t.Ready = hasBoards
+			}
 			plugin.Add(ctx, t)
 		}
 		plugin.Add(ctx, eng.screen())

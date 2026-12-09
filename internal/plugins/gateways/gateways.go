@@ -110,6 +110,7 @@ func Plugin() plugin.Plugin {
 			})
 		audio.Schema = `{"type":"object","properties":{"gateway":{"type":"string","description":"Exact provider name; omit only when exactly one provider supports sending audio."},"path":{"type":"string","minLength":1,"description":"Local audio path. Backend file permissions apply."},"destination":{"type":"string","description":"Optional destination interpreted by the backend; omit only when its target is unambiguous."}},"required":["path"],"additionalProperties":false}`
 		audio.OwnerOnly = true
+		audio.Ready = func() bool { return hasReadyOutput(pctx, plugin.GatewaySendAudioTool) }
 		plugin.Add(pctx, audio)
 
 		avatar := plugin.NewTool(plugin.GatewaySetAvatarTool, "Change a gateway account's public profile picture only when the owner requests it. This image may become publicly visible. Use gateway_list for provider restrictions. Omit gateway only when exactly one provider supports avatars. Supply a local path or an image attachment; without either, attachment 1 is used.",
@@ -129,6 +130,7 @@ func Plugin() plugin.Plugin {
 			})
 		avatar.Schema = `{"type":"object","properties":{"gateway":{"type":"string","description":"Exact provider name; omit only when exactly one provider supports avatars."},"path":{"type":"string","minLength":1,"description":"Local image path; exclusive with attachment. Changes a public profile picture."},"attachment":{"type":"integer","minimum":1,"default":1,"description":"1-based image index in the most recent user message with images, default 1 when path is omitted; live conversation only, not after restart; exclusive with path."}},"additionalProperties":false,"not":{"required":["path","attachment"]}}`
 		avatar.OwnerOnly = true
+		avatar.Ready = func() bool { return hasReadyOutput(pctx, plugin.GatewaySetAvatarTool) }
 		plugin.Add(pctx, avatar)
 
 		vote := plugin.NewTool(plugin.GatewayVotePollTool, "Vote in a gateway poll using opaque poll and option IDs. An empty option_ids array withdraws the vote. Use gateway_list for provider capabilities and destination rules. Omit gateway only when exactly one provider supports voting.", nil,
@@ -171,9 +173,36 @@ func Plugin() plugin.Plugin {
 			return runVote(ctx, raw)
 		}
 		vote.OwnerOnly = true
+		vote.Ready = func() bool { return hasReadyOutput(pctx, plugin.GatewayVotePollTool) }
 		plugin.Add(pctx, vote)
 		return nil
 	})
+}
+
+func supportsOutput(p plugin.GatewayOutput, tool string) bool {
+	switch tool {
+	case plugin.GatewaySetAvatarTool:
+		return p.SetAvatar != nil
+	case plugin.GatewayVotePollTool:
+		return p.VotePoll != nil
+	case plugin.GatewaySendAudioTool:
+		return p.SendAudio != nil
+	}
+	return p.SendImage != nil
+}
+
+func hasReadyOutput(pctx *plugin.Context, tool string) bool {
+	providers, err := outputs(pctx)
+	if err != nil {
+		return false
+	}
+	bg := context.Background()
+	for _, p := range providers {
+		if supportsOutput(p, tool) && available(bg, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateInput(path string, attachment int, defaultAttachment bool) error {

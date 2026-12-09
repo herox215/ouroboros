@@ -859,9 +859,10 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 			// clearHanded.
 			answer.clearHanded()
 		}
-		// A tool that ended the answer ends it here, unless something came
-		// meanwhile for the LLM to take.
-		if answer.ended.Swap(false) && !delivered && len(steered) == 0 {
+		// A tool that ended the answer ends it here, unless another tool in
+		// the same round ran non-handoff work or something came meanwhile for
+		// the LLM to take.
+		if answer.ended.Swap(false) && !(answer.handed() && answer.mixed.Load()) && !delivered && len(steered) == 0 {
 			a.memory.rememberWith(contextID, history, budgets)
 			return "", nil
 		}

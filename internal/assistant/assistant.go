@@ -391,6 +391,7 @@ func (b Builder) ownerTools(cfg config.Config, thread bool) ([]agent.Tool, error
 	if !thread {
 		allowed = slices.DeleteFunc(allowed, func(t agent.Tool) bool { return t.ThreadOnly })
 	}
+	allowed = slices.DeleteFunc(allowed, func(t agent.Tool) bool { return t.Ready != nil && !t.Ready() })
 	return allowed, nil
 }
 
