@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
 	"ouroboros/internal/openai"
@@ -15,7 +14,7 @@ import (
 	"ouroboros/internal/workdir"
 )
 
-func TestExtensionsSharedOwnerPeerFlow(t *testing.T) {
+func TestExtensionsOwnerFlow(t *testing.T) {
 	cfg := config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "m", Name: "node", ContextProvider: "p"}
 	var conversations []agent.Conversation
 	var logs []string
@@ -60,35 +59,19 @@ func TestExtensionsSharedOwnerPeerFlow(t *testing.T) {
 	if !strings.Contains(strings.Join(logs, "\n"), "plugin post after failed") {
 		t.Fatal("owner diagnostic not logged", logs)
 	}
-	logs = nil
-	peers := b.Peers(func() (config.Config, error) { return cfg, nil }, log)
-	reply, err = peers.Respond(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), "id", "peer")
-	if err != nil || !strings.Contains(reply, "turns=2 last=peer") {
-		t.Fatal(reply, err)
-	}
-	if len(conversations) != 2 || conversations[0].Peer || !conversations[1].Peer || conversations[1].Origin.PublicKey != "peer" {
+	if len(conversations) != 1 || conversations[0].ID != "id" {
 		t.Fatal(conversations)
 	}
-	if len(logs) == 0 || !strings.Contains(strings.Join(logs, "\n"), "plugin post after failed") {
-		t.Fatal(logs)
-	}
-	// Changing selection must rebuild both agents, and invalid selections cannot
-	// silently keep peers using their previous provider.
+	// Changing selection must rebuild the agent, and invalid selections fail.
 	cfg.ContextProvider = "missing"
 	if _, err = owner.Ask(context.Background(), "id", "next", nil); !errors.Is(err, agent.ErrContextProvider) {
-		t.Fatal(err)
-	}
-	if _, err = peers.Respond(context.Background(), "id", "next"); !errors.Is(err, agent.ErrContextProvider) {
 		t.Fatal(err)
 	}
 	cfg.ContextProvider = ""
 	if _, err = owner.Ask(context.Background(), "id", "next", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = peers.Respond(context.Background(), "id", "next"); err != nil {
-		t.Fatal(err)
-	}
-	if len(conversations) != 2 {
+	if len(conversations) != 1 {
 		t.Fatal("inactive provider invoked")
 	}
 }

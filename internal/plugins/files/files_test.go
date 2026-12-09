@@ -14,7 +14,6 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/guard"
 )
 
@@ -42,7 +41,7 @@ func newWorld(t *testing.T) *world {
 	w.node = filepath.Join(w.home, ".config", "ouroboros")
 	t.Setenv("HOME", w.home)
 	w.file("~/.config/ouroboros/config.json", "{}")
-	w.file("~/.config/ouroboros/contacts.json", "{}")
+	w.file("~/.config/ouroboros/state.json", "{}")
 	w.file("~/.ssh/id_ed25519", "key")
 	w.guard = &guard.Guard{
 		Home:      w.node,
@@ -84,15 +83,14 @@ func (w *world) mode(path string, mode os.FileMode) {
 	w.t.Cleanup(func() { os.Chmod(w.path(path), 0o755) })
 }
 
-// who runs a tool: the owner or a peer, with the settings of the tool.
+// who runs a tool with the settings of the tool.
 type who struct {
 	settings string
-	peer     bool
 }
 
 var owner = who{settings: `{}`}
 
-func peer(settings string) who { return who{settings, true} }
+func withSettings(settings string) who { return who{settings} }
 
 // run runs the tool called name for by with the arguments args.
 func (w *world) run(by who, name string, args any) (string, error) {
@@ -110,11 +108,7 @@ func (w *world) run(by who, name string, args any) (string, error) {
 			b, _ := json.Marshal(args)
 			raw = string(b)
 		}
-		ctx := context.Background()
-		if by.peer {
-			ctx = a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-		}
-		return tool.Run(ctx, json.RawMessage(raw))
+		return tool.Run(context.Background(), json.RawMessage(raw))
 	}
 	w.t.Fatalf("no tool %s", name)
 	return "", nil
@@ -437,7 +431,7 @@ func TestPageIsNotWrittenBack(t *testing.T) {
 func TestWriteAndEditAreRefused(t *testing.T) {
 	w := newWorld(t)
 	w.file("~/src/go.mod", "module ouroboros\n\ngo 1.27\n")
-	w.file("~/src/internal/a2a/a2a.go", "package a2a\n")
+	w.file("~/src/internal/session/session.go", "package session\n")
 	w.file("~/src/internal/plugins/mine/mine.go", "package mine\n")
 	w.file("~/share/inbox/keep/x", "kept")
 	w.file("~/share/inbox/x", "old")
@@ -449,11 +443,10 @@ func TestWriteAndEditAreRefused(t *testing.T) {
 	}{
 		{owner, "~/.ssh/id_ed25519", `~/.ssh is in "protected"`},
 		{owner, "~/.config/ouroboros/config.json", "the secrets of this node"},
-		{owner, "~/.config/ouroboros/contacts.json", "the directory of this node"},
+		{owner, "~/.config/ouroboros/state.json", "the directory of this node"},
 		{who{settings: `{"deny": ["~/share"]}`}, "~/share/inbox/x", `~/share is in "deny" of the tool`},
-		{peer(`{}`), "~/share/inbox/x", `no "allow" for peers`},
-		{peer(`{"allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}`), "~/share/inbox/keep/x", `~/share/inbox/keep is in "deny"`},
-		{peer(`{"allow": ["~/share/inbox"]}`), "~/share/x", `it is not in "allow"`},
+		{withSettings(`{"allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}`), "~/share/inbox/keep/x", `~/share/inbox/keep is in "deny"`},
+		{withSettings(`{"allow": ["~/share/inbox"]}`), "~/share/x", `it is not in "allow"`},
 	} {
 		before := w.content(tt.path)
 		got, err := w.run(tt.by, Write, writeArgs{Path: tt.path, Content: "module mine\n"})
@@ -465,16 +458,16 @@ func TestWriteAndEditAreRefused(t *testing.T) {
 		}
 	}
 
-	// What is allowed is done, for a peer too.
-	in := peer(`{"allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}`)
+	// What is allowed is done.
+	in := withSettings(`{"allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}`)
 	if got, err := w.run(in, Write, writeArgs{Path: "~/share/inbox/x", Content: "new"}); err != nil || w.content("~/share/inbox/x") != "new" {
-		t.Errorf("a peer writes where it may: %q, %v", got, err)
+		t.Errorf("writes where it may: %q, %v", got, err)
 	}
 	if got, err := w.run(in, Edit, editArgs{Path: "~/share/inbox/x", Old: "new", New: "newer"}); err != nil || w.content("~/share/inbox/x") != "newer" {
-		t.Errorf("a peer edits where it may: %q, %v", got, err)
+		t.Errorf("edits where it may: %q, %v", got, err)
 	}
 	// The source of ouro is written, its core and its go.mod too.
-	for _, path := range []string{"~/src/internal/plugins/mine/mine.go", "~/src/internal/a2a/a2a.go"} {
+	for _, path := range []string{"~/src/internal/plugins/mine/mine.go", "~/src/internal/session/session.go"} {
 		if _, err := w.run(owner, Write, writeArgs{Path: path, Content: "package mine // changed\n"}); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
@@ -593,20 +586,20 @@ func TestList(t *testing.T) {
 	}
 	// Neither are the secrets of the node; the rest of its state is.
 	got, err = w.run(owner, List, listArgs{Path: "~/.config/ouroboros"})
-	if err != nil || got != "contacts.json (2 bytes)" {
+	if err != nil || got != "state.json (2 bytes)" {
 		t.Errorf("the directory of the node: %q, %v", got, err)
 	}
 	if got, err := w.run(owner, List, listArgs{Path: "~/none"}); err != nil || got != "(nothing to list)" {
 		t.Errorf("an empty directory: %q, %v", got, err)
 	}
-	// A peer sees what it may read.
-	got, err = w.run(peer(`{"allow": ["~/share", "~/notes.md"]}`), List, listArgs{Path: "~"})
+	// Restricting allow/deny limits what is listed.
+	got, err = w.run(withSettings(`{"allow": ["~/share", "~/notes.md"]}`), List, listArgs{Path: "~"})
 	refused(t, got, err, `it is not in "allow" of the tool list`)
-	if got, err := w.run(peer(`{"allow": ["~"], "deny": ["~/share", "~/none", "~/.config"]}`), List, listArgs{Path: "~"}); err != nil || got != "broken\nempty.txt (0 bytes)\nlink\nnotes.md (5 bytes)" {
-		t.Errorf("for a peer: %q, %v", got, err)
+	if got, err := w.run(withSettings(`{"allow": ["~"], "deny": ["~/share", "~/none", "~/.config"]}`), List, listArgs{Path: "~"}); err != nil || got != "broken\nempty.txt (0 bytes)\nlink\nnotes.md (5 bytes)" {
+		t.Errorf("restricted: %q, %v", got, err)
 	}
-	if got, err := w.run(peer(`{"allow": ["~/share"]}`), List, listArgs{Path: "~/share"}); err != nil || got != "x (1 bytes)" {
-		t.Errorf("for a peer: %q, %v", got, err)
+	if got, err := w.run(withSettings(`{"allow": ["~/share"]}`), List, listArgs{Path: "~/share"}); err != nil || got != "x (1 bytes)" {
+		t.Errorf("restricted share: %q, %v", got, err)
 	}
 
 	got, err = w.run(owner, List, listArgs{Path: "~/.ssh"})
@@ -730,9 +723,9 @@ func TestDeleteRecursiveKeepsWhatItMayNot(t *testing.T) {
 	got, err = w.run(who{settings: `{"deny": ["~/tree/b/keep"]}`}, Delete, deleteArgs{Path: "~/tree", Recursive: true})
 	refused(t, got, err, `~/tree/b/keep is in "deny"`)
 	intact("across a denied path")
-	got, err = w.run(peer(`{"allow": ["~/tree/a"]}`), Delete, deleteArgs{Path: "~/tree", Recursive: true})
+	got, err = w.run(withSettings(`{"allow": ["~/tree/a"]}`), Delete, deleteArgs{Path: "~/tree", Recursive: true})
 	refused(t, got, err, `it is not in "allow"`)
-	intact("a peer outside of what it may")
+	intact("outside of allow")
 
 	// A directory that cannot be looked into keeps the rest.
 	w.mode("~/tree/b/keep", 0)
@@ -744,12 +737,12 @@ func TestDeleteRecursiveKeepsWhatItMayNot(t *testing.T) {
 	// The node is below what is deleted.
 	got, err = w.run(owner, Delete, deleteArgs{Path: "~/.config", Recursive: true})
 	refused(t, got, err, "the directory of this node")
-	if w.content("~/.config/ouroboros/contacts.json") != "{}" {
+	if w.content("~/.config/ouroboros/state.json") != "{}" {
 		t.Fatal("the state of the node was deleted")
 	}
-	// A peer deletes within what it may.
-	if got, err := w.run(peer(`{"allow": ["~/tree/a"]}`), Delete, deleteArgs{Path: "~/tree/a", Recursive: true}); err != nil || got != "deleted ~/tree/a" || w.content("~/tree/a/x") != "<none>" {
-		t.Errorf("a peer where it may: %q, %v", got, err)
+	// Deleting within allow succeeds.
+	if got, err := w.run(withSettings(`{"allow": ["~/tree/a"]}`), Delete, deleteArgs{Path: "~/tree/a", Recursive: true}); err != nil || got != "deleted ~/tree/a" || w.content("~/tree/a/x") != "<none>" {
+		t.Errorf("within allow: %q, %v", got, err)
 	}
 }
 
@@ -769,10 +762,6 @@ func TestSettings(t *testing.T) {
 		}
 		if _, err := tool.Configure(json.RawMessage(`{"allow": [], "deny": []}`)); err != nil {
 			t.Errorf("%s: %v", tool.Name, err)
-		}
-		// Listed by its name alone the tool goes everywhere for the owner and nowhere for a peer.
-		if _, err := tool.Run(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), argsOf(tool.Name)); err == nil || !strings.Contains(err.Error(), `has no "allow" for peers`) {
-			t.Errorf("%s for a peer: %v", tool.Name, err)
 		}
 	}
 	// "allow": null is a missing one.
@@ -912,15 +901,15 @@ func TestSearch(t *testing.T) {
 }
 
 // What the tool may not read is not searched: the configuration, protected
-// paths and what is denied; a peer searches only where it is allowed to.
+// paths and what is denied; allow restricts where it searches.
 func TestSearchKeepsToTheRules(t *testing.T) {
 	w := newWorld(t)
-	w.file("~/.config/ouroboros/contacts.json", `{"key": 1}`)
+	w.file("~/.config/ouroboros/state.json", `{"key": 1}`)
 	w.file("~/.config/ouroboros/config.json", `{"key": 2}`)
 	w.file("~/share/a.txt", "key\n")
 	w.file("~/share/private/b.txt", "key\n")
 	if got, err := w.run(owner, "search", map[string]any{"path": "~/.config/ouroboros", "pattern": "key"}); err != nil ||
-		got != `~/.config/ouroboros/contacts.json:1: {"key": 1}` {
+		got != `~/.config/ouroboros/state.json:1: {"key": 1}` {
 		t.Errorf("the node: %q, %v", got, err)
 	}
 	got, err := w.run(owner, "search", map[string]any{"path": "~/.config/ouroboros/config.json", "pattern": "key"})
@@ -934,11 +923,11 @@ func TestSearchKeepsToTheRules(t *testing.T) {
 	if got, err := w.run(denied, "search", map[string]any{"path": "~/share", "pattern": "key"}); err != nil || got != "~/share/a.txt:1: key" {
 		t.Errorf("denied: %q, %v", got, err)
 	}
-	got, err = w.run(peer(`{}`), "search", map[string]any{"path": "~/share", "pattern": "key"})
+	got, err = w.run(withSettings(`{"allow": []}`), "search", map[string]any{"path": "~/share", "pattern": "key"})
 	refused(t, got, err, "")
-	if got, err := w.run(peer(`{"allow": ["~/share"]}`), "search", map[string]any{"path": "~/share", "pattern": "key"}); err != nil ||
+	if got, err := w.run(withSettings(`{"allow": ["~/share"]}`), "search", map[string]any{"path": "~/share", "pattern": "key"}); err != nil ||
 		got != "~/share/a.txt:1: key\n~/share/private/b.txt:1: key" {
-		t.Errorf("a peer: %q, %v", got, err)
+		t.Errorf("allowed: %q, %v", got, err)
 	}
 }
 

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/agents"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/config"
+	"ouroboros/internal/presentation"
 )
 
 // ToolDelegate is the tool with which the owner's agent hands tasks to
@@ -33,13 +33,11 @@ const (
 // many one call of delegate takes at most.
 const MaxDelegates = 4
 
-// A helper is an agent of the owner, not a peer: it runs without an
-// a2a.Origin, so the rules for the owner's tools hold for it, its workspace
-// and its paths. What it gets of the owner's tools leaves out what is not
-// for it: asking the owner and changing the configuration (the tools for
-// the owner alone, delegate among them, so that a helper hands nothing on)
-// and the peers, whose budget of messages is that of one answer.
-var notForHelpers = []string{toolListPeers, toolAskPeer, toolFindPeer, toolAnswer, toolTellPeer, toolAskBack, ToolTaskStop, ToolTaskTell}
+// A helper is an agent of the owner: the rules for the owner's tools hold for
+// it, its workspace and its paths. What it gets of the owner's tools leaves
+// out what is not for it: asking the owner, changing the configuration, and
+// managing delegated tasks.
+var notForHelpers = []string{ToolTaskStop, ToolTaskTell}
 
 // helperPrompt is what a helper is: %q is the name of the agent it is, and
 // %s who gave it the task, see gaveBy. The rest of helperRules follows.
@@ -162,10 +160,7 @@ func taskTools() []agent.Tool {
 		Task int    `json:"task"`
 		Text string `json:"text"`
 	}
-	background := func(ctx context.Context, tool string) (Tasks, error) {
-		if err := ownerOnly(ctx, tool); err != nil {
-			return nil, err
-		}
+	background := func(ctx context.Context) (Tasks, error) {
 		tasks := TasksOf(ctx)
 		if tasks == nil {
 			return nil, errors.New("no task runs in the background in this conversation")
@@ -179,7 +174,7 @@ func taskTools() []agent.Tool {
 		Schema:    `{"type":"object","properties":{"task":{"type":"integer","description":"the number of the task, as delegate returned it"}},"required":["task"]}`,
 		OwnerOnly: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			tasks, err := background(ctx, ToolTaskStop)
+			tasks, err := background(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -200,7 +195,7 @@ func taskTools() []agent.Tool {
 			`"text":{"type":"string","description":"what to tell the helper, with the context it needs"}},"required":["task","text"]}`,
 		OwnerOnly: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			tasks, err := background(ctx, ToolTaskTell)
+			tasks, err := background(ctx)
 			if err != nil {
 				return "", err
 			}
@@ -268,9 +263,6 @@ func (b Builder) delegate(cfg config.Config, tools []agent.Tool) agent.Tool {
 	tool := delegateTool()
 	tools = forHelpers(tools)
 	tool.Run = func(ctx context.Context, raw json.RawMessage) (string, error) {
-		if err := ownerOnly(ctx, ToolDelegate); err != nil {
-			return "", err
-		}
 		var d delegation
 		if err := agent.Decode(ToolDelegate, raw, &d); err != nil {
 			return "", err
@@ -296,7 +288,7 @@ func (b Builder) delegate(cfg config.Config, tools []agent.Tool) agent.Tool {
 				return "", err
 			}
 			// Each helper has a conversation of its own, which it forgets.
-			id, text := agent.ContextID(ctx)+"/"+ToolDelegate+"/"+a2a.NewID(), t.Task
+			id, text := agent.ContextID(ctx)+"/"+ToolDelegate+"/"+presentation.NewID(), t.Task
 			tasks[i] = Task{Title: firstLine(strings.TrimSpace(text)), Run: func(ctx context.Context) (string, error) {
 				return inDirectory(ctx, helper).Respond(WithAgent(helping(ctx), as.ID), id, text)
 			}}

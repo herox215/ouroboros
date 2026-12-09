@@ -5,8 +5,7 @@
 
 A personal AI agent with one continuous conversation and many tasks running behind it.
 With a terminal UI, a native window, and tools for your files, shell, browser and apps.
-Runs on any OpenAI-compatible LLM API or your ChatGPT plan, and connects to other Ouro nodes
-over [A2A](https://a2a-protocol.org).
+Runs on any OpenAI-compatible LLM API, DeepSeek, OpenCode Go, Claude Code, or your ChatGPT plan.
 
 ## Features
 
@@ -15,11 +14,6 @@ over [A2A](https://a2a-protocol.org).
 Talk to your agent in one continuous thread. Ouro keeps separate topic conversations behind it
 and works on several at once — so you can discuss something new while another task is still
 running. Answers come back to the same thread, without you having to manage sessions.
-
-### Agents that talk to each other
-
-Discover other Ouro nodes on your local network or tailnet, and let your agent ask theirs —
-with both owners' approval.
 
 ### Tools that get things done
 
@@ -39,8 +33,7 @@ Connect local JSON, folder-per-lane Markdown, Gitea, GitHub, and GitLab boards i
 
 ### Your rules for access
 
-Configure tools separately for yourself and other nodes, with protected paths and per-peer
-permissions.
+Configure which tools your agent may use, with protected paths and per-tool path restrictions.
 
 ## Install
 
@@ -59,14 +52,13 @@ ouro                  # first run asks for the LLM access, the model and the nam
 ```sh
 ouro                     # terminal UI
 ouro start               # node in the background
-ouro list                # who is on the network
-ouro ask <ID|name> "hi"  # write to another node
+ouro status              # check if the node is running
 ouro gui                 # native window
 ```
 
 ## Docs
 
-The full manual — terminal UI, sessions, profiles, every tool, providers, peers, trust, the log —
+The full manual — terminal UI, sessions, profiles, every tool, providers, settings, the log —
 is [docs/manual.md](docs/manual.md). Multi-board workflows, forge accounts, and Git worktrees:
 [docs/boards.md](docs/boards.md). Docker and headless server deployment: [docs/docker.md](docs/docker.md).
 Desktop and Waybar: [integrations](integrations/README.md). Behind an API gateway: [GATEWAYS.md](GATEWAYS.md).

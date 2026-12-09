@@ -10,7 +10,6 @@ import (
 
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 	"ouroboros/internal/web"
 )
@@ -125,8 +124,8 @@ func (d Dir) Bootstrap(o BootstrapOptions) (bool, error) {
 		if c.Tools == nil {
 			c.Tools = config.DefaultTools()
 		}
-		if c.PrivateKey == "" {
-			c.PrivateKey = identity.Generate().Private()
+		if c.NodeID == "" {
+			c.NodeID = config.NewID()
 		}
 		changed = true
 		return nil

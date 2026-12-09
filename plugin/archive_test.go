@@ -18,7 +18,7 @@ import (
 
 func TestOwnerArchive(t *testing.T) {
 	dir := home.Dir(filepath.Join(t.TempDir(), "profile"))
-	o := plugin.OwnerOf(dir, nil)
+	o := plugin.OwnerOf(dir)
 	sessions, err := o.ArchiveSessions()
 	if err != nil || sessions == nil || len(sessions) != 0 {
 		t.Fatalf("empty: %v, %v", sessions, err)
@@ -92,7 +92,7 @@ func TestOwnerArchiveIOErrors(t *testing.T) {
 	if err := os.WriteFile(dir.History(), []byte("not a directory"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	o := plugin.OwnerOf(dir, nil)
+	o := plugin.OwnerOf(dir)
 	if _, err := o.ArchiveSessions(); err == nil {
 		t.Fatal("ignored list error")
 	}
@@ -113,7 +113,7 @@ func TestOwnerArchivePage(t *testing.T) {
 		}
 	}
 	id := history.Owner("long")
-	o := plugin.OwnerOf(dir, nil)
+	o := plugin.OwnerOf(dir)
 	for _, after := range []int{0, 40, 59, 60} {
 		want, err := a.Page(id, after)
 		if err != nil {
@@ -146,7 +146,7 @@ func TestOwnerArchiveRecordsOfAnEmptySession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacy, "empty.jsonl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	records, err := plugin.OwnerOf(dir, nil).ArchiveRecords("owner/empty")
+	records, err := plugin.OwnerOf(dir).ArchiveRecords("owner/empty")
 	if err != nil || records == nil || len(records) != 0 {
 		t.Fatalf("records %#v, %v", records, err)
 	}

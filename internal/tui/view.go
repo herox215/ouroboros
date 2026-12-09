@@ -265,7 +265,7 @@ func (m *Model) renderHistory(toBottom bool) {
 		if i == len(c.queued)-1 {
 			state += ", ↑ takes it back"
 		}
-		head := boldStyle.Foreground(muted).Render(cmp.Or(c.peer, "You") + state)
+		head := boldStyle.Foreground(muted).Render("You" + state)
 		tail = append(tail, mineBlock(head, lipgloss.NewStyle().Faint(true).Render(c.showLabels(c.labelled(text))), width))
 	}
 	m.soundCards = cards
@@ -539,7 +539,7 @@ func (m *Model) entryHead(e entry) string {
 	name := m.agentName()
 	switch {
 	case e.mine:
-		name = cmp.Or(m.chat.peer, "You")
+		name = "You"
 	case e.question:
 		name = "Question"
 	case e.failed:
@@ -583,7 +583,7 @@ func (m *Model) content() string {
 		return m.splash.view(m)
 	}
 	switch m.screen {
-	case screenHelp, screenKeys, screenModel, screenSettings, screenSessions, screenEffort, screenMode, screenJobs, screenPeers, screenMemory:
+	case screenHelp, screenKeys, screenModel, screenSettings, screenSessions, screenEffort, screenMode, screenJobs, screenMemory:
 		dialog, _ := m.dialogView()
 		return m.overlay(dialog)
 	case screenPlugin, screenContext:
@@ -695,13 +695,10 @@ func (m *Model) headerView() string {
 // none, nor has a node that is not set up.
 func (m *Model) chatTitle() string {
 	c := m.chat
-	if !m.status.Configured || len(c.entries) == 0 && c.peer == "" {
+	if !m.status.Configured || len(c.entries) == 0 {
 		return ""
 	}
 	var parts []string
-	if c.peer != "" {
-		parts = append(parts, boldStyle.Foreground(accent).Render(c.peer)+mutedStyle.Render(" · only to read"))
-	}
 	if n := len(c.tasks); n > 0 {
 		running := "1 task runs"
 		if n > 1 {
@@ -811,8 +808,6 @@ func (m *Model) footerHint() string {
 		help = "←→ choose · enter set · esc back"
 	case screenJobs:
 		help = "↑↓ select · enter stop · esc back"
-	case screenPeers:
-		help = "↑↓ select · enter conversations · esc back"
 	case screenMemory:
 		help = "↑↓ select · enter read · ctrl+e edit · tab expired · esc back"
 		if m.memories.edit != nil {
@@ -823,9 +818,9 @@ func (m *Model) footerHint() string {
 			help = "type to filter · ↑↓ select · enter read · ctrl+e edit · esc clear"
 		}
 	case screenModel:
-		help = "↑↓ choose · enter set · p for peers · f fallback · esc back"
+		help = "↑↓ choose · enter set · f fallback · esc back"
 	case screenSessions:
-		help = "type to filter · ↑↓ select · enter show · ctrl+d delete · tab yours/peers · esc back"
+		help = "type to filter · ↑↓ select · enter show · ctrl+d delete · esc back"
 	case screenContext:
 		help = "↑↓ pgup/pgdn scroll · / search · esc back"
 		if m.context.searching() {
@@ -884,7 +879,7 @@ func (m *Model) footerView() string {
 	right = ansi.Truncate(right, m.width, "…")
 	left := ""
 	switch m.screen {
-	case screenChat, screenHelp, screenKeys, screenModel, screenEffort, screenMode, screenSettings, screenSessions, screenPeers, screenMemory: // the dialogs lie over the chat
+	case screenChat, screenHelp, screenKeys, screenModel, screenEffort, screenMode, screenSettings, screenSessions, screenMemory: // the dialogs lie over the chat
 		if room := m.width - lipgloss.Width(right) - 1; room > 0 && m.chatTitle() != "" {
 			left = ansi.Truncate(" "+m.chatTitle(), room, "…")
 		}

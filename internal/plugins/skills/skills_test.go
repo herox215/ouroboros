@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/plugin"
 )
 
@@ -47,8 +46,6 @@ func configured(t *testing.T, l library, raw string) plugin.Tool {
 	}
 	return tool
 }
-
-var peer = a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
 
 // The description offers the skills the tool may load, and only those.
 func TestDescriptionOffersTheAllowedSkills(t *testing.T) {
@@ -141,8 +138,6 @@ func TestLoad(t *testing.T) {
 		{"owner, file", context.Background(), `{}`, `{"name": "review", "file": "checklist.md"}`, "tests\n", ""},
 		{"owner, crlf", context.Background(), `{}`, `{"name": "pirate"}`, "The skill pirate:\n\nSay arr.", ""},
 		{"owner, not allowed", context.Background(), `{"allow": ["pirate"]}`, `{"name": "review"}`, "", "not allowed here"},
-		{"peer without allow", peer, `{}`, `{"name": "review"}`, "", "allows by name"},
-		{"peer allowed", peer, `{"allow": ["review"]}`, `{"name": "review"}`, "The skill review:\n\nRead the diff first.", ""},
 		{"unknown", context.Background(), `{}`, `{"name": "notes"}`, "", `there is no skill "notes"`},
 		{"no name", context.Background(), `{}`, `{}`, "", `skill needs "name", the name of the skill to load`},
 		{"path as name", context.Background(), `{}`, `{"name": "../review"}`, "", "there is no skill"},
@@ -247,7 +242,7 @@ func TestLog(t *testing.T) {
 	l.log = func(format string, args ...any) { logs = append(logs, format) }
 	tool := configured(t, l, `{}`)
 	tool.Run(context.Background(), json.RawMessage(`{"name": "review"}`))
-	tool.Run(peer, json.RawMessage(`{"name": "review"}`))
+	tool.Run(context.Background(), json.RawMessage(`{"name": "missing"}`))
 	if len(logs) != 2 || strings.Contains(logs[0], "failed") || !strings.Contains(logs[1], "failed") {
 		t.Errorf("logs: %q", logs)
 	}

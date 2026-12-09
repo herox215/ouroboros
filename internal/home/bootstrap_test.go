@@ -60,8 +60,8 @@ func TestBootstrapFromEnvAndRestartPersistence(t *testing.T) {
 	if !web.Verify(cfg.Web.Password, "super-secret-pass") {
 		t.Fatalf("stored hash does not verify: %q", cfg.Web.Password)
 	}
-	if !slices.Equal(cfg.PluginsOff(), config.HeadlessPluginsOff()) || cfg.PrivateKey == "" || cfg.Tools == nil {
-		t.Fatalf("defaults missing: plugins=%v key=%q tools=%+v", cfg.PluginsOff(), cfg.PrivateKey, cfg.Tools)
+	if !slices.Equal(cfg.PluginsOff(), config.HeadlessPluginsOff()) || cfg.NodeID == "" || cfg.Tools == nil {
+		t.Fatalf("defaults missing: plugins=%v id=%q tools=%+v", cfg.PluginsOff(), cfg.NodeID, cfg.Tools)
 	}
 	ws, err := dir.Workspace()
 	if err != nil || filepath.Dir(ws) != workspaces {
@@ -135,7 +135,7 @@ func TestBootstrapPartialConfigAndInitialLLM(t *testing.T) {
 	if err := config.Save(string(dir), initial); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dir.Identity(); err != nil {
+	if _, err := dir.ID(); err != nil {
 		t.Fatal(err)
 	}
 	// Step 1: seed initial OpenAI & DeepSeek credentials without enabling web or picking a model yet.

@@ -5,7 +5,6 @@
 package session
 
 import (
-	"strings"
 	"time"
 
 	"ouroboros/internal/assistant"
@@ -59,14 +58,6 @@ func In(dir home.Dir, a *assistant.Assistant) *session.Service {
 		}
 		return cfg.ThreadSessions()
 	}
-	s.Archive(history.Open(dir.History()), dir.Log, func(party string) string {
-		data, _ := dir.Contacts().Snapshot() // a peer that is not known is named by its party
-		for _, c := range data.Trusted {
-			if history.Party(c.PublicKey) == party {
-				return c.Name
-			}
-		}
-		return "unknown peer " + strings.TrimPrefix(party, "peer-")[:8]
-	})
+	s.Archive(history.Open(dir.History()), dir.Log)
 	return s
 }

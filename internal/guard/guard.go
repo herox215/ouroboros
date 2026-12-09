@@ -47,19 +47,16 @@ func (o Op) String() string {
 	return [...]string{"reading", "writing", "deleting"}[o]
 }
 
-// Access is what the owner allows one tool in one kind of conversation.
+// Access is what the owner allows one tool.
 type Access struct {
 	Tool string // the name of the tool, for the refusal
 	// Allow are the paths the tool may go to: files, or directories with
-	// everything below them. Nil is everything for the owner and nothing for
-	// a peer.
+	// everything below them. Nil allows everything not denied or protected.
 	Allow *[]string
 	// Deny are paths within Allow the tool does not go to.
 	Deny []string
-	// Peer says that the conversation comes from a peer, not from the owner.
-	Peer bool
-	// Directory overrides the base for relative owner paths for this call.
-	// It does not grant access and is ignored for peers.
+	// Directory overrides the base for relative paths for this call.
+	// It does not grant access.
 	Directory string
 }
 
@@ -146,15 +143,12 @@ func (g *Guard) Checker(a Access) (*Checker, error) {
 			return nil, err
 		}
 	}
-	// A peer names its paths in full: the workspace is the owner's.
-	if !a.Peer {
-		c.base = g.Workspace
-		if a.Directory != "" {
-			c.base = a.Directory
-		}
-		if c.base == "" && homeErr == nil {
-			c.base = home
-		}
+	c.base = g.Workspace
+	if a.Directory != "" {
+		c.base = a.Directory
+	}
+	if c.base == "" && homeErr == nil {
+		c.base = home
 	}
 	for _, path := range g.Secrets {
 		real, err := resolve(path, true)
@@ -214,27 +208,23 @@ func (g *Guard) Box(a Access, network bool) (sandbox.Policy, error) {
 	}
 	// What no tool touches is neither read nor written.
 	p.Hidden = slices.Concat(g.Secrets, closed, deny)
-	switch {
-	case a.Allow != nil:
+	if a.Allow != nil {
 		allow, err := expandAll(*a.Allow)
 		if err != nil {
 			return p, err
 		}
-		// The owner's commands write in the workspace, where they start,
-		// and their temporary files where the system keeps them, as builds
-		// and tests do.
-		if !a.Peer {
-			allow = append(allow, os.TempDir())
-			if g.Workspace != "" {
-				allow = append(allow, g.Workspace)
-			}
+		// Commands write in the workspace, where they start, and their
+		// temporary files where the system keeps them, as builds and tests do.
+		allow = append(allow, os.TempDir())
+		if g.Workspace != "" {
+			allow = append(allow, g.Workspace)
 		}
 		for _, path := range allow {
 			if _, err := os.Stat(path); err == nil {
 				p.Writable = append(p.Writable, path)
 			}
 		}
-	case !a.Peer:
+	} else {
 		p.Writable = []string{"/"}
 	}
 	p.ReadOnly = []string{g.Home}
@@ -345,9 +335,6 @@ func (c *Checker) refuses(op Op, real string) string {
 		}
 	}
 	if c.access.Allow == nil {
-		if c.access.Peer {
-			return fmt.Sprintf(`the tool %s has no "allow" for peers, so it reaches nothing`, c.access.Tool)
-		}
 		return ""
 	}
 	for _, a := range c.allow {
@@ -398,11 +385,8 @@ func (c *Checker) expand(path string) (string, error) {
 		return filepath.Join(c.base, path), nil
 	}
 	abs, err := expand(path)
-	if err != nil && c.base == "" && !c.access.Peer {
+	if err != nil && c.base == "" {
 		return "", fmt.Errorf("%w; the workspace a relative path starts from is not known", err)
-	}
-	if err != nil && c.access.Peer {
-		return "", fmt.Errorf("%w: a peer names a path in full", err)
 	}
 	return abs, err
 }

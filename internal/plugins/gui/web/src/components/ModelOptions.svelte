@@ -18,7 +18,7 @@
 
   /** The scopes, the default first: the others follow it until they have a
    * model of their own. */
-  const SCOPES: Scope[] = ['owner', 'thread', 'sessions', 'peers'];
+  const SCOPES: Scope[] = ['owner', 'thread', 'sessions'];
 
   $effect(() => {
     void node.listModels();
@@ -55,8 +55,7 @@
 
   /** The agents that go before the default of scope: the agent of the thread
    * before that of the thread, every agent with a model of its own before
-   * that of the sessions, as the agent of the thread works in sessions too.
-   * Peers are answered by no agent of the profile. */
+   * that of the sessions, as the agent of the thread works in sessions too. */
   function before(scope: Scope): AgentInfo[] {
     const own = (agent: AgentInfo) => !!agent.access && !!agent.model;
     if (scope === 'thread') return (agents ?? []).filter((agent) => agent.kind === 'thread' && own(agent));

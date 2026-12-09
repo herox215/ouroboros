@@ -246,11 +246,8 @@ func threadButton() string {
 // chatName is what the head calls the conversation shown.
 func (m *Model) chatName() string {
 	c := m.chat
-	switch {
-	case c.contextID == plugin.ThreadID:
+	if c.contextID == plugin.ThreadID {
 		return "Thread"
-	case c.peer != "":
-		return c.peer + " · " + cmp.Or(c.title, "conversation")
 	}
 	return cmp.Or(short(c.title, 80), "New conversation")
 }
@@ -264,8 +261,8 @@ func (m *Model) metaText() string {
 	case !s.Configured:
 		return mutedStyle.Render(parts[0]+" · ") + lipgloss.NewStyle().Foreground(warn).Render("○ not configured") + mutedStyle.Render("  type /setup")
 	case s.Running:
-		if s.Debug {
-			parts = append(parts, fmt.Sprintf("%s:%d", s.ID, s.Port))
+		if s.Debug && s.ID != "" {
+			parts = append(parts, s.ID)
 		}
 		if model := strings.TrimLeft(m.modelText(), " ·"); model != "" { // the effort without a model
 			parts = append(parts, model)
@@ -379,25 +376,22 @@ func (m *Model) bottomLines(w int) []string {
 // answer is on its way.
 func (m *Model) statusLine(w int) string {
 	c := m.chat
-	text := "Peer session · read only"
-	if c.peer == "" {
-		kind, state := "Session", "Ready"
-		if c.contextID == plugin.ThreadID {
-			kind = "Thread"
-		}
-		if label := m.waiting(); label != "" {
-			state = label
-		}
-		if a := c.asking; a != nil && !a.sent {
-			state = "Needs your answer"
-		}
-		text = kind + " · " + state
-		if c.contextID == plugin.ThreadID {
-			n := m.activeSessions()
-			text += fmt.Sprintf(" · %d active sessions", n)
-			if n == 1 {
-				text = strings.TrimSuffix(text, "s")
-			}
+	kind, state := "Session", "Ready"
+	if c.contextID == plugin.ThreadID {
+		kind = "Thread"
+	}
+	if label := m.waiting(); label != "" {
+		state = label
+	}
+	if a := c.asking; a != nil && !a.sent {
+		state = "Needs your answer"
+	}
+	text := kind + " · " + state
+	if c.contextID == plugin.ThreadID {
+		n := m.activeSessions()
+		text += fmt.Sprintf(" · %d active sessions", n)
+		if n == 1 {
+			text = strings.TrimSuffix(text, "s")
 		}
 	}
 	label := mutedStyle.Render(ansi.Truncate(strings.ToUpper(text), w, "…"))
@@ -426,7 +420,7 @@ func (m *Model) composerLines(w int) []string {
 	inner := m.composerInner()
 	field := markLines(strings.Split(m.chat.showLabels(m.input.View()), "\n"), m.inputSel, 0)
 	stop := strings.Repeat(" ", stopWidth)
-	if m.chat.pending && m.chat.peer == "" {
+	if m.chat.pending {
 		stop = lipgloss.NewStyle().Foreground(bad).Background(ui.errBackground).Render(" Stop ")
 	}
 	lines := make([]string, len(field))
@@ -501,7 +495,7 @@ func (m *Model) runningSessions() []*conversation {
 	var fresh, list []*conversation
 	order := make(map[string]int, len(m.runOrder))
 	for _, s := range m.chats {
-		if s.contextID == plugin.ThreadID || s.peer != "" || !s.busy() {
+		if s.contextID == plugin.ThreadID || !s.busy() {
 			continue
 		}
 		n, ok := m.runOrder[s.contextID]
@@ -789,7 +783,7 @@ func (m *Model) railRows(inner int) (lines []string, owners []*conversation) {
 // sessions that run beside it. A conversation of a peer is only to read and
 // lists them too.
 func (m *Model) detailShown() bool {
-	return m.chat.contextID != plugin.ThreadID && m.chat.peer == ""
+	return m.chat.contextID != plugin.ThreadID
 }
 
 // railAt is the session the column on the right shows at the row y of the
@@ -835,9 +829,6 @@ func (m *Model) jobLines(c *conversation, inner int) []string {
 	}
 	for _, sv := range m.services {
 		text := sv.Name
-		if sv.PeerKey != "" {
-			text += " · " + sv.Peer
-		}
 		if sv.Port > 0 {
 			text += fmt.Sprintf(" · :%d", sv.Port)
 		}

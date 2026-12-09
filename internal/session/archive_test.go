@@ -46,7 +46,7 @@ func archived(t *testing.T, a *fakeAgent, dir string, now time.Time) (*Service, 
 	s.now = func() time.Time { return now }
 	arch := history.Open(dir)
 	l := &logs{}
-	s.Archive(arch, l.log, func(party string) string { return "beta of " + party[:9] })
+	s.Archive(arch, l.log)
 	return s, arch, l
 }
 
@@ -97,7 +97,7 @@ func TestArchivedSession(t *testing.T) {
 	s, _, l := archived(t, b, dir, later)
 	ctx := context.Background()
 	list, _ := s.List(ctx)
-	if len(list) != 1 || list[0].ID != "s1" || list[0].Title != "hi" || list[0].Running || list[0].Peer != "" {
+	if len(list) != 1 || list[0].ID != "s1" || list[0].Title != "hi" || list[0].Running {
 		t.Fatalf("list %+v", list)
 	}
 	if len(b.resumed) != 0 {
@@ -179,9 +179,6 @@ func TestArchiveFails(t *testing.T) {
 		t.Fatalf("past %+v, %v", past, err)
 	}
 	s.List(ctx)
-	if list, err := s.Peers(ctx); err == nil || len(list) != 0 {
-		t.Fatalf("peers %+v, %v", list, err)
-	}
 	for _, want := range []string{"the session s1 cannot be read from the archive", "the archive cannot be listed"} {
 		if !l.has(want) {
 			t.Errorf("not logged: %q in %q", want, l.lines)
@@ -240,7 +237,7 @@ func TestArchiveFailsAfterTheRecords(t *testing.T) {
 	}})
 	t.Cleanup(s.Close)
 	l := &logs{}
-	s.Archive(arch, l.log, func(string) string { return "" })
+	s.Archive(arch, l.log)
 	if past, _, err := s.Watch(context.Background(), "s1"); err != nil || kinds(past) != "message" {
 		t.Fatalf("past %+v, %v", past, err)
 	}
@@ -283,7 +280,7 @@ func TestArchiveFailsToReadTheModel(t *testing.T) {
 	}
 	s := service(t, &fakeAgent{})
 	l := &logs{}
-	s.Archive(arch, l.log, func(string) string { return "" })
+	s.Archive(arch, l.log)
 	if past, _, err := s.Watch(context.Background(), "s1"); err != nil || kinds(past) != "message" {
 		t.Fatalf("past %q, %v", kinds(past), err)
 	}
@@ -372,70 +369,6 @@ func TestDeleteInMemory(t *testing.T) {
 	s.Watch(ctx, "quiet") // watched, but nothing was said in it
 	if err := s.Delete(ctx, "quiet"); !errors.Is(err, ErrNoSession) {
 		t.Fatal(err)
-	}
-	if list, err := s.Peers(ctx); err != nil || list != nil {
-		t.Fatalf("peers %+v, %v", list, err)
-	}
-	if _, err := s.Read(ctx, "peer-x/y"); !errors.Is(err, ErrNoSession) {
-		t.Fatal(err)
-	}
-	if err := s.Delete(ctx, "peer-x/y"); !errors.Is(err, ErrNoSession) {
-		t.Fatal(err)
-	}
-	s.ForgetPeers(func(string) { t.Error("nothing to forget") })
-}
-
-// The conversations of peers are listed with whom they are, read and
-// deleted, and the agent of the peers forgets a conversation deleted.
-func TestPeers(t *testing.T) {
-	dir := t.TempDir()
-	s, arch, _ := archived(t, &fakeAgent{}, dir, time.Now())
-	ctx := context.Background()
-	beta := history.Who{Session: "conv", Peer: "key of beta"}
-	arch.Append(beta, []openai.Message{{Role: "user", Content: "hello alpha"}, {Role: "assistant", Content: "hello beta"}}, nil)
-	arch.Append(history.Who{Session: "mine"}, []openai.Message{{Role: "user", Content: "mine"}}, nil)
-	var forgot []string
-	s.ForgetPeers(func(id string) { forgot = append(forgot, id) })
-
-	list, err := s.Peers(ctx)
-	party := history.Party("key of beta")
-	id := party + "/conv"
-	if err != nil || len(list) != 1 || list[0].ID != id || list[0].Peer != "beta of "+party[:9] || list[0].Title != "hello alpha" {
-		t.Fatalf("peers %+v, %v", list, err)
-	}
-	events, err := s.Read(ctx, id)
-	if err != nil || kinds(events) != "message answer" || events[1].Text != "hello beta" {
-		t.Fatalf("read %+v, %v", events, err)
-	}
-	for _, other := range []string{"mine", "owner/mine", party + "/none"} {
-		if _, err := s.Read(ctx, other); !errors.Is(err, ErrNoSession) {
-			t.Errorf("%q: %v", other, err)
-		}
-	}
-	if _, err := s.Read(ctx, "peer-x/conv"); err == nil || errors.Is(err, ErrNoSession) {
-		t.Errorf("a party that is none: %v", err)
-	}
-	// Only to read: it is no session of the owner.
-	if err := s.Ask(ctx, id, "hi"); !errors.Is(err, ErrNoSession) {
-		t.Errorf("ask: %v", err)
-	}
-
-	s.archive.Archive = unavailableArchive(t)
-	if err := s.Delete(ctx, id); err == nil || errors.Is(err, ErrNoSession) {
-		t.Errorf("not deleted: %v", err)
-	}
-	s.archive.Archive = arch
-	if err := s.Delete(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(forgot, []string{"conv"}) {
-		t.Errorf("forgot %v", forgot)
-	}
-	if err := s.Delete(ctx, id); !errors.Is(err, ErrNoSession) {
-		t.Errorf("again: %v", err)
-	}
-	if list, _ := s.Peers(ctx); len(list) != 0 {
-		t.Errorf("peers %+v", list)
 	}
 }
 

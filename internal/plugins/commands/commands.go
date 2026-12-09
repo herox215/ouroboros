@@ -145,7 +145,7 @@ func registry(owner *plugin.Owner, providers func() []plugin.Provider, source us
 	return []command{
 		{
 			name:  "change_model",
-			about: "change the model the agent answers with from the next message on: model, and access and scope (owner, sessions, thread or peers) where they differ",
+			about: "change the model the agent answers with from the next message on: model, and access and scope (owner, sessions or thread) where they differ",
 			run: func(ctx context.Context, a args) (string, error) {
 				return changeModel(ctx, owner, providers, a)
 			},
@@ -328,7 +328,7 @@ func changeModel(ctx context.Context, owner *plugin.Owner, providers func() []pl
 	}
 	i := slices.IndexFunc(llms, func(l plugin.LLM) bool { return l.Scope == scope })
 	if i < 0 {
-		return "", fmt.Errorf("no such scope %q: it is owner, sessions, thread or peers", scope)
+		return "", fmt.Errorf("no such scope %q: it is owner, sessions or thread", scope)
 	}
 	now := llms[i]
 	access := strings.TrimSpace(a.Access)
@@ -346,17 +346,14 @@ func changeModel(ctx context.Context, owner *plugin.Owner, providers func() []pl
 		"owner":    "you, and every scope that follows you",
 		"sessions": "the sessions",
 		"thread":   "the thread",
-		"peers":    "peers",
 	}[scope]
 	switch scope {
 	case "owner":
 		_, err = owner.SetModel(access, model)
 	case "sessions":
 		err = owner.SetSessionModel(access, model)
-	case "thread":
-		err = owner.SetThreadModel(access, model)
 	default:
-		err = owner.SetPeerModel(access, model)
+		err = owner.SetThreadModel(access, model)
 	}
 	if err != nil {
 		return "", err
@@ -468,7 +465,7 @@ func schema(chosen []command) string {
 			"command": map[string]any{"type": "string", "enum": names, "description": "the command to run"},
 			"model":   map[string]any{"type": "string", "description": "change_model: the model to answer with from the next message on"},
 			"access":  map[string]any{"type": "string", "description": "change_model: the ID of the access that offers the model; the one the scope is answered through now by default"},
-			"scope":   map[string]any{"type": "string", "description": "change_model: whose model changes, one of owner (the default), sessions, thread or peers; change_effort: node (the default) or session"},
+			"scope":   map[string]any{"type": "string", "description": "change_model: whose model changes, one of owner (the default), sessions or thread; change_effort: node (the default) or session"},
 			"effort":  map[string]any{"type": "string", "description": "change_effort: how much the model thinks before it answers: auto (leave it to the model), none, low, medium, high or max; the ones the model takes"},
 			"session": map[string]any{"type": "string", "description": "usage: the conversation to report the context of, by its ID, the start of it, or its title; the one the command runs in by default"},
 		},

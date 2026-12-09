@@ -38,7 +38,6 @@ type llmOwner interface {
 	SetModel(access, model string) (bool, error)
 	SetThreadModel(access, model string) error
 	SetSessionModel(access, model string) error
-	SetPeerModel(access, model string) error
 	ToggleFallback(access, model string) ([]plugin.Fallback, error)
 	SetEffort(effort string) error
 	Efforts() ([]string, bool)
@@ -64,7 +63,6 @@ const (
 	scopeOwner    = "owner"
 	scopeThread   = "thread"
 	scopeSessions = "sessions"
-	scopePeers    = "peers"
 )
 
 // ProviderInfo is a provider of this ouro the owner signs in with.
@@ -250,7 +248,6 @@ func (p *profile) llmList() (LLMList, error) {
 		scopeOwner:    true,
 		scopeThread:   status.ThreadAccess != "",
 		scopeSessions: status.SessionAccess != "",
-		scopePeers:    status.PeerAccess != "",
 	}
 	out := LLMList{Scopes: []ScopeLLM{}, Fallbacks: []FallbackLLM{}, Effort: status.Effort}
 	for _, l := range current {
@@ -287,8 +284,6 @@ func (p *profile) setLLM(scope, access, model string) (LLMList, error) {
 		err = p.llms.SetThreadModel(access, model)
 	case scopeSessions:
 		err = p.llms.SetSessionModel(access, model)
-	case scopePeers:
-		err = p.llms.SetPeerModel(access, model)
 	default:
 		return LLMList{}, fmt.Errorf("the node has no scope %q", scope)
 	}

@@ -39,9 +39,6 @@ const pollDescription = "Vote in an existing Matrix poll, end-to-end encrypted, 
 
 func votePoll(l *live) func(context.Context, plugin.GatewayPollVoteRequest) (string, error) {
 	return func(ctx context.Context, request plugin.GatewayPollVoteRequest) (string, error) {
-		if _, peer := plugin.OriginFrom(ctx); peer {
-			return "", errors.New("voting in Matrix polls is owner-only")
-		}
 		if strings.TrimSpace(request.PollID) == "" {
 			return "", errors.New("give a poll ID")
 		}

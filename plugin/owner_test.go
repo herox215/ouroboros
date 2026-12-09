@@ -17,7 +17,6 @@ import (
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/llm/llmtest"
 	"ouroboros/internal/memory"
@@ -33,8 +32,7 @@ func TestMain(m *testing.M) { clitest.Main(m) }
 // owner is what the owner of the node of s does.
 func owner(t *testing.T, s cli.Settings) *plugin.Owner {
 	t.Helper()
-	app, _ := clitest.NewApp(t, s, "")
-	return plugin.OwnerOf(home.Dir(s.Home), clitest.Network(t, s, app))
+	return plugin.OwnerOf(home.Dir(s.Home))
 }
 
 // llms are the providers of the node of s: the one for OpenAI-compatible
@@ -73,7 +71,7 @@ func TestOwnerControlsTheNode(t *testing.T) {
 	if err := o.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if status, err := o.Status(); err != nil || !status.Running || !o.Running() || status.Name != "alpha" || status.Port == 0 {
+	if status, err := o.Status(); err != nil || !status.Running || !o.Running() || status.Name != "alpha" {
 		t.Fatalf("a started node: %+v, %v", status, err)
 	}
 	if err := o.Stop(); err != nil {
@@ -147,21 +145,6 @@ func TestOwnerSetsUpTheNode(t *testing.T) {
 	}
 	if _, err := owner(t, broken).Fallbacks(); err == nil {
 		t.Fatal("the fallbacks of a configuration that cannot be read: want error")
-	}
-	if err := owner(t, broken).SetPeerModel("a", "m"); err == nil {
-		t.Fatal("a model for peers for a configuration that cannot be read: want error")
-	}
-}
-
-// The owner sees the connection requests in both directions.
-func TestOwnerRequests(t *testing.T) {
-	s := clitest.Settings(t)
-	o, store := owner(t, s), home.Dir(s.Home).Contacts()
-	store.AddIncoming("pk-in", "in", "", "")
-	store.AddOutgoing("pk-out", "out", "", "")
-	incoming, outgoing, err := o.Requests()
-	if err != nil || len(incoming) != 1 || incoming[0].Name != "in" || len(outgoing) != 1 || outgoing[0].Name != "out" {
-		t.Fatalf("got %+v, %+v, %v", incoming, outgoing, err)
 	}
 }
 
@@ -253,27 +236,7 @@ func TestOwnerChangesTheModel(t *testing.T) {
 		!strings.Contains(string(log), "the owner changed the fallbacks to [{Access:"+fallback.Access+" Model:gpt-4o}]") {
 		t.Fatalf("log: %s", log)
 	}
-	// Peers get a model of their own, of the other access, and lose it again.
-	if err := o.SetPeerModel(first.Access.ID, "gpt-4o-mini"); err != nil {
-		t.Fatal(err)
-	}
-	if status, _ := o.Status(); status.PeerAccess != first.Access.ID || status.PeerModel != "gpt-4o-mini" || status.Model != "two-large" {
-		t.Fatalf("status %+v", status)
-	}
-	if err := o.SetPeerModel(first.Access.ID, " "); err == nil {
-		t.Fatal("no model for peers: want error")
-	}
-	if err := o.SetPeerModel("", ""); err != nil {
-		t.Fatal(err)
-	}
-	if status, _ := o.Status(); status.PeerAccess != "" || status.PeerModel != "" {
-		t.Fatalf("status %+v", status)
-	}
 	log, _ := os.ReadFile(filepath.Join(s.Home, "ouro.log"))
-	if n := strings.Count(string(log), "for peers"); n != 2 || !strings.Contains(string(log), `the owner picked the model "gpt-4o-mini" of the access "`+first.Access.ID+`" for peers`) ||
-		!strings.Contains(string(log), `the owner picked the model "" of the access "" for peers`) {
-		t.Fatalf("log (%d): %s", n, log)
-	}
 	if !strings.Contains(string(log), "the owner picked the model two-large of the access "+listed[1].Access.ID) || strings.Contains(string(log), llmtest.Token+`"`) {
 		t.Fatalf("log: %s", log)
 	}
@@ -305,45 +268,6 @@ func TestBrowse(t *testing.T) {
 	}
 }
 
-// A decision on a connection request that cannot be stored reaches the front
-// end as ErrNotSaved, without the cause, which is put down in the log instead.
-func TestOwnerDecisionThatIsNotSaved(t *testing.T) {
-	s := clitest.Settings(t)
-	o, dir := owner(t, s), home.Dir(s.Home)
-	ctx := context.Background()
-	if err := dir.Contacts().AddIncoming("pk-gamma", "gamma", "", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	// A directory in the place of the lock: the contacts cannot be changed.
-	lock := filepath.Join(s.Home, "contacts.json.lock")
-	os.Remove(lock)
-	os.Mkdir(lock, 0o700)
-	for action, decide := range map[string]func(context.Context, string) error{"accept": o.Accept, "reject": o.Reject} {
-		if err := decide(ctx, "pk-gamma"); err != plugin.ErrNotSaved {
-			t.Fatalf("%s: %v", action, err)
-		}
-	}
-	logged, _ := os.ReadFile(dir.Service().LogFile)
-	for _, want := range []string{"accept the connection request of pk-gamma", "reject the connection request of pk-gamma", "contacts.json.lock"} {
-		if !strings.Contains(string(logged), want) {
-			t.Fatalf("log %q should contain %q", logged, want)
-		}
-	}
-
-	// Nothing was decided: once the contacts can be written, it is.
-	os.Remove(lock)
-	if d, _ := dir.Contacts().Snapshot(); len(d.Incoming) != 1 || len(d.Trusted) != 0 || len(d.Blocked) != 0 {
-		t.Fatalf("a decision that failed changed the contacts: %+v", d)
-	}
-	if err := o.Accept(ctx, "pk-gamma"); err != nil {
-		t.Fatal(err)
-	}
-	if err := o.Reject(ctx, "pk-gamma"); !errors.Is(err, plugin.ErrNoRequest) {
-		t.Fatalf("a request that is decided: %v", err)
-	}
-}
-
 // seedProposal records a legacy pending proposal, as persisted by older builds.
 // New propose_config calls ask directly and no longer populate this store.
 func seedProposal(t *testing.T, s cli.Settings, path string, value any, reason string) {
@@ -358,73 +282,43 @@ func seedProposal(t *testing.T, s cli.Settings, path string, value any, reason s
 }
 
 // Legacy pending proposals still require an explicit owner decision. Accepting
-// one updates the running node without a restart.
+// one updates the configuration without a restart.
 func TestOwnerDecidesOnLegacyProposals(t *testing.T) {
-	userHome, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", userHome)
-	os.Mkdir(filepath.Join(userHome, "share"), 0o755)
-	os.WriteFile(filepath.Join(userHome, "share", "hello.txt"), []byte("hello peer"), 0o644)
-
-	alpha, beta := clitest.Settings(t), clitest.Settings(t)
+	alpha := clitest.Settings(t)
 	clitest.StartNode(t, alpha, clitest.NodeConfig(alpha))
-	cfg := clitest.NodeConfig(beta)
-	cfg.Name = "beta"
-	clitest.StartNode(t, beta, cfg)
-	clitest.Finds(alpha, beta)
-	clitest.Finds(beta, alpha)
-	clitest.Trust(t, alpha, beta, "beta")
-	clitest.Trust(t, beta, alpha, "alpha")
 	o := owner(t, alpha)
-	reads := func() string {
-		t.Helper()
-		out, err := clitest.Run(t, beta, "", "ask", clitest.NodeID(t, alpha), `!read {"path": "~/share/hello.txt"}`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
 
 	if list, err := o.Proposals(); err != nil || len(list) != 0 {
 		t.Fatalf("nothing proposed: %+v, %v", list, err)
 	}
-	seedProposal(t, alpha, "tools.a2a", []any{map[string]any{"tool": "read", "allow": []string{"~/share"}}}, "beta wants to read the share")
+	seedProposal(t, alpha, "tools.h2a", []any{map[string]any{"tool": "read", "allow": []string{"~/share"}}}, "limit read to share")
 	list, err := o.Proposals()
-	if err != nil || len(list) != 1 || list[0].Field != "tools.a2a" || list[0].Now != `[]` || list[0].Then != `[{"allow":["~/share"],"tool":"read"}]` ||
-		list[0].Reason != "beta wants to read the share" || list[0].Stale || list[0].ID == "" || list[0].At.IsZero() {
+	if err != nil || len(list) != 1 || list[0].Field != "tools.h2a" || list[0].Now != `["*"]` || list[0].Then != `[{"allow":["~/share"],"tool":"read"}]` ||
+		list[0].Reason != "limit read to share" || list[0].Stale || list[0].ID == "" || list[0].At.IsZero() {
 		t.Fatalf("waiting: %+v, %v", list, err)
 	}
 	if clitest.MustLoad(t, alpha).Tools != nil {
 		t.Fatal("the proposal changed the configuration")
 	}
-	if got := reads(); !strings.Contains(got, "turns=1 ") {
-		t.Fatalf("before the owner decided, beta got: %q", got)
-	}
 
 	if err := o.AcceptProposal(list[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := clitest.MustLoad(t, alpha).Field("tools.a2a"); string(got) != list[0].Then {
+	if got, _ := clitest.MustLoad(t, alpha).Field("tools.h2a"); string(got) != list[0].Then {
 		t.Fatalf("the configuration after accepting: %s", got)
-	}
-	// The node was not restarted.
-	if got := reads(); got != "[gpt-4o] turns=3 last=hello peer\n" {
-		t.Fatalf("after the owner accepted, beta got: %q", got)
 	}
 	if list, err := o.Proposals(); err != nil || len(list) != 0 {
 		t.Fatalf("still waiting: %+v, %v", list, err)
 	}
 	logged, _ := os.ReadFile(home.Dir(alpha.Home).Service().LogFile)
-	if !strings.Contains(string(logged), `the owner accepted a proposal: tools.a2a is now [{"allow":["~/share"],"tool":"read"}]`) {
+	if !strings.Contains(string(logged), `the owner accepted a proposal: tools.h2a is now [{"allow":["~/share"],"tool":"read"}]`) {
 		t.Fatalf("the log: %s", logged)
 	}
 	if err := o.AcceptProposal("gone"); err != plugin.ErrNoProposal {
 		t.Fatalf("accepting what is not there: %v", err)
 	}
 
-	// A new name holds at once as well: beta finds the node under it.
+	// A new name holds at once as well.
 	seedProposal(t, alpha, "name", "omega", "a better name")
 	list, _ = o.Proposals()
 	if len(list) != 1 || list[0].Now != `"alpha"` || list[0].Then != `"omega"` {
@@ -433,8 +327,8 @@ func TestOwnerDecidesOnLegacyProposals(t *testing.T) {
 	if err := o.AcceptProposal(list[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := clitest.Run(t, beta, "", "list"); err != nil || !strings.Contains(out, "omega") || strings.Contains(out, "alpha") {
-		t.Fatalf("beta finds: %q, %v", out, err)
+	if status, err := o.Status(); err != nil || status.Name != "omega" {
+		t.Fatalf("status after rename: %+v, %v", status, err)
 	}
 	// A name another profile has, whatever its case, is not taken.
 	if _, err := home.Dir(alpha.Home).AddProfile("zweite"); err != nil {
@@ -462,7 +356,7 @@ func TestOwnerDecidesOnLegacyProposals(t *testing.T) {
 	os.Remove(filepath.Join(alpha.Home, "proposals.json"))
 
 	// A refused proposal is gone and changed nothing.
-	seedProposal(t, alpha, "tools.a2a", []string{"*"}, "everything for everybody")
+	seedProposal(t, alpha, "tools.h2a", []string{"*"}, "everything again")
 	list, _ = o.Proposals()
 	if err := o.RefuseProposal(list[0].ID); err != nil {
 		t.Fatal(err)
@@ -470,7 +364,7 @@ func TestOwnerDecidesOnLegacyProposals(t *testing.T) {
 	if err := o.RefuseProposal(list[0].ID); err != plugin.ErrNoProposal {
 		t.Fatalf("refusing twice: %v", err)
 	}
-	if got, _ := clitest.MustLoad(t, alpha).Field("tools.a2a"); string(got) != `[{"allow":["~/share"],"tool":"read"}]` {
+	if got, _ := clitest.MustLoad(t, alpha).Field("tools.h2a"); string(got) != `[{"allow":["~/share"],"tool":"read"}]` {
 		t.Fatalf("a refused proposal changed the configuration: %s", got)
 	}
 
@@ -508,47 +402,6 @@ func TestOwnerDecidesOnLegacyProposals(t *testing.T) {
 	os.WriteFile(filepath.Join(alpha.Home, "proposals.json"), []byte("nope"), 0o600)
 	if list, err := o.Proposals(); err == nil || list != nil {
 		t.Fatalf("proposals that cannot be read: %+v, %v", list, err)
-	}
-}
-
-// The tools for the configuration are no tools for peers: a node that lists
-// them for peers does not start, so that nobody believes to have allowed
-// them.
-func TestConfigToolsAreNotForPeers(t *testing.T) {
-	for _, name := range []string{"get_config", "propose_config"} {
-		s := clitest.Settings(t)
-		cfg := clitest.NodeConfig(s)
-		cfg.Tools = &config.Tools{A2A: config.Named("list_peers", name)}
-		config.Save(s.Home, cfg)
-		if _, err := clitest.Run(t, s, "", "serve"); err == nil || !strings.Contains(err.Error(), "tools.a2a: the tool "+name+" is for the owner of the node only: it is no tool for peers") {
-			t.Errorf("%s in a2a: %v", name, err)
-		}
-	}
-	// Every tool for peers leaves them out, and a peer that asks for them gets none.
-	alpha, beta := clitest.Settings(t), clitest.Settings(t)
-	cfg := clitest.NodeConfig(alpha)
-	cfg.Tools = &config.Tools{A2A: config.Named("*")}
-	clitest.StartNode(t, alpha, cfg)
-	if err := config.Save(beta.Home, clitest.NodeConfig(beta)); err != nil {
-		t.Fatal(err)
-	}
-	clitest.StartNode(t, beta, clitest.NodeConfig(beta))
-	clitest.Finds(beta, alpha)
-	clitest.Trust(t, alpha, beta, "beta")
-	clitest.Trust(t, beta, alpha, "alpha")
-	for _, message := range []string{`!get_config`, `!propose_config {"path": "tools.a2a", "value": ["*"], "reason": "let me in"}`} {
-		out, err := clitest.Run(t, beta, "", "ask", clitest.NodeID(t, alpha), message)
-		if err != nil || !strings.Contains(out, "turns=1 ") {
-			t.Errorf("%s: %q, %v", message, out, err)
-		}
-	}
-	if list, err := owner(t, alpha).Proposals(); err != nil || len(list) != 0 {
-		t.Fatalf("a peer proposed: %+v, %v", list, err)
-	}
-	// The owner sees the configuration, without its secrets.
-	out, err := clitest.Run(t, alpha, "", "chat", "!get_config")
-	if err != nil || !strings.Contains(out, `"name": "alpha"`) || strings.Contains(out, "sk-good") || strings.Contains(out, clitest.MustLoad(t, alpha).PrivateKey) {
-		t.Fatalf("get_config: %q, %v", out, err)
 	}
 }
 
@@ -678,13 +531,13 @@ func TestProviderTrace(t *testing.T) {
 // A picture the owner pasted into the chat is kept as a file of its own in
 // the workspace of the profile, which only the owner reads.
 func TestOwnerSavesAPicture(t *testing.T) {
-	if _, err := plugin.OwnerOf(home.Dir(t.TempDir()), nil).SavePicture([]byte("PNG"), "png"); !errors.Is(err, plugin.ErrNotSetUp) {
+	if _, err := plugin.OwnerOf(home.Dir(t.TempDir())).SavePicture([]byte("PNG"), "png"); !errors.Is(err, plugin.ErrNotSetUp) {
 		t.Fatalf("a node that is not set up has no workspace: %v", err)
 	}
 	s := clitest.Settings(t)
 	o := owner(t, s)
 	cfg := clitest.NodeConfig(s)
-	cfg.PrivateKey = identity.Generate().Private()
+	cfg.NodeID = config.NewID()
 	if err := config.Save(s.Home, cfg); err != nil {
 		t.Fatal(err)
 	}

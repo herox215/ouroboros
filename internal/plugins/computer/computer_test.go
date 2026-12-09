@@ -12,7 +12,6 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/openai"
 )
@@ -211,10 +210,7 @@ func TestWhoMayUseIt(t *testing.T) {
 	if !c.tool().OwnerOnly {
 		t.Fatal("the tool is not for the owner alone")
 	}
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
-	_, err := call(peer, c, settings{}, `{"action": "windows"}`)
-	fails(t, "a peer", err, "for the owner alone")
-	_, err = call(context.Background(), c, firefox, `{"action": "jump"}`)
+	_, err := call(context.Background(), c, firefox, `{"action": "jump"}`)
 	fails(t, "an action there is not", err, `there is no action "jump"`)
 	if len(f.started) != 0 {
 		t.Fatalf("started cua-driver for calls it refuses: %v", f.started)

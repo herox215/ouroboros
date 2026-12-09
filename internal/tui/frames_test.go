@@ -130,8 +130,8 @@ func TestMovingStates(t *testing.T) {
 	}
 }
 
-// Only a session of the owner's that works moves the list; the thread and a
-// conversation of a peer are not sessions of the owner's.
+// Only a session of the owner's that works moves the list; the thread is not
+// a session.
 func TestAnyRunning(t *testing.T) {
 	m, _ := newModel(t)
 	if m.anyRunning() {
@@ -139,10 +139,8 @@ func TestAnyRunning(t *testing.T) {
 	}
 	thread := m.conversation(plugin.ThreadID)
 	thread.pending = true
-	peer := m.conversation("peer/1")
-	peer.peer, peer.pending = "luna", true
 	if m.anyRunning() {
-		t.Fatal("the thread and a peer should not count")
+		t.Fatal("the thread should not count")
 	}
 	m.conversation("other").pending = true
 	if !m.anyRunning() {

@@ -44,11 +44,12 @@ func newProfiles(s Settings, t Terminal) (*App, error) {
 	uis := make([]*tuiplugin.Profile, len(dirs))
 	desktops := make([]*desktopplugin.Profile, 0, len(dirs))
 	for i, dir := range dirs {
-		if cfg, err := dir.Config(); err == nil && cfg.PrivateKey != "" {
-			workspace, err := dir.Workspace()
-			if err != nil {
-				return nil, fmt.Errorf("the profile in %s: %w", dir, err)
-			}
+		cfg, err := dir.Config()
+		if err != nil {
+			return nil, fmt.Errorf("the profile in %s: %w", dir, err)
+		}
+		if cfg.ID() != "" {
+			workspace := dir.WorkingDir()
 			if err := os.MkdirAll(workspace, 0o700); err != nil {
 				return nil, err
 			}
@@ -149,7 +150,7 @@ func nodeWide(args []string) bool {
 	switch args[0] {
 	case "start":
 		return len(args) == 1 // with --setup it sets up a profile
-	case "stop", node.ServeCommand, "list", "profile", "tui", "gui", "help", "-h", "--help":
+	case "stop", node.ServeCommand, "profile", "tui", "gui", "help", "-h", "--help":
 		return true
 	}
 	return false

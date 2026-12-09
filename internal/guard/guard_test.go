@@ -110,14 +110,13 @@ const (
 	ruleSSH           = `~/.ssh is in "protected" of the configuration, which no tool touches`
 )
 
-// For the owner a tool without settings goes everywhere, for a peer nowhere.
+// For the owner a tool without settings goes everywhere.
 func TestWithoutSettings(t *testing.T) {
 	w := newWorld(t)
-	owner, peer := Access{Tool: "read"}, Access{Tool: "read", Peer: true}
+	owner := Access{Tool: "read"}
 	for _, op := range []Op{Read, Write, Delete} {
 		w.allowed(owner, op, "~/notes.md", w.home+"/notes.md")
 		w.allowed(owner, op, w.root+"/new/file", w.root+"/new/file")
-		w.refused(peer, op, "~/notes.md", `the tool read has no "allow" for peers, so it reaches nothing`)
 	}
 	w.allowed(owner, Read, "~", w.home)
 	w.allowed(owner, Read, "/", "/")
@@ -129,37 +128,35 @@ func TestAllowAndDeny(t *testing.T) {
 	w := newWorld(t)
 	w.file(w.home+"/share2/x", "")
 	w.file(w.home+"/share/inbox/keep/x", "")
-	for _, peer := range []bool{false, true} {
-		a := Access{Tool: "write", Allow: paths("~/share", w.home+"/notes.md"), Deny: []string{"~/share/inbox/keep"}, Peer: peer}
-		w.allowed(a, Read, "~/share", w.home+"/share")
-		w.allowed(a, Read, "~/share/hello.txt", w.home+"/share/hello.txt")
-		w.allowed(a, Write, "~/share/inbox/new.txt", w.home+"/share/inbox/new.txt")
-		w.allowed(a, Read, "~/notes.md", w.home+"/notes.md")
-		w.refused(a, Read, "~/share2/x", `it is not in "allow" of the tool write`)
-		w.refused(a, Read, "~/notes.md.bak", `it is not in "allow" of the tool write`)
-		w.refused(a, Read, "~", `it is not in "allow" of the tool write`)
-		w.refused(a, Write, "~/share/inbox/keep", `~/share/inbox/keep is in "deny" of the tool write`)
-		w.refused(a, Write, "~/share/inbox/keep/x", `~/share/inbox/keep is in "deny" of the tool write`)
-		w.allowed(a, Write, "~/share/inbox/keeper", w.home+"/share/inbox/keeper")
+	a := Access{Tool: "write", Allow: paths("~/share", w.home+"/notes.md"), Deny: []string{"~/share/inbox/keep"}}
+	w.allowed(a, Read, "~/share", w.home+"/share")
+	w.allowed(a, Read, "~/share/hello.txt", w.home+"/share/hello.txt")
+	w.allowed(a, Write, "~/share/inbox/new.txt", w.home+"/share/inbox/new.txt")
+	w.allowed(a, Read, "~/notes.md", w.home+"/notes.md")
+	w.refused(a, Read, "~/share2/x", `it is not in "allow" of the tool write`)
+	w.refused(a, Read, "~/notes.md.bak", `it is not in "allow" of the tool write`)
+	w.refused(a, Read, "~", `it is not in "allow" of the tool write`)
+	w.refused(a, Write, "~/share/inbox/keep", `~/share/inbox/keep is in "deny" of the tool write`)
+	w.refused(a, Write, "~/share/inbox/keep/x", `~/share/inbox/keep is in "deny" of the tool write`)
+	w.allowed(a, Write, "~/share/inbox/keeper", w.home+"/share/inbox/keeper")
 
-		// An empty list allows nothing, for the owner too.
-		none := Access{Tool: "read", Allow: paths(), Peer: peer}
-		w.refused(none, Read, "~/notes.md", `it is not in "allow" of the tool read`)
-		// All of the file system has to be written out.
-		all := Access{Tool: "read", Allow: paths("/"), Peer: peer}
-		w.allowed(all, Read, "~/notes.md", w.home+"/notes.md")
-		w.allowed(all, Read, "/", "/")
-		// Denying without allowing: everything else, for the owner only.
-		deny := Access{Tool: "read", Deny: []string{"~/share"}}
-		w.allowed(deny, Read, "~/notes.md", w.home+"/notes.md")
-		w.refused(deny, Read, "~/share/hello.txt", `~/share is in "deny" of the tool read`)
-	}
+	// An empty list allows nothing.
+	none := Access{Tool: "read", Allow: paths()}
+	w.refused(none, Read, "~/notes.md", `it is not in "allow" of the tool read`)
+	// All of the file system has to be written out.
+	all := Access{Tool: "read", Allow: paths("/")}
+	w.allowed(all, Read, "~/notes.md", w.home+"/notes.md")
+	w.allowed(all, Read, "/", "/")
+	// Denying without allowing: everything else.
+	deny := Access{Tool: "read", Deny: []string{"~/share"}}
+	w.allowed(deny, Read, "~/notes.md", w.home+"/notes.md")
+	w.refused(deny, Read, "~/share/hello.txt", `~/share is in "deny" of the tool read`)
 }
 
 // What is protected is touched by no tool, whatever it is allowed.
 func TestProtected(t *testing.T) {
 	w := newWorld(t)
-	for _, a := range []Access{{Tool: "read"}, {Tool: "read", Allow: paths("/"), Peer: true}, {Tool: "read", Allow: paths("~/.ssh")}} {
+	for _, a := range []Access{{Tool: "read"}, {Tool: "read", Allow: paths("/")}, {Tool: "read", Allow: paths("~/.ssh")}} {
 		for _, op := range []Op{Read, Write, Delete} {
 			w.refused(a, op, "~/.ssh", ruleSSH)
 			w.refused(a, op, "~/.ssh/id_ed25519", ruleSSH)
@@ -248,10 +245,6 @@ func TestPathsOfTheTool(t *testing.T) {
 			t.Errorf("%q: %q, %v", path, got, err)
 		}
 	}
-	peer := Access{Tool: "read", Allow: &[]string{"/"}, Peer: true}
-	if got, err := w.check(peer, Read, "notes.md"); err == nil || got != "" || err.Error() != `the path "notes.md" has to be absolute or start with ~: a peer names a path in full` {
-		t.Errorf("a peer: %q, %v", got, err)
-	}
 	g := *w.guard
 	g.Workspace = w.home + "/share"
 	if c, err := g.Checker(a); err != nil {
@@ -301,7 +294,7 @@ func TestSecrets(t *testing.T) {
 	}
 	// A secret that is not there yet does not hide the one after it.
 	w.guard.Secrets = []string{w.node + "/config.json.lock", w.node + "/config.json"}
-	for _, a := range []Access{{Tool: "read"}, {Tool: "read", Allow: paths("/"), Peer: true}} {
+	for _, a := range []Access{{Tool: "read"}, {Tool: "read", Allow: paths("/")}} {
 		for _, path := range []string{
 			"~/.config/ouroboros/config.json", "~/.config/ouroboros/config.json.lock",
 			"~/share/link", "~/share/node/config.json", "~/share/hard",
@@ -422,7 +415,7 @@ func TestLinksAndDots(t *testing.T) {
 	w.link("hello.txt", w.home+"/share/again")
 	w.file(w.root+"/elsewhere/deep/x", "")
 	w.link(w.root+"/elsewhere/deep", w.home+"/share/deep")
-	a := Access{Tool: "read", Allow: paths("~/share"), Peer: true}
+	a := Access{Tool: "read", Allow: paths("~/share")}
 
 	w.refused(a, Read, "~/share/keys/id_ed25519", ruleSSH)
 	w.refused(a, Read, "~/share/sub/key", ruleSSH)
@@ -445,7 +438,7 @@ func TestLinksAndDots(t *testing.T) {
 	w.refused(a, Delete, "~/share/keys/", ruleSSH)
 
 	// An allowed place that is a link allows where it leads.
-	b := Access{Tool: "read", Allow: paths("~/share/deep"), Peer: true}
+	b := Access{Tool: "read", Allow: paths("~/share/deep")}
 	w.allowed(b, Read, w.root+"/elsewhere/deep/x", w.root+"/elsewhere/deep/x")
 	w.allowed(b, Read, "~/share/deep/x", w.root+"/elsewhere/deep/x")
 
@@ -484,7 +477,7 @@ func TestSourceOfOuro(t *testing.T) {
 	w.file(src+"/go.mod", "module ouroboros\n")
 	w.file(src+"/internal/guard/guard.go", "package guard")
 	a := Access{Tool: "edit"}
-	for _, path := range []string{"internal/guard/guard.go", "internal/a2a/new.go", "go.mod", "Makefile", "internal/cli/cli.go"} {
+	for _, path := range []string{"internal/guard/guard.go", "internal/session/new.go", "go.mod", "Makefile", "internal/cli/cli.go"} {
 		for _, op := range []Op{Write, Delete} {
 			w.allowed(a, op, src+"/"+path, src+"/"+path)
 		}
@@ -565,12 +558,6 @@ func TestBox(t *testing.T) {
 	p, err = w.guard.Box(Access{Tool: "bash", Allow: paths("~/share")}, false)
 	if err != nil || !slices.Equal(p.Writable, []string{w.home + "/share", w.home + "/tmp", w.home + "/work"}) {
 		t.Errorf("with allow: %+v, %v", p, err)
-	}
-	if p, err := w.guard.Box(Access{Tool: "bash", Allow: paths("~/share"), Peer: true}, false); err != nil || !slices.Equal(p.Writable, []string{w.home + "/share"}) {
-		t.Errorf("a peer with allow: %+v, %v", p, err)
-	}
-	if p, err := w.guard.Box(Access{Tool: "bash", Peer: true}, false); err != nil || len(p.Writable) != 0 {
-		t.Errorf("for a peer: %+v, %v", p, err)
 	}
 
 	// Rules that cannot be read run nothing.

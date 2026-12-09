@@ -152,21 +152,18 @@ func (s *modelScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		s.sel = cycle(s.sel, -1, len(s.choices))
 	case "down", "j":
 		s.sel = cycle(s.sel, 1, len(s.choices))
-	case "enter", "p", "f":
+	case "enter", "f":
 		if s.busy != "" || s.err != nil || s.sel >= len(s.choices) {
 			return nil
 		}
 		picked := s.choices[s.sel]
 		access := s.lists[picked.access].Access
 		if s.scope != scopeNode {
-			// Peers and fallbacks are those of the node, not of a scope.
+			// Fallbacks are those of the node, not of a scope.
 			if msg.String() != "enter" {
 				return nil
 			}
 			return s.pickForScope(m, access, picked.model)
-		}
-		if msg.String() == "p" {
-			return s.pickForPeers(m, access, picked.model)
 		}
 		if msg.String() == "f" {
 			return s.toggleFallback(m, access, picked.model)
@@ -191,20 +188,6 @@ func (s *modelScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-// pickForPeers makes model of access what peers are answered with, or, if
-// it is that already, lets them be answered with the model of the node
-// again.
-func (s *modelScreen) pickForPeers(m *Model, access plugin.SetupAccess, model string) tea.Cmd {
-	if s.forPeers(m, access, model) {
-		return func() tea.Msg {
-			return actionMsg{"peers are answered with the model of the node again", m.backend.SetPeerModel("", "")}
-		}
-	}
-	return func() tea.Msg {
-		return actionMsg{"peers are answered with " + model + " of " + access.Label, m.backend.SetPeerModel(access.ID, model)}
-	}
 }
 
 // pickForScope makes model of access what the scope is answered with, or, if
@@ -286,12 +269,6 @@ func (s *modelScreen) text(m *Model) string {
 	return model
 }
 
-// forPeers reports whether model of access is what the owner chose to
-// answer peers with.
-func (s *modelScreen) forPeers(m *Model, access plugin.SetupAccess, model string) bool {
-	return access.ID == m.status.PeerAccess && model == m.status.PeerModel
-}
-
 // modelView shows, in a dialog, the models of the accesses, the one in use
 // marked and the one selected ready to be set with enter.
 func (s *modelScreen) view(m *Model) (string, []hit) {
@@ -356,9 +333,6 @@ func (s *modelScreen) list(m *Model, width, height int) ([]string, []int) {
 			name := ansi.Truncate(model, max(0, width-14), "…")
 			if l.Access.Active && model == m.status.Model {
 				name += mutedStyle.Render("  in use")
-			}
-			if s.forPeers(m, l.Access, model) {
-				name += mutedStyle.Render("  for peers")
 			}
 			if l.Access.ID == m.status.SessionAccess && model == m.status.SessionModel {
 				name += mutedStyle.Render("  for sessions")

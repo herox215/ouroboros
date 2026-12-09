@@ -83,7 +83,7 @@ func TestSessionsScreen(t *testing.T) {
 		!strings.HasPrefix(lines[1], "wait for beta ") || !strings.HasPrefix(lines[2], "first question  ") {
 		t.Fatalf("sessions %q\n%s", lines, view(m))
 	}
-	if !strings.Contains(view(m), "3 sessions") || strings.TrimSpace(footer(m)) != "type to filter · ↑↓ select · enter show · ctrl+d delete · tab yours/peers · esc back" {
+	if !strings.Contains(view(m), "3 sessions") || strings.TrimSpace(footer(m)) != "type to filter · ↑↓ select · enter show · ctrl+d delete · esc back" {
 		t.Fatalf("view:\n%s", view(m))
 	}
 	// Only the session whose answer is on its way moves.
@@ -460,106 +460,6 @@ func TestDeleteSession(t *testing.T) {
 	}
 }
 
-// tab lists the conversations of peers with the agent. enter shows one, only
-// to read: who wrote what, and nothing can be sent there. d pressed twice
-// deletes it. What was typed stays with the session of the owner.
-func TestPeerConversations(t *testing.T) {
-	m, b := newModel(t)
-	now := time.Now() // a time of today is shown without its date
-	at := time.Date(now.Year(), now.Month(), now.Day(), 14, 0, 0, 0, time.Local)
-	b.peers = []plugin.SessionInfo{
-		{ID: "peer-aa/c1", Peer: "beta", Title: "hello alpha", Last: at},
-		{ID: "peer-aa/c2", Peer: "beta", Title: "second", Last: at.Add(-time.Hour)},
-	}
-	b.read = map[string][]Event{"peer-aa/c1": {
-		{Kind: plugin.SessionMessage, Text: "hello alpha", At: at},
-		{Kind: plugin.SessionAnswer, Text: "hello beta", At: at},
-		{Kind: plugin.SessionMessage, Text: "still on its way", At: at},
-	}}
-	mine := m.chat
-	m.input.SetValue("typed for mine")
-	m.Update(ctrlS)
-	m.Update(m.sessions.loadPeers(m))
-	press(m, "tab")
-	lines := sessionLines(m)
-	if !m.sessions.peerTab || len(lines) != 2 || lines[0] != "▸ beta: hello alpha  14:00" || !strings.Contains(view(m), "Sessions · Peers  how peers talked with alpha, only to read") ||
-		!strings.Contains(view(m), "2 conversations") {
-		t.Fatalf("peers %q\n%s", lines, view(m))
-	}
-
-	m.Update(press(m, "enter")())
-	c := m.chat
-	if m.screen != screenChat || c.peer != "beta" || c.pending || m.input.Value() != "" || mine.draft != "typed for mine" {
-		t.Fatalf("shown %+v, input %q", c, m.input.Value())
-	}
-	if v := view(m); !strings.Contains(v, "beta · only to read") || !strings.Contains(v, "beta · 14:00") || !strings.Contains(v, "hello beta") {
-		t.Fatalf("view:\n%s", v)
-	}
-	m.input.SetValue("hi")
-	if cmd := press(m, "enter"); cmd != nil {
-		t.Fatal("nothing is sent")
-	}
-	if m.notice != "this is how beta and alpha talked: it is only to read · /new" || !m.noticeErr || len(b.messages()) != 0 {
-		t.Fatalf("notice %q, sent %v", m.notice, b.messages())
-	}
-	if cmd := m.watch(c); cmd != nil {
-		t.Fatal("a conversation of a peer is not watched")
-	}
-
-	// Back on the screen it is selected among the peers; listed anew, it
-	// stays the one shown.
-	m.Update(ctrlS)
-	m.Update(m.sessions.loadPeers(m))
-	if !m.sessions.peerTab || m.sessions.sel != 0 || m.sessions.peers[0] != c {
-		t.Fatalf("selected %d of %+v", m.sessions.sel, m.sessions.peers)
-	}
-	// What the node does not give is said, and the list stays.
-	b.fail = map[string]error{"read": errors.New("gone"), "peers": errors.New("not running")}
-	m.Update(m.sessions.loadPeers(m))
-	press(m, "down")
-	m.Update(press(m, "enter")())
-	if m.notice != "not read: gone" || m.chat != c || len(m.sessions.peers) != 2 {
-		t.Fatalf("notice %q", m.notice)
-	}
-	b.fail = nil
-
-	// Deleted, the one shown gives way to a new session.
-	m.Update(ctrlS)
-	if cmd := press(m, "ctrl+d"); cmd != nil || m.notice != "press ctrl+d again to delete the conversation of beta “hello alpha”" {
-		t.Fatalf("first ctrl+d: %q", m.notice)
-	}
-	_, watch := m.Update(press(m, "ctrl+d")())
-	drive(t, m, watch, func() bool { return true })
-	if len(b.peers) != 1 || len(m.sessions.peers) != 1 || m.chat.peer != "" || m.chat == mine || m.notice != "deleted “hello alpha”" {
-		t.Fatalf("peers %+v, shown %+v, notice %q", m.sessions.peers, m.chat, m.notice)
-	}
-
-	// From a conversation of a peer, what is typed goes along to a session.
-	m.Update(press(m, "enter")())
-	m.input.SetValue("more ")
-	m.Update(ctrlS)
-	press(m, "tab")
-	rows := m.sessions.rows(m)
-	m.sessions.sel = slices.Index(rows, mine)
-	m.Update(press(m, "enter"))
-	if m.chat != mine || m.input.Value() != "more typed for mine" {
-		t.Fatalf("shown %+v, input %q", m.chat, m.input.Value())
-	}
-
-	// Without peers there is nothing to select.
-	b.peers = nil
-	m.Update(ctrlS)
-	m.Update(m.sessions.loadPeers(m))
-	press(m, "tab")
-	if cmd := press(m, "ctrl+d", "enter", "up"); cmd != nil || len(sessionLines(m)) != 0 || !strings.Contains(view(m), "0 conversations") {
-		t.Fatalf("empty:\n%s", view(m))
-	}
-	press(m, "esc")
-	if m.screen != screenChat {
-		t.Fatal("esc goes back")
-	}
-}
-
 // A session that is built anew still waits for its answer only if it did
 // before and nothing of it is known yet: one that did not wait does not
 // start to, and what is known says itself whether an answer is on its way.
@@ -610,24 +510,6 @@ func TestSessionsAfterAWatchedOne(t *testing.T) {
 	}
 }
 
-// The conversations of peers listed anew leave the selection among the
-// sessions as it is; among no peers there is none to follow.
-func TestPeersListedAnewKeepTheSelection(t *testing.T) {
-	m, _ := newModel(t)
-	m.conversation("a").title, m.conversation("b").title = "a", "b"
-	m.Update(ctrlS)
-	m.sessions.sel = 1
-	peers := peersMsg{list: []plugin.SessionInfo{{ID: "peer-aa/c1", Peer: "beta", Title: "hello"}}}
-	if m.sessions.peersLoaded(m, peers); m.sessions.sel != 1 {
-		t.Fatalf("selected %d", m.sessions.sel)
-	}
-	m.sessions.peers = nil
-	press(m, "tab")
-	if m.sessions.peersLoaded(m, peers); !m.sessions.peerTab || m.sessions.sel != 0 || len(m.sessions.peers) != 1 {
-		t.Fatalf("selected %d of %v", m.sessions.sel, m.sessions.peers)
-	}
-}
-
 // down stops at the last session, and a selection past the end stands for
 // the last one.
 func TestSessionSelectionStopsAtTheLast(t *testing.T) {
@@ -644,11 +526,6 @@ func TestSessionSelectionStopsAtTheLast(t *testing.T) {
 	}
 	if m.chat != m.chats["a"] || m.notice != "" {
 		t.Fatalf("shown %+v, notice %q", m.chat, m.notice)
-	}
-	m.sessions.peers = []*conversation{{contextID: "peer-aa/c1", peer: "beta", title: "hello"}}
-	m.screen, m.sessions.peerTab, m.sessions.sel = screenSessions, true, 5
-	if cmd := press(m, "enter"); cmd == nil {
-		t.Fatal("the last conversation of a peer should be read")
 	}
 }
 
@@ -764,6 +641,12 @@ func TestSessionsFilter(t *testing.T) {
 	if len(sessionLines(m)) != 0 || !strings.Contains(view(m), "nothing here has “zzz” in it") {
 		t.Fatalf("nothing:\n%s", view(m))
 	}
+	if press(m, "enter"); m.screen != screenSessions {
+		t.Fatal("enter on an empty list does nothing")
+	}
+	if press(m, "ctrl+d"); m.screen != screenSessions {
+		t.Fatal("ctrl+d on an empty list does nothing")
+	}
 	if press(m, "esc"); m.sessions.filter != "" || m.screen != screenSessions {
 		t.Fatal("esc takes the filter back first")
 	}
@@ -831,23 +714,6 @@ func TestSessionTitleIsCut(t *testing.T) {
 	m.Update(ctrlS)
 	if lines := sessionLines(m); !slices.Contains(lines, "▸ a title much too l…  · shown") {
 		t.Fatalf("listed %q", lines)
-	}
-}
-
-// Opening the sessions screen asks the node for its sessions and for the
-// conversations of its peers.
-func TestOpeningTheSessionsAsksForThePeers(t *testing.T) {
-	m, b := newModel(t)
-	b.peers = []plugin.SessionInfo{{ID: "peer/1", Peer: "luna", Title: "hello"}}
-	batch, ok := m.openSessions()().(tea.BatchMsg)
-	if !ok || len(batch) != 2 {
-		t.Fatalf("opening asks for %d things", len(batch))
-	}
-	for _, cmd := range batch {
-		m.Update(cmd())
-	}
-	if len(m.sessions.peers) != 1 || m.sessions.peers[0].peer != "luna" || m.screen != screenSessions {
-		t.Fatalf("peers %+v", m.sessions.peers)
 	}
 }
 

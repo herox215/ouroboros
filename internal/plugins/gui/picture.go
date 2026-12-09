@@ -220,9 +220,6 @@ func pictureOutput(sessions plugin.Sessions, files *guard.Guard, store pictures,
 // file at its path, or an attachment of the conversation, kept in the profile
 // and told to the thread the window shows.
 func showPicture(ctx context.Context, sessions plugin.Sessions, files *guard.Guard, store pictures, request plugin.GatewayImageRequest) (string, error) {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return "", errors.New("showing pictures is owner-only")
-	}
 	if (request.Path == "") == (request.Attachment == 0) {
 		return "", errors.New("give either a path or an attachment")
 	}

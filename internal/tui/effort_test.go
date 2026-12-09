@@ -77,13 +77,6 @@ func TestEffort(t *testing.T) {
 	}
 	b.fail = nil
 
-	// The conversation of a peer has no effort to set.
-	m.chat.peer = "beta"
-	if run(m, "/effort"); m.screen != screenChat || !m.noticeErr || !strings.Contains(m.notice, "the model's own effort") {
-		t.Fatalf("a peer: screen %v, notice %q", m.screen, m.notice)
-	}
-	m.chat.peer = ""
-
 	b.status.Configured = false
 	m.Update(m.refreshStatus())
 	if run(m, "/effort"); m.screen != screenChat || m.notice != "set up the node first: /setup" {

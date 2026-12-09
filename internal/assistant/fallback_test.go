@@ -11,7 +11,6 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 )
 
@@ -157,7 +156,7 @@ func TestFallbacksThatDoNotAnswer(t *testing.T) {
 func TestOwnerFallsBack(t *testing.T) {
 	llms := map[string]*accessLLM{"a": {name: "A", err: errQuota}, "b": {name: "B"}}
 	built := 0
-	cfg := config.Config{Access: "a", Model: "big", Name: "me", PrivateKey: identity.Generate().Private(),
+	cfg := config.Config{Access: "a", Model: "big", Name: "me", NodeID: config.NewID(),
 		Fallbacks: []config.Fallback{{Access: "gone", Model: "x"}, {Access: "b", Model: "mid"}}}
 	log := &logged{}
 	b := Builder{
@@ -195,15 +194,6 @@ func TestOwnerFallsBack(t *testing.T) {
 	cfg.Fallbacks = cfg.Fallbacks[:1]
 	if _, err := a.Ask(ctx, "c1", "hi", nil); err != errQuota || built != 5 {
 		t.Fatalf("without a fallback that is there: %v, built %d", err, built)
-	}
-	// Peers are not answered through the fallbacks of the owner.
-	cfg.Fallbacks = []config.Fallback{{Access: "b", Model: "mid"}}
-	bot, err := b.ForPeers(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bot.Respond(from("luna"), "p1", "hi"); err != errQuota || llms["b"].asked != 2 {
-		t.Fatalf("a peer: %v, the fallback was asked %d times", err, llms["b"].asked)
 	}
 }
 

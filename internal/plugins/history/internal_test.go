@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/history"
 	"ouroboros/internal/home"
@@ -44,22 +43,15 @@ func (llm) Complete(_ context.Context, _ string, msgs []openai.Message, _ []open
 	return openai.Message{ToolCalls: []openai.ToolCall{{ID: "1", Function: openai.FunctionCall{Name: "who", Arguments: "{}"}}}}, nil
 }
 
-// who names the conversation a tool runs for, and refuses a peer without a
-// key: it would be taken for the owner.
+// who names the conversation a tool runs for.
 func TestWhoWithinAConversation(t *testing.T) {
 	tool := plugin.NewTool("who", "", nil, func(ctx context.Context, _ struct{}) (string, error) {
 		w, err := who(ctx)
-		return w.Session + "/" + w.Peer, err
+		return w.Session, err
 	})
 	bot := agent.New(llm{}, "m", "s", tool)
-	if got, _ := bot.Respond(context.Background(), "c1", "hi"); got != "c1/" {
+	if got, _ := bot.Respond(context.Background(), "c1", "hi"); got != "c1" {
 		t.Errorf("owner: %q", got)
-	}
-	if got, _ := bot.Respond(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "pk"}), "c2", "hi"); got != "c2/pk" {
-		t.Errorf("peer: %q", got)
-	}
-	if got, _ := bot.Respond(a2a.WithOrigin(context.Background(), a2a.Origin{}), "c3", "hi"); got != "error: "+history.ErrScope.Error() {
-		t.Errorf("peer without key: %q", got)
 	}
 }
 

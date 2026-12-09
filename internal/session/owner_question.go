@@ -3,8 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-
-	"ouroboros/internal/a2a"
 )
 
 // OwnerQuestion asks a backend question in the thread without invoking an agent.
@@ -19,7 +17,7 @@ func (s *Service) OwnerQuestion(ctx context.Context, question json.RawMessage) (
 	}
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	se := s.get("approval-" + a2a.NewID())
+	se := s.get("approval-" + NewID())
 	se.backendQuestion = true
 	se.routed = true
 	se.cancel = cancel

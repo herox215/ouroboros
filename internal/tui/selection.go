@@ -219,7 +219,7 @@ func (m *Model) click(x, y int) (tea.Cmd, bool) {
 	}
 	if y == m.height-2 {
 		stop := left + promptWidth + m.composerInner() + 1
-		if x >= stop && x < stop+stopWidth && m.chat.pending && m.chat.peer == "" {
+		if x >= stop && x < stop+stopWidth && m.chat.pending {
 			return m.cancel(), true
 		}
 	}

@@ -110,8 +110,7 @@ type fakeBackend struct {
 	switched  bool
 
 	// fail is what fails, by the name of the request.
-	fail  map[string]error
-	nodes []PeerInfo
+	fail map[string]error
 	// debug is what SetDebug was called with, in order, and modes what
 	// SetMode was.
 	debug []bool
@@ -136,9 +135,8 @@ type fakeBackend struct {
 	// unsteers is how often a message that waits was asked back.
 	unsteers int
 
-	peers []plugin.SessionInfo // the conversations of peers
-	hits  []string             // the sessions whose content a filter was found in
-	read  map[string][]Event   // what happened in them
+	hits []string           // the sessions whose content a filter was found in
+	read map[string][]Event // what happened in them
 }
 
 func (f *fakeBackend) Gateways(ctx context.Context) ([]plugin.GatewaySettings, error) {
@@ -273,10 +271,6 @@ func (f *fakeBackend) Delete(ctx context.Context, id string) error {
 	if err := f.fail["delete"]; err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(f.peers, func(p plugin.SessionInfo) bool { return p.ID == id }); i >= 0 {
-		f.peers = slices.Delete(f.peers, i, i+1)
-		return nil
-	}
 	return f.sessions.Delete(ctx, id)
 }
 
@@ -285,18 +279,6 @@ func (f *fakeBackend) Find(ctx context.Context, query string) ([]string, error) 
 	return f.hits, nil
 }
 
-func (f *fakeBackend) Peers(ctx context.Context) ([]plugin.SessionInfo, error) {
-	if err := f.fail["peers"]; err != nil {
-		return nil, err
-	}
-	return f.peers, nil
-}
-func (f *fakeBackend) Nodes(ctx context.Context) ([]PeerInfo, error) {
-	if err := f.fail["nodes"]; err != nil {
-		return nil, err
-	}
-	return f.nodes, nil
-}
 func (f *fakeBackend) Jobs(ctx context.Context) ([]plugin.Job, error) {
 	if err := f.fail["jobs"]; err != nil {
 		return nil, err
@@ -366,13 +348,6 @@ func (f *fakeBackend) ToggleFallback(access, model string) ([]Fallback, error) {
 		f.fallbacks = append(f.fallbacks, this)
 	}
 	return slices.Clone(f.fallbacks), nil
-}
-func (f *fakeBackend) SetPeerModel(access, model string) error {
-	if err := f.fail["setpeermodel"]; err != nil {
-		return err
-	}
-	f.status.PeerAccess, f.status.PeerModel = access, model
-	return nil
 }
 func (f *fakeBackend) SetSessionModel(access, model string) error {
 	if err := f.fail["setsessionmodel"]; err != nil {

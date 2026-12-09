@@ -1,16 +1,34 @@
 package files_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"ouroboros/internal/assistant"
+	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
+	"ouroboros/internal/kernel"
 	"ouroboros/plugin"
 )
+
+func askWithPlugins(t *testing.T, s cli.Settings, message string) (string, error) {
+	t.Helper()
+	k := kernel.New()
+	if err := k.Start(cli.Plugins(s, cli.Terminal{})...); err != nil {
+		t.Fatal(err)
+	}
+	defer k.Stop()
+	a, ok := kernel.Service[*assistant.Assistant](k)
+	if !ok {
+		t.Fatal("no assistant service")
+	}
+	return a.Ask(context.Background(), "chat", message, nil)
+}
 
 // user makes a home directory for the user of the test, with files in it.
 func user(t *testing.T) string {
@@ -21,7 +39,7 @@ func user(t *testing.T) string {
 	}
 	t.Setenv("HOME", home)
 	for path, content := range map[string]string{
-		"notes.md": "hello\n", "share/hello.txt": "hello peer\n", "share/inbox/keep/x": "kept\n", ".ssh/id_ed25519": "key\n",
+		"notes.md": "hello\n", "share/hello.txt": "hello world\n", "share/inbox/keep/x": "kept\n", ".ssh/id_ed25519": "key\n",
 	} {
 		os.MkdirAll(filepath.Dir(filepath.Join(home, path)), 0o755)
 		if err := os.WriteFile(filepath.Join(home, path), []byte(content), 0o644); err != nil {
@@ -48,11 +66,11 @@ func TestOwnerWorksWithFiles(t *testing.T) {
 	}
 	chat := func(tool string, args map[string]any) string {
 		t.Helper()
-		out, err := clitest.Run(t, s, "", "chat", call(tool, args))
+		out, err := askWithPlugins(t, s, call(tool, args))
 		if err != nil {
 			t.Fatalf("%s: %v", tool, err)
 		}
-		return strings.TrimSuffix(strings.TrimPrefix(out, "[gpt-4o] turns=3 last="), "\n")
+		return strings.TrimPrefix(out, "[gpt-4o] turns=3 last=")
 	}
 
 	if got := chat("read", map[string]any{"path": "~/notes.md"}); got != "hello\n" {
@@ -79,7 +97,7 @@ func TestOwnerWorksWithFiles(t *testing.T) {
 	}
 	for tool, args := range map[string]map[string]any{
 		"read":   {"path": "~/.ssh/id_ed25519"},
-		"write":  {"path": filepath.Join(s.Home, "contacts.json"), "content": "{}"},
+		"write":  {"path": filepath.Join(s.Home, "state.json"), "content": "{}"},
 		"edit":   {"path": filepath.Join(s.Home, "config.json"), "old": "alpha", "new": "omega"},
 		"delete": {"path": s.Home, "recursive": true},
 	} {
@@ -130,65 +148,7 @@ func TestOwnerWorksWithFiles(t *testing.T) {
 	}
 }
 
-// A peer reaches the files its owner shares, and nothing else.
-func TestPeerWorksWithSharedFiles(t *testing.T) {
-	home := user(t)
-	beta := clitest.Settings(t)
-	cfg := clitest.NodeConfig(beta)
-	cfg.Name, cfg.Model = "beta", "gpt-4o-mini"
-	cfg.Tools = &config.Tools{A2A: []config.Entry{
-		{Tool: "read", Settings: json.RawMessage(`{"allow": ["~/share"]}`)},
-		{Tool: "list", Settings: json.RawMessage(`{"allow": ["~/share"]}`)},
-		{Tool: "write", Settings: json.RawMessage(`{"allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}`)},
-		{Tool: "edit"},
-	}}
-	clitest.StartNode(t, beta, cfg)
-	alpha := clitest.Settings(t)
-	clitest.StartNode(t, alpha, clitest.NodeConfig(alpha))
-	clitest.Finds(alpha, beta)
-	clitest.Trust(t, alpha, beta, "beta")
-	clitest.Trust(t, beta, alpha, "alpha")
-	ask := func(tool string, args map[string]any) string {
-		t.Helper()
-		out, err := clitest.Run(t, alpha, "", "ask", "beta", call(tool, args))
-		if err != nil {
-			t.Fatalf("%s: %v", tool, err)
-		}
-		return strings.TrimSuffix(strings.TrimPrefix(out, "[gpt-4o-mini] turns=3 last="), "\n")
-	}
-
-	if got := ask("read", map[string]any{"path": "~/share/hello.txt"}); got != "hello peer\n" {
-		t.Errorf("read: %q", got)
-	}
-	if got := ask("list", map[string]any{"path": "~/share"}); got != "hello.txt (11 bytes)\ninbox/" {
-		t.Errorf("list: %q", got)
-	}
-	if got := ask("write", map[string]any{"path": "~/share/inbox/from-alpha.txt", "content": "hi"}); got != "created ~/share/inbox/from-alpha.txt (2 bytes)" {
-		t.Errorf("write: %q", got)
-	}
-	for tool, args := range map[string]map[string]any{
-		"read":  {"path": "~/notes.md"},
-		"list":  {"path": "~"},
-		"write": {"path": "~/share/inbox/keep/x", "content": "gone"},
-		"edit":  {"path": "~/share/hello.txt", "old": "hello", "new": "bye"}, // listed without "allow": nowhere
-	} {
-		if got := ask(tool, args); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, " is refused: ") {
-			t.Errorf("%s %v: %q", tool, args, got)
-		}
-	}
-	// A tool that is not listed is no tool for a peer.
-	if got := ask("delete", map[string]any{"path": "~/share/hello.txt"}); !strings.HasPrefix(got, "[gpt-4o-mini] turns=1 ") {
-		t.Errorf("delete: %q", got)
-	}
-	for path, want := range map[string]string{"share/hello.txt": "hello peer\n", "share/inbox/keep/x": "kept\n", "share/inbox/from-alpha.txt": "hi"} {
-		if b, _ := os.ReadFile(filepath.Join(home, path)); string(b) != want {
-			t.Errorf("%s: %q", path, b)
-		}
-	}
-}
-
-// Settings a tool does not take keep the node from starting and the chat
-// from answering.
+// Settings a tool does not take keep the assistant from answering.
 func TestSettingsAreChecked(t *testing.T) {
 	user(t)
 	s := clitest.Settings(t)
@@ -198,21 +158,16 @@ func TestSettingsAreChecked(t *testing.T) {
 		`{"allow": ["share"]}`:  `the path "share" has to be absolute or start with ~`,
 	} {
 		cfg := clitest.NodeConfig(s)
-		cfg.Tools = &config.Tools{A2A: []config.Entry{{Tool: "read", Settings: json.RawMessage(settings)}}}
-		config.Save(s.Home, cfg)
-		if _, err := clitest.Run(t, s, "", "serve"); err == nil || !strings.Contains(err.Error(), "tools.a2a: settings of the tool read: ") || !strings.Contains(err.Error(), want) {
-			t.Errorf("a2a %s: %v", settings, err)
-		}
 		cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "read", Settings: json.RawMessage(settings)}}}
 		config.Save(s.Home, cfg)
-		if _, err := clitest.Run(t, s, "", "chat", "hi"); err == nil || !strings.Contains(err.Error(), "tools.h2a: settings of the tool read: ") || !strings.Contains(err.Error(), want) {
+		if _, err := askWithPlugins(t, s, "hi"); err == nil || !strings.Contains(err.Error(), "tools.h2a: settings of the tool read: ") || !strings.Contains(err.Error(), want) {
 			t.Errorf("h2a %s: %v", settings, err)
 		}
 	}
 	cfg := clitest.NodeConfig(s)
-	cfg.Tools = &config.Tools{A2A: []config.Entry{{Tool: "list_peers", Settings: json.RawMessage(`{"allow": ["~"]}`)}}}
+	cfg.Tools = &config.Tools{H2A: []config.Entry{{Tool: "history_sessions", Settings: json.RawMessage(`{"allow": ["~"]}`)}}}
 	config.Save(s.Home, cfg)
-	if _, err := clitest.Run(t, s, "", "serve"); err == nil || !strings.Contains(err.Error(), "tools.a2a: the tool list_peers takes no settings") {
+	if _, err := askWithPlugins(t, s, "hi"); err == nil || !strings.Contains(err.Error(), "tools.h2a: the tool history_sessions takes no settings") {
 		t.Errorf("settings for a tool without: %v", err)
 	}
 }

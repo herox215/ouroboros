@@ -41,7 +41,7 @@ func optionsProfile(t *testing.T) (*profile, string) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("accesses %+v, %v", list, err)
 	}
-	owner := plugin.OwnerOf(dir, nil)
+	owner := plugin.OwnerOf(dir)
 	p := &profile{dir: dir, status: owner.Status, llms: ownerLLMs{Owner: owner, providers: providers}}
 	return p, list[0].ID
 }
@@ -274,10 +274,7 @@ func TestLoginKeepsSecrets(t *testing.T) {
 // again, and the owner always has a model.
 func TestSetLLM(t *testing.T) {
 	p, one := optionsProfile(t)
-	if _, err := p.setLLM(scopeThread, one, "one-small"); err != nil {
-		t.Fatal(err)
-	}
-	list, err := p.setLLM(scopePeers, one, "one-small")
+	list, err := p.setLLM(scopeThread, one, "one-small")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,13 +282,12 @@ func TestSetLLM(t *testing.T) {
 		{Scope: scopeOwner, Access: one, Model: "one-large"},
 		{Scope: scopeSessions, Access: one, Model: "one-large"},
 		{Scope: scopeThread, Access: one, Model: "one-small", Own: true},
-		{Scope: scopePeers, Access: one, Model: "one-small", Own: true},
 	}
 	if !reflect.DeepEqual(list.Scopes, want) {
 		t.Fatalf("scopes %+v", list.Scopes)
 	}
 	providers, _ := p.providerList()
-	if !reflect.DeepEqual(providers.Accesses[0].Uses, []string{"owner", "thread", "peers"}) {
+	if !reflect.DeepEqual(providers.Accesses[0].Uses, []string{"owner", "thread"}) {
 		t.Fatalf("uses %v", providers.Accesses[0].Uses)
 	}
 	if list, err = p.setLLM(scopeThread, "", ""); err != nil || list.Scopes[2].Own || list.Scopes[2].Model != "one-large" {
@@ -525,7 +521,7 @@ func TestWindowBindsTheOptions(t *testing.T) {
 	p, one := optionsProfile(t)
 	w := newWindow(p, "alpha")
 	t.Cleanup(w.Close)
-	if list, err := w.LLMs(); err != nil || len(list.Scopes) != 4 {
+	if list, err := w.LLMs(); err != nil || len(list.Scopes) != 3 {
 		t.Fatalf("%+v, %v", list, err)
 	}
 	if list, err := w.ToggleFallback(one, "one-small"); err != nil || len(list.Fallbacks) != 1 {
@@ -655,7 +651,7 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	setupProviders := func() []plugin.Provider { return []plugin.Provider{llmtest.Provider("one")} }
-	setupOwner := plugin.OwnerOf(setupDir, nil)
+	setupOwner := plugin.OwnerOf(setupDir)
 	unconfiguredSessions := &fakeSessions{steerErr: plugin.ErrNotSetUp}
 	setupProfile := &profile{
 		dir:      setupDir,
@@ -666,7 +662,7 @@ func TestOptionsThatCannotBeRead(t *testing.T) {
 	if plist, err := setupProfile.providerList(); err != nil || len(plist.Providers) != 1 || len(plist.Accesses) != 0 {
 		t.Fatalf("web setup providerList = %+v, %v", plist, err)
 	}
-	if llist, err := setupProfile.llmList(); err != nil || len(llist.Scopes) != 4 || llist.Scopes[0].Access != "" {
+	if llist, err := setupProfile.llmList(); err != nil || len(llist.Scopes) != 3 || llist.Scopes[0].Access != "" {
 		t.Fatalf("web setup llmList = %+v, %v", llist, err)
 	}
 	setupWin := newWindow(setupProfile, "web-setup")

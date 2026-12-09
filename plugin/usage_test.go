@@ -6,14 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/plugin"
 )
@@ -54,7 +52,7 @@ func TestOwnerUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	o := plugin.OwnerOf(dir, nil)
+	o := plugin.OwnerOf(dir)
 	reports, err := o.Usage(context.Background(), []plugin.Provider{p, {Name: "no-quota"}})
 	if err != nil || len(reports) != 4 || calls != 2 {
 		t.Fatalf("reports %+v, calls %d, err %v", reports, calls, err)
@@ -95,14 +93,14 @@ func TestOwnerUsageThatCannotBeRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(string(dir), "config.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if reports, err := plugin.OwnerOf(dir, nil).Usage(context.Background(), []plugin.Provider{p}); err == nil || reports != nil {
+	if reports, err := plugin.OwnerOf(dir).Usage(context.Background(), []plugin.Provider{p}); err == nil || reports != nil {
 		t.Fatalf("a configuration that cannot be read: %+v, %v", reports, err)
 	}
 	dir = home.Dir(t.TempDir())
 	if err := os.WriteFile(filepath.Join(string(dir), credentials.FileName), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if reports, err := plugin.OwnerOf(dir, nil).Usage(context.Background(), []plugin.Provider{p}); err == nil || !strings.Contains(err.Error(), credentials.FileName) || reports != nil {
+	if reports, err := plugin.OwnerOf(dir).Usage(context.Background(), []plugin.Provider{p}); err == nil || !strings.Contains(err.Error(), credentials.FileName) || reports != nil {
 		t.Fatalf("accesses that cannot be read: %+v, %v", reports, err)
 	}
 	if asked != 0 {
@@ -127,31 +125,17 @@ func TestCurrentLLMsCurrentUsageAndUsageText(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(string(badCfg), "config.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plugin.OwnerOf(badCfg, nil).CurrentLLMs(); err == nil {
+	if _, err := plugin.OwnerOf(badCfg).CurrentLLMs(); err == nil {
 		t.Fatal("expected CurrentLLMs error on broken config")
 	}
-	if _, err := plugin.OwnerOf(badCfg, nil).CurrentUsage(context.Background(), []plugin.Provider{p}); err == nil {
+	if _, err := plugin.OwnerOf(badCfg).CurrentUsage(context.Background(), []plugin.Provider{p}); err == nil {
 		t.Fatal("expected CurrentUsage error on broken config")
 	}
 
 	// Empty config has no active session or thread access.
 	emptyDir := home.Dir(t.TempDir())
-	if reports, err := plugin.OwnerOf(emptyDir, nil).CurrentUsage(context.Background(), []plugin.Provider{p}); err != nil || len(reports) != 0 {
+	if reports, err := plugin.OwnerOf(emptyDir).CurrentUsage(context.Background(), []plugin.Provider{p}); err != nil || len(reports) != 0 {
 		t.Fatalf("empty CurrentUsage: %+v, %v", reports, err)
-	}
-
-	// FIFO config succeeds on the first read and fails in Setup on the second read.
-	fifoDir := home.Dir(t.TempDir())
-	fifo := filepath.Join(string(fifoDir), "config.json")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		_ = os.WriteFile(fifo, []byte(`{}`), 0o600)
-		_ = os.WriteFile(fifo, []byte(`{`), 0o600)
-	}()
-	if _, err := plugin.OwnerOf(fifoDir, nil).CurrentUsage(context.Background(), []plugin.Provider{p}); err == nil {
-		t.Fatal("expected CurrentUsage Setup error on second read")
 	}
 
 	// Configured node with shared access across sessions and thread.
@@ -164,18 +148,18 @@ func TestCurrentLLMsCurrentUsageAndUsageText(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{
-		Access:     acc.ID,
-		Model:      "gpt-4o",
-		Name:       "alpha",
-		PrivateKey: identity.Generate().Private(),
+		Access: acc.ID,
+		Model:  "gpt-4o",
+		Name:   "alpha",
+		NodeID: config.NewID(),
 	}
 	if err := config.Save(string(dir), cfg); err != nil {
 		t.Fatal(err)
 	}
 
-	o := plugin.OwnerOf(dir, nil)
+	o := plugin.OwnerOf(dir)
 	llms, err := o.CurrentLLMs()
-	if err != nil || len(llms) != 4 || llms[0].Access != acc.ID || llms[1].Model != "gpt-4o" {
+	if err != nil || len(llms) != 3 || llms[0].Access != acc.ID || llms[1].Model != "gpt-4o" {
 		t.Fatalf("CurrentLLMs: %+v, %v", llms, err)
 	}
 

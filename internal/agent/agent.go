@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/chat"
 	"ouroboros/internal/presentation"
 )
@@ -551,8 +550,7 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 	}
 	history = append(history, copyMessages(input)...)
 	ctx = context.WithValue(ctx, talkKey{}, copyMessages(history))
-	origin, peer := a2a.OriginFrom(ctx)
-	processing := Processing{a.llm, a.model, Conversation{contextID, peer, origin}}
+	processing := Processing{a.llm, a.model, Conversation{ID: contextID}}
 	var contributions, events []chat.Message
 	var diagnostics []Diagnostic
 	emit := func(m chat.Message) error {
@@ -815,8 +813,7 @@ const maxNotes = 32
 func (a *Agent) Note(ctx context.Context, contextID, text string) error {
 	note := chat.Message{Role: "user", Content: text, Source: chat.MessageSourceFrom(ctx), PresentationID: presentation.Current(ctx)}
 	a.memory.note(contextID, note)
-	origin, peer := a2a.OriginFrom(ctx)
-	told := AnswerOutcome{Processing{a.llm, a.model, Conversation{contextID, peer, origin}}, []chat.Message{note}, "", nil}
+	told := AnswerOutcome{Processing{a.llm, a.model, Conversation{ID: contextID}}, []chat.Message{note}, "", nil}
 	var failed error
 	for _, h := range a.extensions.hooks {
 		if h.After != nil {

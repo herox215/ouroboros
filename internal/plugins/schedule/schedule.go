@@ -434,9 +434,6 @@ func strictObject(raw json.RawMessage, dst any) error {
 	return dec.Decode(dst)
 }
 func owner(ctx context.Context) error {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return errors.New("scheduled jobs are owner-only")
-	}
 	if plugin.ContextID(ctx) == "" {
 		return errors.New("scheduled jobs require an owner conversation")
 	}

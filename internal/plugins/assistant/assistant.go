@@ -4,7 +4,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/assistant"
@@ -53,7 +52,6 @@ func Plugin(dir home.Dir) plugin.Plugin {
 				return append([]agent.AnswerHook{archived}, plugin.All[plugin.AnswerHook](ctx)...)
 			},
 			Tools:     func() []agent.Tool { return plugin.All[plugin.Tool](ctx) },
-			Failures:  dir.Failures(),
 			Workspace: dir.WorkingDir(),
 		}.WithConfig(dir.Config, dir.Proposals()).WithMemories(memories.Store).WithAgents(dir.Agents()).WithAllowing(dir.Allow)
 		bot = assistant.New(dir.Config, builder, dir.Log).WithDebug(dir.Debug).WithYolo(dir.Yolo)
@@ -62,21 +60,14 @@ func Plugin(dir home.Dir) plugin.Plugin {
 	})
 }
 
-// Archived is the hook that keeps every answer that ended in archive, of the
-// owner and of every peer, the latter by its key. It comes before the hooks
-// of the plugins. A failure is its diagnostic, and leaves the answer as it
-// is.
+// Archived is the hook that keeps every answer that ended in archive. It comes
+// before the hooks of the plugins. A failure is its diagnostic, and leaves the
+// answer as it is.
 func Archived(archive *history.Archive, statistics ...func(string) history.Statistics) agent.AnswerHook {
 	return agent.AnswerHook{Name: assistant.ArchiveHook, After: func(ctx context.Context, o agent.AnswerOutcome) error {
 		who := history.Who{Session: o.Conversation.ID}
-		if o.Conversation.Peer {
-			if o.Conversation.Origin.PublicKey == "" {
-				return errors.New("a conversation of a peer without its key is not archived")
-			}
-			who.Peer = o.Conversation.Origin.PublicKey
-		}
 		terminalID := presentation.Terminal(ctx)
-		if !o.Conversation.Peer && len(statistics) > 0 {
+		if len(statistics) > 0 {
 			stats := statistics[0](who.Session)
 			stats.PresentationID = terminalID
 			return archive.Append(who, o.Messages, o.Err, stats)

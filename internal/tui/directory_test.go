@@ -79,11 +79,6 @@ func TestDirectoryCommandShowAndErrors(t *testing.T) {
 			t.Fatalf("invalid %q: notice %q, input %q", line, m.notice, m.input.Value())
 		}
 	}
-	m.chat.peer = "peer"
-	if cmd := run(m, "/cd /tmp"); cmd != nil || !m.noticeErr || b.calls != 0 {
-		t.Fatal("changed a peer conversation")
-	}
-	m.chat.peer = ""
 	m.chat.pending, m.chat.running = true, true
 	b.err = plugin.ErrBusy
 	cmd := run(m, "/cd /tmp")

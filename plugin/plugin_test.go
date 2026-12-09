@@ -7,19 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
-	"ouroboros/internal/contacts"
-	"ouroboros/internal/discovery"
 	"ouroboros/internal/kernel"
 	"ouroboros/internal/openai"
-	"ouroboros/internal/peers"
 	"ouroboros/plugin"
 )
 
@@ -145,10 +140,6 @@ func TestContributions(t *testing.T) {
 		t.Fatalf("tool %+v: %q, %v", tool, got, err)
 	}
 
-	if m := plugin.Reply("pong"); m.Text() != "pong" || m.Role != "agent" {
-		t.Fatalf("reply %+v", m)
-	}
-
 	ctx := context.Background()
 	if id := plugin.ContextID(ctx); id != "" {
 		t.Fatalf("outside an answer the conversation is %q", id)
@@ -176,50 +167,7 @@ func TestContributions(t *testing.T) {
 	if got != "true true, 1 picture image/png" || remark != "640×480" {
 		t.Fatalf("shown %q, remark %q", got, remark)
 	}
-	if _, ok := plugin.OriginFrom(ctx); ok {
-		t.Fatal("the owner's context has no origin")
-	}
-	if o, ok := plugin.OriginFrom(a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "pk"})); !ok || o.PublicKey != "pk" {
-		t.Fatalf("origin %+v, %v", o, ok)
-	}
-
-	if got := plugin.Label(plugin.Node{Name: "alpha"}); got != "alpha" {
-		t.Fatalf("label %q", got)
-	}
 	if a, b := plugin.NewID(), plugin.NewID(); a == b || len(a) != 36 {
 		t.Fatalf("IDs %q, %q", a, b)
-	}
-}
-
-// finder finds the nodes it consists of.
-type finder []discovery.Node
-
-func (f finder) Find(context.Context) ([]discovery.Node, error) { return f, nil }
-
-// The network a plugin gets is the network of the node, without the contacts
-// and the client in it. How it treats other nodes is tested in package peers.
-func TestNetwork(t *testing.T) {
-	noClient := errors.New("no client")
-	alpha := discovery.Node{ID: "abc123", Name: "alpha", PublicKey: "pk-alpha", Host: "127.0.0.1", Port: 1}
-	n := plugin.NetworkOf(&peers.Network{
-		Finder:   finder{alpha},
-		Contacts: contacts.Open(filepath.Join(t.TempDir(), "contacts.json")),
-		Client:   func() (*a2a.Client, error) { return nil, noClient },
-	})
-	ctx := context.Background()
-	if nodes, err := n.Find(ctx); err != nil || len(nodes) != 1 || nodes[0] != alpha {
-		t.Fatalf("find: %+v, %v", nodes, err)
-	}
-	if found, err := n.Peers(ctx); err != nil || len(found) != 1 || found[0].State != plugin.NotConnected {
-		t.Fatalf("peers: %+v, %v", found, err)
-	}
-	if node, err := n.Resolve(ctx, "abc"); err != nil || node != alpha {
-		t.Fatalf("resolve: %+v, %v", node, err)
-	}
-	if _, err := n.Send(ctx, alpha, "ctx", "hi"); !errors.Is(err, noClient) {
-		t.Fatalf("send: %v", err)
-	}
-	if _, err := n.Call(ctx, alpha, "example/greet", nil); !errors.Is(err, plugin.ErrNotConnected) {
-		t.Fatalf("call of a node that is not connected: %v", err)
 	}
 }

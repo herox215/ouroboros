@@ -43,9 +43,6 @@ func audioTool(l *live, files *guard.Guard) plugin.Tool {
 		"Send an audio file to the owner's Matrix room, end-to-end encrypted: a local WAV, OGG, MP3 or M4A of at most 10 MiB. It arrives at once, before the text of the current answer. Only rooms in which an allowed user talks to Ouro can receive it.",
 		[]plugin.Param{{Name: "path", Description: "The local audio file"}},
 		func(ctx context.Context, args audioArgs) (string, error) {
-			if _, peer := plugin.OriginFrom(ctx); peer {
-				return "", errors.New("sending Matrix audio is owner-only")
-			}
 			if args.Path == "" {
 				return "", errors.New("give the path of the audio file")
 			}

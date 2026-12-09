@@ -28,7 +28,6 @@ const name = "tui"
 type needs struct {
 	Console  *plugin.Console
 	Sessions plugin.Sessions
-	Network  *plugin.Network
 }
 
 // Plugin contributes the terminal UI as the command "tui" and as the front
@@ -43,7 +42,7 @@ type needs struct {
 // see Together.
 func Plugin(owner *plugin.Owner, profile func(*Profile)) plugin.Plugin {
 	return plugin.New(name, func(ctx *plugin.Context, n needs) error {
-		u := &ui{Owner: owner, ctx: ctx, sessions: n.Sessions, network: n.Network}
+		u := &ui{Owner: owner, ctx: ctx, sessions: n.Sessions}
 		const help = "chat with your agent in the terminal UI"
 		plugin.Add(ctx, plugin.Command{Name: name, Help: help, Run: func(c context.Context, _ []string) error {
 			if !n.Console.Interactive {
@@ -66,7 +65,6 @@ type ui struct {
 	*plugin.Owner
 	ctx      *plugin.Context // to read what the plugins contributed to the UI
 	sessions plugin.Sessions
-	network  *plugin.Network
 	profiles []*ui // the profiles of the node the UI shows, if it has several
 }
 
@@ -265,11 +263,7 @@ func (u *ui) Sessions(ctx context.Context) ([]plugin.SessionInfo, error) { retur
 // Delete removes the session id from the node.
 func (u *ui) Delete(ctx context.Context, id string) error { return u.sessions.Delete(ctx, id) }
 
-// Peers lists the conversations of peers the node has.
-func (u *ui) Peers(ctx context.Context) ([]plugin.SessionInfo, error) { return u.sessions.Peers(ctx) }
-
-// Find returns the sessions whose content holds query, as Sessions and Peers
-// name them.
+// Find returns the sessions whose content holds query, as Sessions names them.
 func (u *ui) Find(ctx context.Context, query string) ([]string, error) {
 	return u.sessions.Find(ctx, query)
 }
@@ -278,7 +272,7 @@ func (u *ui) Find(ctx context.Context, query string) ([]string, error) {
 // their way.
 func (u *ui) Jobs(ctx context.Context) ([]plugin.Job, error) { return u.sessions.Jobs(ctx) }
 
-// StopJob stops the job n of the session or conversation of a peer id.
+// StopJob stops the job n of the session id.
 func (u *ui) StopJob(ctx context.Context, id string, n int) error {
 	return u.sessions.StopJob(ctx, id, n)
 }
@@ -291,17 +285,6 @@ func (u *ui) Services(ctx context.Context) ([]plugin.ServiceInfo, error) {
 // StopService stops the service id.
 func (u *ui) StopService(ctx context.Context, id string) error {
 	return u.sessions.StopService(ctx, id)
-}
-
-// Read returns what happened in the conversation of a peer id, as the UI
-// shows it.
-func (u *ui) Read(ctx context.Context, id string) ([]tui.Event, error) {
-	past, err := u.sessions.Read(ctx, id)
-	events := make([]tui.Event, len(past))
-	for i, e := range past {
-		events[i] = u.event(e)
-	}
-	return events, err
 }
 
 // Contents returns what the next call of the LLM in the session id is sent,
@@ -441,18 +424,8 @@ func (u *ui) SetModel(access, model string) (bool, error) {
 	return switched, err
 }
 
-// SetPeerModel saves the model the owner picked for peers in the model
-// screen, like SetModel.
-func (u *ui) SetPeerModel(access, model string) error {
-	err := u.Owner.SetPeerModel(access, model)
-	if errors.Is(err, plugin.ErrNotSetUp) {
-		return fmt.Errorf("%w, type /setup", err)
-	}
-	return err
-}
-
 // SetSessionModel saves the model the owner picked for the sessions in the
-// model screen, like SetPeerModel.
+// model screen, like SetModel.
 func (u *ui) SetSessionModel(access, model string) error {
 	err := u.Owner.SetSessionModel(access, model)
 	if errors.Is(err, plugin.ErrNotSetUp) {
@@ -462,33 +435,11 @@ func (u *ui) SetSessionModel(access, model string) error {
 }
 
 // SetThreadModel saves the model the owner picked for the thread in the
-// model screen, like SetPeerModel.
+// model screen, like SetModel.
 func (u *ui) SetThreadModel(access, model string) error {
 	err := u.Owner.SetThreadModel(access, model)
 	if errors.Is(err, plugin.ErrNotSetUp) {
 		return fmt.Errorf("%w, type /setup", err)
 	}
 	return err
-}
-
-// Nodes lists the peers as list_peers does: the nodes that are online, and
-// the trusted ones that are not, with the state of their connection. This
-// node itself is not one.
-func (u *ui) Nodes(ctx context.Context) ([]tui.PeerInfo, error) {
-	if u.network == nil {
-		return nil, errors.New("this node has no network")
-	}
-	found, err := u.network.Peers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	set, _ := u.Owner.Settings(nil, nil) // without a configuration no node is this one
-	var out []tui.PeerInfo
-	for _, p := range found {
-		if p.ID == set.ID {
-			continue
-		}
-		out = append(out, tui.PeerInfo{Name: p.Name, ID: p.ID, Model: p.Model, State: p.State.String(), About: p.About})
-	}
-	return out, nil
 }

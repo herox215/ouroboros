@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"ouroboros/internal/a2a"
 )
 
 func TestBackendSettings(t *testing.T) {
@@ -124,11 +123,7 @@ func TestRemoteCDPOwnershipAndIsolation(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Hello") {
 		t.Fatalf("open: %q %v", out, err)
 	}
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-	if _, err := backendCall(peer, b, s, `{"action":"read"}`); err != nil {
-		t.Fatal(err)
-	}
-	owner2, ownerProcess, err := b.conversation(ctx, "/owner-2", false, false, nil)
+	owner2, ownerProcess, err := b.conversation(ctx, "/owner-2", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +132,8 @@ func TestRemoteCDPOwnershipAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next != 3 {
-		t.Fatalf("contexts=%d, want owner and peer conversations isolated", next)
+	if next != 2 {
+		t.Fatalf("contexts=%d, want conversations isolated", next)
 	}
 	if len(f.started) != 0 {
 		t.Fatal("remote fell back to local")

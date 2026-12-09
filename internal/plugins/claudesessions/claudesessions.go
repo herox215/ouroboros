@@ -4,14 +4,12 @@
 // The transcripts are below ~/.claude/projects, see package claudesessions;
 // Claude Code owns them and this plugin only reads them.
 //
-// They are the owner's own work, so only the owner reaches them; a peer gets
-// an error. What was read is logged without what was said in it.
+// What was read is logged without what was said in it.
 package claudesessions
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,9 +140,6 @@ func (s *sessions) tools() []plugin.Tool {
 				`"until":{"type":"string","description":"only sessions begun at or before this day, 2006-01-02"},` +
 				`"limit":{"type":"integer","description":"how many sessions at most, ` + strconv.Itoa(claudesessions.DefaultSessions) + ` if left out"}}}`,
 			Run: run(Sessions, func(ctx context.Context, args sessionArgs) (string, error) {
-				if err := owned(ctx); err != nil {
-					return "", err
-				}
 				since, until, err := moment(args.Since, args.Until)
 				if err != nil {
 					return "", err
@@ -169,9 +164,6 @@ func (s *sessions) tools() []plugin.Tool {
 				`"limit":{"type":"integer","description":"how many hits at most, ` + strconv.Itoa(claudesessions.DefaultHits) + ` if left out"}},` +
 				`"required":["query"]}`,
 			Run: run(Search, func(ctx context.Context, args searchArgs) (string, error) {
-				if err := owned(ctx); err != nil {
-					return "", err
-				}
 				since, until, err := moment(args.Since, args.Until)
 				if err != nil {
 					return "", err
@@ -200,9 +192,6 @@ func (s *sessions) tools() []plugin.Tool {
 				`"only":{"type":"string","enum":[` + only + `],"description":"which records: all (the default), what the user asked, what the assistant answered and thought, the calls of tools, or what the tools returned"}},` +
 				`"required":["session"]}`,
 			Run: run(Read, func(ctx context.Context, args readArgs) (string, error) {
-				if err := owned(ctx); err != nil {
-					return "", err
-				}
 				since, until, err := moment(args.Since, args.Until)
 				if err != nil {
 					return "", err
@@ -227,9 +216,6 @@ func (s *sessions) tools() []plugin.Tool {
 				`"until":{"type":"string","description":"only calls up to this day, 2006-01-02"},` +
 				`"limit":{"type":"integer","description":"how many calls at most, ` + strconv.Itoa(claudesessions.DefaultCalls) + ` if left out"}}}`,
 			Run: run(Calls, func(ctx context.Context, args callArgs) (string, error) {
-				if err := owned(ctx); err != nil {
-					return "", err
-				}
 				since, until, err := moment(args.Since, args.Until)
 				if err != nil {
 					return "", err
@@ -241,14 +227,6 @@ func (s *sessions) tools() []plugin.Tool {
 			}),
 		},
 	}
-}
-
-// owned refuses a peer: the transcripts are the owner's own work.
-func owned(ctx context.Context) error {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return errPeer
-	}
-	return nil
 }
 
 // moment reads the two ends of a time range as the owner writes them: a day,
@@ -303,6 +281,3 @@ func failed(err error) string {
 	}
 	return ", failed: " + err.Error()
 }
-
-// errPeer is what a peer is told: the transcripts are the owner's own work.
-var errPeer = errors.New("the Claude Code sessions are the work of the owner of this node, and only the owner reads them")

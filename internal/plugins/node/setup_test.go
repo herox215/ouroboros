@@ -13,7 +13,6 @@ import (
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
 	"ouroboros/internal/home"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/llm/llmtest"
 	"ouroboros/internal/openai"
@@ -154,10 +153,10 @@ func TestSetupWritesTheTools(t *testing.T) {
 	// gets what is protected.
 	s = testSettings(t)
 	old := nodeConfig(s)
-	old.Tools = &config.Tools{A2A: config.Named("list_peers")}
+	old.Tools = &config.Tools{H2A: config.Named("read")}
 	w, _ = newWizard(s, "\n\n\n")
 	cfg, err := w.run(context.Background(), existing(t, s, old))
-	want := &config.Tools{A2A: config.Named("list_peers"), Protected: config.DefaultTools().Protected}
+	want := &config.Tools{H2A: config.Named("read"), Protected: config.DefaultTools().Protected}
 	if err != nil || !reflect.DeepEqual(cfg.Tools, want) {
 		t.Fatalf("a node from before: %+v, %v", cfg.Tools, err)
 	}
@@ -168,7 +167,7 @@ func TestSetupWritesTheTools(t *testing.T) {
 func TestSetupKeepsExistingValues(t *testing.T) {
 	s := testSettings(t)
 	old := nodeConfig(s)
-	old.PrivateKey = identity.Generate().Private()                         // and with it the ID of the node
+	old.NodeID = config.NewID()                                            // and with it the ID of the node
 	old.Tools = &config.Tools{H2A: config.Named(), Protected: &[]string{}} // the owner's decision to protect nothing
 	want := existing(t, s, old)
 	before, _ := home.Dir(s.Home).Credentials().Get(want.Access)

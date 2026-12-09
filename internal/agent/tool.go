@@ -70,19 +70,13 @@ type Tool struct {
 	// Options are the settings Configure takes, for the owner to set them
 	// one by one: see OptionsOf. Configurable fills them in.
 	Options []Option
-	// OwnerOnly says that the tool is for the owner of the node alone: the
-	// agent that answers peers never gets it, and listing it for peers is an
-	// error.
+	// OwnerOnly says that the tool is for the owner's agent alone: delegated
+	// helpers never get it.
 	OwnerOnly bool
 	// ThreadOnly says that the tool is for the thread alone, the one
-	// conversation of the owner: the agent that answers the sessions never
-	// gets it, and neither does a peer.
+	// conversation of the owner: the agent that answers the sessions and
+	// delegated helpers never get it.
 	ThreadOnly bool
-	// Trusted says that the tool reaches beyond what a tool for files keeps
-	// to, like running commands or building ouro: a peer gets it only when
-	// the list of the tools of that very peer names it, never with every
-	// tool and never in the list of all peers.
-	Trusted bool
 	// Verbatim says that the result of the tool is always shown as it is: it
 	// is instructions to read as they are now, not data to look something up
 	// in, so it is not left out as lines an earlier result of the same

@@ -131,9 +131,9 @@ func TestSplashIsDrawnAsItWas(t *testing.T) {
 		want string
 	}{
 		{92, 10, 480 * time.Millisecond, "da7cf987"},
-		{92, 10, 1600 * time.Millisecond, "fb9ccc58"},
+		{92, 10, 1600 * time.Millisecond, "41d108eb"},
 		{92, 9, 0, "a20f5756"},
-		{84, 30, 2400 * time.Millisecond, "502fcf97"},
+		{84, 30, 2400 * time.Millisecond, "eed86505"},
 	} {
 		frame := drawSplash(tt.w, tt.h, tt.at, false)
 		if got := drawn(frame); got != tt.want {

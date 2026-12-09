@@ -90,12 +90,8 @@ func TestFirstLine(t *testing.T) {
 func TestDirectToolInventories(t *testing.T) {
 	cfg, b := directNode(t)
 	b.LLM = func(string) (agent.LLM, error) { return promptLLM{}, nil }
-	cfg.Tools = &config.Tools{H2A: config.Named("who", "note"), A2A: config.Named("note")}
+	cfg.Tools = &config.Tools{H2A: config.Named("who", "note")}
 	owner, err := b.forOwner(cfg, false, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	peer, err := b.ForPeers(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +107,7 @@ func TestDirectToolInventories(t *testing.T) {
 		name, want string
 		bot        *agent.Agent
 	}{
-		{"owner", "tools: who,note", owner}, {"peer", "tools: note", peer}, {"helper", "tools: who,note", helper},
+		{"owner", "tools: who,note", owner}, {"helper", "tools: who,note", helper},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := tt.bot.Respond(context.Background(), "c", "inventory")
@@ -121,8 +117,8 @@ func TestDirectToolInventories(t *testing.T) {
 		})
 	}
 	// Obsolete run allowlist entries fail as unknown tools, not a hidden capability.
-	cfg.Tools.A2A = config.Named("run")
-	if _, err := b.ForPeers(cfg); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+	cfg.Tools.H2A = config.Named("run")
+	if _, err := b.forOwner(cfg, false, false); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Fatalf("obsolete tool: %v", err)
 	}
 }
@@ -150,24 +146,6 @@ func TestDirectOwnerCalls(t *testing.T) {
 	}
 }
 
-func TestDirectPeerCalls(t *testing.T) {
-	cfg, b := directNode(t)
-	cfg.Tools = &config.Tools{A2A: []config.Entry{{Tool: "who"}, {Tool: "note", Settings: json.RawMessage("{\"prefix\":\"peer: \"}")}}}
-	bot, err := b.ForPeers(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.WithValue(from("luna"), asker{}, "luna")
-	for _, tt := range []struct{ message, want string }{
-		{"!who {}", "luna in c"}, {"!note {\"text\":\"a\"}", "peer: a"}, {"!note {}", "error: test error"},
-	} {
-		got, err := bot.Respond(ctx, "c", tt.message)
-		if result(t, got, err) != tt.want {
-			t.Fatalf("%s: %q", tt.message, got)
-		}
-	}
-}
-
 func TestDirectFailuresCountOnce(t *testing.T) {
 	var m measures
 	for range 3 {
@@ -186,12 +164,12 @@ func TestDirectFailuresCountOnce(t *testing.T) {
 func TestDirectCallsCannotReachUnlistedTools(t *testing.T) {
 	cfg, b := directNode(t)
 	b.LLM = func(string) (agent.LLM, error) { return &toolLLM{}, nil }
-	cfg.Tools = &config.Tools{A2A: config.Named("note")}
-	peer, err := b.ForPeers(cfg)
+	cfg.Tools = &config.Tools{H2A: config.Named("note")}
+	owner, err := b.forOwner(cfg, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	note, err := b.peerTools(cfg, "")
+	note, err := b.ownerTools(cfg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +177,7 @@ func TestDirectCallsCannotReachUnlistedTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bot := range []*agent.Agent{peer, helper} {
+	for _, bot := range []*agent.Agent{owner, helper} {
 		for _, tool := range []string{"who", "run", ToolUserQuestion, toolProposeConfig} {
 			got, err := bot.Respond(context.Background(), "c", "!"+tool+" {}")
 			if err != nil || !strings.Contains(got, "error:") || !strings.Contains(got, tool) {

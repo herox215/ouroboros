@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"ouroboros/internal/a2a"
 )
 
 // A conversation opens tabs, switches between them and closes them; open
@@ -107,34 +105,36 @@ func TestTabsInAWindow(t *testing.T) {
 	}
 }
 
-// The tabs of a conversation of a peer share its browser context, which
+// The tabs of a remote CDP conversation share its browser context, which
 // goes with the last.
-func TestTabsOfAPeer(t *testing.T) {
+func TestTabsOfRemoteCDP(t *testing.T) {
 	f := newFake(t)
+	server := wsBrowser(t, f)
 	b := newBrowser(f)
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"})
+	s := settings{Provider: "cdp", Endpoint: server.URL, Token: "test-secret"}
+	ctx := context.Background()
 	for _, args := range []string{`{"action": "open", "url": "a.org"}`, `{"action": "open", "url": "b.org", "new_tab": true}`} {
-		if _, err := call(peer, b, settings{}, args); err != nil {
+		if _, err := backendCall(ctx, b, s, args); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n := strings.Count(strings.Join(f.got(), " "), "Target.createBrowserContext"); n != 1 {
 		t.Fatalf("%d contexts", n)
 	}
-	call(peer, b, settings{}, `{"action": "close"}`)
+	backendCall(ctx, b, s, `{"action": "close"}`)
 	if f.last("Target.disposeBrowserContext") != "" {
 		t.Fatal("disposed with a tab left")
 	}
-	call(peer, b, settings{}, `{"action": "close"}`)
+	backendCall(ctx, b, s, `{"action": "close"}`)
 	if f.last("Target.disposeBrowserContext") != `{"browserContextId":"C"}` {
 		t.Fatal("not disposed")
 	}
 
 	// A conversation that has no tab left has nothing to close.
-	if _, err := call(peer, b, settings{}, `{"action": "tabs"}`); err != nil {
+	if _, err := backendCall(ctx, b, s, `{"action": "tabs"}`); err != nil {
 		t.Fatal(err)
 	}
-	got, err := call(peer, b, settings{}, `{"action": "close"}`)
+	got, err := backendCall(ctx, b, s, `{"action": "close"}`)
 	is(t, "nothing", got, err, "there is no tab to close")
 }
 

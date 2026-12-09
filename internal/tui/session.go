@@ -68,23 +68,12 @@ type (
 		id  string
 		err error
 	}
-	// peersMsg are the conversations of peers the node has.
-	peersMsg struct {
-		list []plugin.SessionInfo
-		err  error
-	}
 	// findMsg are the sessions whose content holds a filter, as the node
 	// found them.
 	findMsg struct {
 		query string
 		ids   []string
 		err   error
-	}
-	// readMsg is what happened in the conversation of a peer c.
-	readMsg struct {
-		c      *conversation
-		events []Event
-		err    error
 	}
 )
 
@@ -95,8 +84,6 @@ type sessionsScreen struct {
 	hits     map[string]bool // the sessions whose content holds the filter, as the node found them
 	hitsFor  string          // the filter hits was looked for: what is typed may have gone on
 	deleting *conversation   // the session that ctrl+d deletes when it is pressed again
-	peerTab  bool            // the screen lists the conversations of peers
-	peers    []*conversation // the conversations of peers, as far as they were listed
 }
 
 // conversation returns the session id, which the UI knows from now on.
@@ -109,10 +96,9 @@ func (m *Model) conversation(id string) *conversation {
 	return c
 }
 
-// watch asks for the events of the session c, unless they come already. A
-// conversation of a peer is read, not watched.
+// watch asks for the events of the session c, unless they come already.
 func (m *Model) watch(c *conversation) tea.Cmd {
-	if c == nil || c.watching || c.peer != "" {
+	if c == nil || c.watching {
 		return nil
 	}
 	c.watching = true
@@ -536,72 +522,13 @@ func (m *Model) sessionsLoaded(msg sessionsMsg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// openSessions opens the sessions screen, with the session shown selected:
-// among the conversations of peers if it is one of them.
+// openSessions opens the sessions screen, with the session shown selected.
 func (m *Model) openSessions() tea.Cmd {
 	m.screen = screenSessions
-	m.sessions.peerTab, m.sessions.filter = m.chat.peer != "", ""
+	m.sessions.filter = ""
 	m.sessions.hits, m.sessions.hitsFor = nil, ""
 	m.sessions.sel = m.sessions.pick(m)
-	return tea.Batch(m.loadSessions, func() tea.Msg { return m.sessions.loadPeers(m) })
-}
-
-// loadPeers asks for the conversations of peers the node has.
-func (l *sessionsScreen) loadPeers(m *Model) tea.Msg {
-	list, err := m.backend.Peers(m.ctx)
-	return peersMsg{list, err}
-}
-
-// peersLoaded lists the conversations of peers. The one shown stays as it
-// is; without a node to ask, the list stays as it was.
-func (l *sessionsScreen) peersLoaded(m *Model, msg peersMsg) {
-	if msg.err != nil {
-		return
-	}
-	selected := l.rows(m)
-	l.peers = nil
-	for _, info := range msg.list {
-		c := &conversation{contextID: info.ID, peer: info.Peer, title: info.Title, last: info.Last}
-		if m.chat.contextID == info.ID {
-			c = m.chat
-		}
-		l.peers = append(l.peers, c)
-	}
-	if l.peerTab && l.sel < len(selected) {
-		l.sel = max(0, slices.Index(l.peers, selected[l.sel]))
-	}
-}
-
-// showPeer asks for what happened in the conversation of a peer c, to show
-// it.
-func (m *Model) showPeer(c *conversation) tea.Cmd {
-	m.screen = screenChat
-	id := c.contextID
-	return func() tea.Msg {
-		events, err := m.backend.Read(m.ctx, id)
-		return readMsg{c, events, err}
-	}
-}
-
-// read shows the conversation of a peer that was read. What is typed stays
-// with the session that was shown.
-func (m *Model) read(msg readMsg) {
-	if msg.err != nil {
-		m.setNotice("not read: "+msg.err.Error(), true)
-		return
-	}
-	c := msg.c
-	c.entries, c.round, c.doing, c.tasks, c.taskSince = nil, 0, "", nil, nil
-	for _, e := range msg.events {
-		m.apply(c, e, false)
-	}
-	c.pending = false // what is not over yet is shown as far as it got
-	if m.chat.peer == "" {
-		m.chat.draft = m.input.Value()
-		m.input.Reset()
-	}
-	m.chat = c
-	m.renderHistory(true)
+	return m.loadSessions
 }
 
 // pick is where the session shown stands in the list, or the first of what
@@ -624,7 +551,7 @@ func (l *sessionsScreen) rows(m *Model) []*conversation {
 	}
 	var rows []*conversation
 	for _, c := range all {
-		if strings.Contains(strings.ToLower(c.peer+" "+cmp.Or(c.title, "new conversation")), want) || hits[c.contextID] {
+		if strings.Contains(strings.ToLower(cmp.Or(c.title, "new conversation")), want) || hits[c.contextID] {
 			rows = append(rows, c)
 		}
 	}
@@ -670,9 +597,6 @@ func (l *sessionsScreen) found(m *Model, msg findMsg) {
 // is the latest of all. Among the conversations of peers, those the node
 // listed.
 func (l *sessionsScreen) all(m *Model) []*conversation {
-	if l.peerTab {
-		return l.peers
-	}
 	var rows []*conversation
 	for _, c := range m.chats {
 		if c.contextID == plugin.ThreadID {
@@ -705,10 +629,6 @@ func (l *sessionsScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	l.deleting = nil
 	one := func() *conversation { return rows[min(l.sel, len(rows)-1)] }
 	switch msg.String() {
-	case "tab":
-		l.peerTab = !l.peerTab
-		l.sel = l.pick(m)
-		return nil
 	case "esc":
 		// What is typed only filters the list: esc takes it back first, and
 		// only from an empty filter goes back to the chat.
@@ -739,9 +659,6 @@ func (l *sessionsScreen) handleKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		if len(rows) == 0 {
 			return nil
 		}
-		if c := one(); c.peer != "" {
-			return m.showPeer(c)
-		}
 		return m.switchTo(one())
 	case "ctrl+d":
 		if len(rows) == 0 {
@@ -768,13 +685,6 @@ func (m *Model) switchTo(c *conversation) tea.Cmd {
 	if c == m.chat {
 		return nil
 	}
-	if m.chat.peer != "" {
-		m.chat = c
-		m.input.SetValue(m.input.Value() + c.draft)
-		c.draft = ""
-		m.renderHistory(true)
-		return m.watch(c)
-	}
 	m.chat.draft = m.input.Value()
 	m.chat = c
 	m.input.SetValue(c.draft)
@@ -795,10 +705,6 @@ func (l *sessionsScreen) delete(m *Model, c, selected *conversation) tea.Cmd {
 	case c.pending:
 		m.setNotice("an answer is on its way there: /cancel it first", true)
 		return nil
-	case c != selected && c.peer != "":
-		l.deleting = c
-		m.setNotice("press ctrl+d again to delete the conversation of "+c.peer+" “"+short(c.title, 40)+"”", false)
-		return nil
 	case c != selected:
 		l.deleting = c
 		m.setNotice("press ctrl+d again to delete “"+short(c.title, 40)+"” with its history", false)
@@ -816,10 +722,6 @@ func (m *Model) deleted(msg deletedMsg) tea.Cmd {
 		return nil
 	}
 	c, ok := m.chats[msg.id]
-	if i := slices.IndexFunc(m.sessions.peers, func(p *conversation) bool { return p.contextID == msg.id }); i >= 0 {
-		c, ok = m.sessions.peers[i], true
-		m.sessions.peers = slices.Delete(m.sessions.peers, i, i+1)
-	}
 	if !ok {
 		return nil
 	}
@@ -868,21 +770,9 @@ func (m *Model) runningFrame() string { return running[m.ticks/3%len(running)] }
 func (l *sessionsScreen) view(m *Model) (string, []hit) {
 	w, h := m.dialogSize()
 	rows, all := l.rows(m), l.all(m)
-	yours, peers, about := boldStyle.Render("Sessions"), mutedStyle.Render("Peers"), "  each goes on in the background"
-	if l.peerTab {
-		yours, peers, about = mutedStyle.Render("Sessions"), boldStyle.Render("Peers"), "  how peers talked with "+m.agentName()+", only to read"
-	}
-	lines := []string{yours + mutedStyle.Render(" · ") + peers + mutedStyle.Render(about), ""}
-	// A click on the tab that is not open opens it, and one on a
-	// conversation shows it.
-	tab := func() tea.Cmd { return l.handleKey(m, tea.KeyPressMsg{Code: tea.KeyTab}) }
-	hits := []hit{{line: 0, from: 0, to: 8, do: tab}, {line: 0, from: 11, to: 16, do: tab}}
-	if l.peerTab {
-		hits = hits[:1]
-	} else {
-		hits = hits[1:]
-	}
-	shown := max(1, h-6) // border, tabs, blank lines and count
+	lines := []string{boldStyle.Render("Sessions") + mutedStyle.Render("  each goes on in the background"), ""}
+	var hits []hit
+	shown := max(1, h-6) // border, title, blank lines and count
 	if l.filter != "" {
 		lines = append(lines, mutedStyle.Render("find ")+ansi.Truncate(l.filter, max(1, w-12), "…"), "")
 		shown = max(1, shown-2) // the line it is typed on takes two of them
@@ -891,9 +781,6 @@ func (l *sessionsScreen) view(m *Model) (string, []hit) {
 	for i := first; i < min(len(rows), first+shown); i++ {
 		c := rows[i]
 		title := cmp.Or(c.title, "new conversation")
-		if c.peer != "" {
-			title = c.peer + ": " + title
-		}
 		var after string
 		if c.busy() {
 			after = " " + lipgloss.NewStyle().Foreground(accent).Render(m.runningFrame())
@@ -918,13 +805,9 @@ func (l *sessionsScreen) view(m *Model) (string, []hit) {
 	if len(rows) == 0 && l.filter != "" {
 		lines = append(lines, mutedStyle.Render("nothing here has “"+short(l.filter, 20)+"” in it"))
 	}
-	thing := "session"
-	if l.peerTab {
-		thing = "conversation"
-	}
-	noun := thing + "s"
+	noun := "sessions"
 	if len(all) == 1 {
-		noun = thing
+		noun = "session"
 	}
 	count := fmt.Sprintf("%d %s", len(rows), noun)
 	if l.filter != "" {

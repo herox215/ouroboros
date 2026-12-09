@@ -203,9 +203,6 @@ func (w *Window) jobs() map[string][]Job {
 		return out
 	}
 	for _, job := range running {
-		if job.Peer != "" {
-			continue
-		}
 		out[job.Session] = append(out[job.Session], Job{N: job.N, Command: clip(job.Command, sessionText), Since: job.Since})
 	}
 	return out

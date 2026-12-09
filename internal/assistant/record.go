@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -353,21 +350,10 @@ func more(rest int) string {
 // took is a duration as the log writes it.
 func took(d time.Duration) string { return d.Round(time.Millisecond).String() }
 
-// secrets are the texts of cfg that never go into the log: the private key of
-// the node, as it is stored and in the other usual encodings, of the whole key
-// and of its seed, and the key of the API of a configuration from before
-// there were accesses.
+// secrets are the texts of cfg that never go into the log: the key of the API
+// of a configuration from before there were accesses.
 func secrets(cfg config.Config) []string {
-	list := []string{cfg.APIKey, cfg.PrivateKey}
-	if key, err := base64.StdEncoding.DecodeString(cfg.PrivateKey); err == nil {
-		for _, b := range [][]byte{key, key[:min(len(key), ed25519.SeedSize)]} {
-			list = append(list,
-				base64.StdEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b),
-				base64.URLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b),
-				hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)))
-		}
-	}
-	return list
+	return []string{cfg.APIKey}
 }
 
 // longestFirst is list without what is empty or there twice, the longest

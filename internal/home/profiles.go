@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/safefile"
 )
 
@@ -32,19 +31,8 @@ func (d Dir) Root() Dir {
 	return d
 }
 
-// isID reports whether name is the ID of an identity, as the directory of a
-// profile is named: twelve hex digits.
-func isID(name string) bool {
-	if len(name) != 12 {
-		return false
-	}
-	for _, r := range name {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+// isID reports whether name is a valid profile ID: twelve lowercase hex digits.
+func isID(name string) bool { return config.ValidID(name) }
 
 // Profiles lists the profiles of the node: the first one, then the others in
 // the order of their IDs.
@@ -95,11 +83,11 @@ func (d Dir) AddProfile(name string) (Dir, error) {
 	if err := root.unusedName(name, ""); err != nil {
 		return "", err
 	}
-	id := identity.Generate()
-	dir := Dir(filepath.Join(root.path(profilesDir), id.ID()))
-	staged := Dir(filepath.Join(root.path(profilesDir), ".new-"+id.ID()))
+	id := config.NewID()
+	dir := Dir(filepath.Join(root.path(profilesDir), id))
+	staged := Dir(filepath.Join(root.path(profilesDir), ".new-"+id))
 	defer os.RemoveAll(string(staged))
-	if err := staged.SaveConfig(config.Config{Name: name, PrivateKey: id.Private(), Access: cfg.Access, Model: cfg.Model}); err != nil {
+	if err := staged.SaveConfig(config.Config{Name: name, NodeID: id, Access: cfg.Access, Model: cfg.Model}); err != nil {
 		return "", err
 	}
 	if err := rename(string(staged), string(dir)); err != nil {
@@ -203,7 +191,7 @@ const WorkspacesEnv = "OURO_WORKSPACES"
 // tool for files changes, next to it (or below OURO_WORKSPACES): one for every
 // profile, named after its ID, however many the node has.
 func (d Dir) Workspace() (string, error) {
-	id, err := d.Identity()
+	id, err := d.ID()
 	if err != nil {
 		return "", err
 	}
@@ -211,14 +199,14 @@ func (d Dir) Workspace() (string, error) {
 	if root == "" {
 		root = string(d.Root()) + "-workspaces"
 	}
-	return filepath.Join(root, id.ID()), nil
+	return filepath.Join(root, id), nil
 }
 
-// WorkingDir is the Workspace of d, or "" while d has no key to name it
-// after: a node that is not set up yet gets none here, and its agent works
-// from the home directory of the user.
+// WorkingDir is the Workspace of d, or "" while d has no ID to name it after:
+// a node that is not set up yet gets none here, and its agent works from the
+// home directory of the user.
 func (d Dir) WorkingDir() string {
-	if cfg, err := d.Config(); err != nil || cfg.PrivateKey == "" {
+	if cfg, err := d.Config(); err != nil || cfg.ID() == "" {
 		return ""
 	}
 	workspace, _ := d.Workspace()

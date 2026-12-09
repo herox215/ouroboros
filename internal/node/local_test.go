@@ -40,14 +40,11 @@ func TestStartAndStop(t *testing.T) {
 		log, _ := os.ReadFile(dir.Service().LogFile)
 		t.Fatalf("%v\n%s", err, log)
 	}
-	if p.PID <= 0 || p.PID == os.Getpid() || p.Port == 0 {
+	if p.PID <= 0 || p.PID == os.Getpid() {
 		t.Fatalf("process %+v", p)
 	}
 	if got, ok := l.Running(); !ok || got != p {
 		t.Fatalf("running: %+v, %v, started %+v", got, ok, p)
-	}
-	if got := fetchCard(t, dir, p.Port); got.Name != "alpha" {
-		t.Fatalf("card %+v", got)
 	}
 
 	// A node that runs is not started twice.
@@ -111,35 +108,16 @@ func TestStatus(t *testing.T) {
 	}
 
 	dir := configured(t)
-	id, err := dir.Identity()
+	id, err := dir.ID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := Local{Home: dir}
-	want := Status{Configured: true, ID: id.ID(), Name: "alpha", Model: "gpt", Provider: "localhost"}
+	want := Status{Configured: true, ID: id, Name: "alpha", Model: "gpt", Provider: "localhost"}
 	if s, err := l.Status(); err != nil || s != want {
 		t.Fatalf("got %+v, %v, want %+v", s, err, want)
 	}
 
-	// What the owner chose for peers, once it is an access and a model.
-	chosen := func(access, model string) {
-		t.Helper()
-		if err := config.Update(string(dir), func(c *config.Config) error {
-			c.PeerAccess, c.PeerModel = access, model
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	chosen("other", "")
-	if s, err := l.Status(); err != nil || s != want {
-		t.Fatalf("half a choice for peers: got %+v, %v", s, err)
-	}
-	chosen("other", "small")
-	want.PeerAccess, want.PeerModel = "other", "small"
-	if s, err := l.Status(); err != nil || s != want {
-		t.Fatalf("a choice for peers: got %+v, %v, want %+v", s, err, want)
-	}
 	// What the owner chose for the sessions and the thread.
 	if err := config.Update(string(dir), func(c *config.Config) error {
 		c.SessionAccess, c.SessionModel = "other", "medium"
@@ -154,41 +132,14 @@ func TestStatus(t *testing.T) {
 		t.Fatalf("choices for sessions and the thread: got %+v, %v, want %+v", s, err, want)
 	}
 
-	hold(t, dir, 41337)
-	want.Running, want.Port = true, 41337
+	hold(t, dir, 0)
+	want.Running = true
 	if s, err := l.Status(); err != nil || s != want {
 		t.Fatalf("running: got %+v, %v, want %+v", s, err, want)
 	}
 
 	if _, err := (Local{Home: unreadable(t)}).Status(); err == nil {
 		t.Error("an unreadable home should fail")
-	}
-}
-
-// The client speaks for the node: with its identity and, while it runs, the
-// port peers can call back on.
-func TestClient(t *testing.T) {
-	dir := configured(t)
-	l := Local{Home: dir}
-	c, err := l.Client()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := dir.Identity()
-	if c.Identity.Public() != id.Public() || c.Name != "alpha" || c.Model != "gpt" || c.Port != 0 {
-		t.Fatalf("client %+v", c)
-	}
-
-	hold(t, dir, 41337)
-	if c, err := l.Client(); err != nil || c.Port != 41337 {
-		t.Fatalf("running: client %+v, %v", c, err)
-	}
-
-	if _, err := (Local{Home: unreadable(t)}).Client(); err == nil {
-		t.Error("an unreadable home should fail")
-	}
-	if _, err := (Local{Home: keyless(t)}).Client(); err == nil {
-		t.Error("an invalid identity should fail")
 	}
 }
 

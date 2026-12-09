@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/kernel"
 	"ouroboros/plugin"
 )
@@ -231,38 +230,6 @@ func TestListingAndLateDiscovery(t *testing.T) {
 		}
 		if _, err := tool.Run(t.Context(), []byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {
 			t.Errorf("%s failed to reject duplicate: %v", name, err)
-		}
-	}
-}
-
-func TestPeerDenied(t *testing.T) {
-	tools, _ := fixture(t, plugin.GatewayOutput{Name: "fake",
-		SendImage: func(context.Context, plugin.GatewayImageRequest) (string, error) {
-			t.Fatal("peer reached backend")
-			return "", nil
-		},
-		VotePoll: func(context.Context, plugin.GatewayPollVoteRequest) (string, error) {
-			t.Fatal("peer reached vote backend")
-			return "", nil
-		},
-		SetAvatar: func(context.Context, plugin.GatewayAvatarRequest) (string, error) {
-			t.Fatal("peer reached backend")
-			return "", nil
-		},
-	})
-	for _, origin := range []a2a.Origin{{PublicKey: "peer"}, {}} {
-		ctx := a2a.WithOrigin(t.Context(), origin)
-		for name, tool := range tools {
-			raw := `{"attachment":1}`
-			if name == plugin.GatewayVotePollTool {
-				raw = `{"poll_id":"poll","option_ids":[]}`
-			}
-			if name == plugin.GatewaySendAudioTool {
-				raw = `{"path":"click.wav"}`
-			}
-			if _, err := tool.Run(ctx, []byte(raw)); err == nil || !strings.Contains(err.Error(), "owner-only") {
-				t.Errorf("%s allowed peer: %v", name, err)
-			}
 		}
 	}
 }

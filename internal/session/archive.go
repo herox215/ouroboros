@@ -32,30 +32,14 @@ var processInstance = presentation.NewID()
 type archive struct {
 	*history.Archive
 	log func(format string, args ...any)
-	// peer names the peer of a party of the archive, see history.Party.
-	peer func(party string) string
-	// forget makes the agent of the peers forget a conversation; nil while
-	// no node answers peers.
-	forget func(contextID string)
 }
 
-// Archive makes s go on with the sessions of the owner in a, and lets the
-// front ends read and delete the conversations of peers in it. peer names
-// the peer of a party of the archive; what cannot be read is logged with log.
-func (s *Service) Archive(a *history.Archive, log func(format string, args ...any), peer func(party string) string) {
+// Archive makes s go on with the sessions of the owner in a; what cannot be
+// read is logged with log.
+func (s *Service) Archive(a *history.Archive, log func(format string, args ...any)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.archive = &archive{Archive: a, log: log, peer: peer}
-}
-
-// ForgetPeers tells s how the agent that answers the peers forgets one of
-// their conversations, once it is deleted.
-func (s *Service) ForgetPeers(forget func(contextID string)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.archive != nil {
-		s.archive.forget = forget
-	}
+	s.archive = &archive{Archive: a, log: log}
 }
 
 // interruptedText is the head of what a session is told whose answer was on
@@ -594,28 +578,9 @@ func plural(n int, thing string) string {
 	return fmt.Sprintf("%d %ss", n, thing)
 }
 
-// Peers describes the conversations of peers in the archive, the latest
-// first: ID names one for Read and Delete, Peer is who it is with.
-func (s *Service) Peers(context.Context) ([]Info, error) {
-	s.mu.Lock()
-	a := s.archive
-	s.mu.Unlock()
-	if a == nil {
-		return nil, nil
-	}
-	entries, err := a.List()
-	var list []Info
-	for _, e := range entries {
-		if party, _, _ := strings.Cut(e.ID, "/"); party != "owner" {
-			list = append(list, Info{ID: e.ID, Title: e.Title, Last: e.Modified, Peer: a.peer(party)})
-		}
-	}
-	return list, err
-}
-
-// Find returns the sessions whose content holds query, as List and Peers
-// name them: what a front end filters its list of sessions by besides the
-// title of a session.
+// Find returns the sessions whose content holds query, as List names them:
+// what a front end filters its list of sessions by besides the title of a
+// session.
 func (s *Service) Find(_ context.Context, query string) ([]string, error) {
 	s.mu.Lock()
 	a := s.archive
@@ -630,54 +595,4 @@ func (s *Service) Find(_ context.Context, query string) ([]string, error) {
 	hits = slices.DeleteFunc(hits, func(id string) bool { return id == ThreadID }) // which List leaves out too
 	slices.Sort(hits)
 	return hits, err
-}
-
-// Read returns what happened in the conversation of a peer id, as Peers
-// names it.
-func (s *Service) Read(_ context.Context, id string) ([]Event, error) {
-	s.mu.Lock()
-	a := s.archive
-	s.mu.Unlock()
-	if a == nil || !peerID(id) {
-		return nil, ErrNoSession
-	}
-	records, err := a.Records(id)
-	if errors.Is(err, history.ErrNotArchived) {
-		return nil, ErrNoSession
-	}
-	events, _ := replay(records)
-	return events, err
-}
-
-// peerID reports whether id names a conversation of a peer, as Peers names
-// them.
-func peerID(id string) bool {
-	party, _, ok := strings.Cut(id, "/")
-	return ok && strings.HasPrefix(party, "peer-")
-}
-
-// deletePeer deletes the conversation of a peer id from the archive, and
-// what the agent of the peers remembers of it.
-func (s *Service) deletePeer(id string) error {
-	s.mu.Lock()
-	a := s.archive
-	s.mu.Unlock()
-	if a == nil {
-		return ErrNoSession
-	}
-	err := a.Delete(id)
-	if errors.Is(err, history.ErrNotArchived) {
-		return ErrNoSession
-	}
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	forget := a.forget
-	s.mu.Unlock()
-	if forget != nil {
-		_, conversation, _ := strings.Cut(id, "/")
-		forget(conversation)
-	}
-	return nil
 }

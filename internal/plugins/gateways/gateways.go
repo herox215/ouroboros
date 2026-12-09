@@ -43,9 +43,6 @@ func Plugin() plugin.Plugin {
 	return plugin.New("gateways", func(pctx *plugin.Context, _ struct{}) error {
 		list := plugin.NewTool("gateway_list", "List gateway output providers, their supported capabilities and public descriptions. Does not expose account settings or credentials.", nil,
 			func(ctx context.Context, _ struct{}) (string, error) {
-				if err := owner(ctx); err != nil {
-					return "", err
-				}
 				providers, err := outputs(pctx)
 				if err != nil {
 					return "", err
@@ -86,9 +83,6 @@ func Plugin() plugin.Plugin {
 		image := plugin.NewTool(plugin.GatewaySendImageTool, "Send an image to the owner: through a gateway, or into the conversation itself, in the window of ouro. Supply exactly one local path or positive 1-based image attachment index. Use gateway_list for provider capabilities and destination rules. Omit gateway only when exactly one provider supports sending images.",
 			[]plugin.Param{{Name: "gateway", Description: "Exact provider name; optional only with one supporting provider", Optional: true}},
 			func(ctx context.Context, args imageArgs) (string, error) {
-				if err := owner(ctx); err != nil {
-					return "", err
-				}
 				if err := validateInput(args.Path, args.Attachment, false); err != nil {
 					return "", err
 				}
@@ -105,9 +99,6 @@ func Plugin() plugin.Plugin {
 		audio := plugin.NewTool(plugin.GatewaySendAudioTool, "Send an audio file through a gateway. Use gateway_list for provider capabilities and destination rules. Omit gateway only when exactly one provider supports sending audio.",
 			[]plugin.Param{{Name: "gateway", Description: "Exact provider name; optional only with one supporting provider", Optional: true}},
 			func(ctx context.Context, args audioArgs) (string, error) {
-				if err := owner(ctx); err != nil {
-					return "", err
-				}
 				if args.Path == "" {
 					return "", errors.New("give the path of the audio file")
 				}
@@ -124,9 +115,6 @@ func Plugin() plugin.Plugin {
 		avatar := plugin.NewTool(plugin.GatewaySetAvatarTool, "Change a gateway account's public profile picture only when the owner requests it. This image may become publicly visible. Use gateway_list for provider restrictions. Omit gateway only when exactly one provider supports avatars. Supply a local path or an image attachment; without either, attachment 1 is used.",
 			[]plugin.Param{{Name: "gateway", Description: "Exact provider name; optional only with one supporting provider", Optional: true}},
 			func(ctx context.Context, args avatarArgs) (string, error) {
-				if err := owner(ctx); err != nil {
-					return "", err
-				}
 				if err := validateInput(args.Path, args.Attachment, true); err != nil {
 					return "", err
 				}
@@ -176,9 +164,6 @@ func Plugin() plugin.Plugin {
 		// Enforce the closed schema at runtime as well as in the model schema.
 		runVote := vote.Run
 		vote.Run = func(ctx context.Context, raw json.RawMessage) (string, error) {
-			if err := owner(ctx); err != nil {
-				return "", err
-			}
 			var args voteArgs
 			if err := plugin.Decode(plugin.GatewayVotePollTool, raw, &args); err != nil {
 				return "", err
@@ -189,13 +174,6 @@ func Plugin() plugin.Plugin {
 		plugin.Add(pctx, vote)
 		return nil
 	})
-}
-
-func owner(ctx context.Context) error {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return errors.New("gateway operations are owner-only")
-	}
-	return nil
 }
 
 func validateInput(path string, attachment int, defaultAttachment bool) error {

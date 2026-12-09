@@ -37,9 +37,9 @@ type Setup interface {
 	// the owner of how it went.
 	Rename(id, name string) error
 	Remove(ctx context.Context, id string) (string, error)
-	// Rights are the names of the tools for the owner and for peers, and
-	// the paths that are protected, as they are once the setup is saved.
-	Rights() (owner, peers, protected []string)
+	// Rights are the names of the tools for the owner, and the paths that are
+	// protected, as they are once the setup is saved.
+	Rights() (owner, protected []string)
 	// Save saves the access that was signed in to or taken, with model and
 	// name.
 	Save(model, name string) error
@@ -789,15 +789,11 @@ func (o *onboarding) dialog(spin string, light bool) string {
 		lines = append(lines, o.modelList(inner)...)
 		hint = "↑↓ choose · enter next · esc back"
 	case stepName:
-		text("Other nodes see your agent by this name.", "")
+		text("Your agent is called by this name.", "")
 		lines = append(lines, o.input.View())
 	case stepRights:
-		owner, peers, protected := o.setup.Rights()
-		row := func(label string, names []string) {
-			lines = append(lines, mutedStyle.Render(fmt.Sprintf("%-10s ", label))+ansi.Truncate(tools(names), inner-11, "…"))
-		}
-		row("For you", owner)
-		row("For peers", peers)
+		owner, protected := o.setup.Rights()
+		lines = append(lines, mutedStyle.Render(fmt.Sprintf("%-10s ", "For you"))+ansi.Truncate(tools(owner), inner-11, "…"))
 		lines = append(lines, mutedStyle.Render("Protected  ")+ansi.Truncate(cmp.Or(strings.Join(protected, " "), "nothing"), inner-11, "…"))
 		text("", "Change it in /settings.")
 		hint = "enter finish · esc back"

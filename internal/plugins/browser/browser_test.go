@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/openai"
 )
@@ -187,48 +186,41 @@ func TestRefused(t *testing.T) {
 		_, err := call(ctx, b, settings{}, args)
 		fails(t, args, err, want)
 	}
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-	_, err := call(peer, b, settings{}, `{"action": "open", "url": "example.com", "visible": true}`)
-	fails(t, "a window for a peer", err, "only the owner decides")
 	if len(f.started) != 0 {
 		t.Fatalf("started %d browsers", len(f.started))
 	}
 }
 
-// Every conversation has a tab of its own; those of peers are in a browser
-// context of their own each, which goes with the tab.
+// Every conversation has a tab of its own; in remote CDP each has a browser
+// context of its own, which goes with the tab.
 func TestTabs(t *testing.T) {
 	f := newFake(t)
+	server := wsBrowser(t, f)
 	b := newBrowser(f)
-	owner := context.Background()
-	peer := a2a.WithOrigin(owner, a2a.Origin{PublicKey: "peer"})
-	for _, ctx := range []context.Context{owner, peer} {
-		if _, err := call(ctx, b, settings{}, `{"action": "read"}`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(b.convs) != 2 || len(f.started) != 1 {
-		t.Fatalf("%d tabs in %d browsers", len(b.convs), len(f.started))
+	s := settings{Provider: "cdp", Endpoint: server.URL, Token: "test-secret"}
+	ctx := context.Background()
+	if _, err := backendCall(ctx, b, s, `{"action": "read"}`); err != nil {
+		t.Fatal(err)
 	}
 	if p := f.last("Target.createTarget"); p != `{"browserContextId":"C","url":"about:blank"}` {
-		t.Fatalf("the tab of the peer: %s", p)
+		t.Fatalf("the tab: %s", p)
 	}
 	if p := f.last("Browser.setDownloadBehavior"); p != `{"behavior":"deny","browserContextId":"C"}` {
-		t.Fatalf("downloads of the peer: %s", p)
+		t.Fatalf("downloads: %s", p)
 	}
-	got, err := call(peer, b, settings{}, `{"action": "close"}`)
+	got, err := backendCall(ctx, b, s, `{"action": "close"}`)
 	is(t, "close", got, err, "closed the tab")
 	if p := f.last("Target.disposeBrowserContext"); p != `{"browserContextId":"C"}` {
-		t.Fatalf("the context of the peer: %s", p)
+		t.Fatalf("the context: %s", p)
 	}
 
 	// The tab of a closed browser is not closed again.
-	if _, err := call(peer, b, settings{}, `{"action": "read"}`); err != nil {
+	if _, err := backendCall(ctx, b, s, `{"action": "read"}`); err != nil {
 		t.Fatal(err)
 	}
 	b.proc.end()
 	sent := len(f.got())
-	got, err = call(peer, b, settings{}, `{"action": "close"}`)
+	got, err = backendCall(ctx, b, s, `{"action": "close"}`)
 	is(t, "close in a closed browser", got, err, "closed the tab")
 	if len(f.got()) != sent {
 		t.Fatalf("sent %v", f.got()[sent:])
@@ -358,26 +350,18 @@ func TestTabFails(t *testing.T) {
 		_, err := call(ctx, newBrowser(f), settings{}, `{"action": "read"}`)
 		fails(t, method, err, method+": refused")
 	}
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-	for _, method := range []string{"Target.createBrowserContext"} {
+	for _, method := range []string{"Target.createBrowserContext", "Browser.setDownloadBehavior"} {
 		f := newFake(t)
 		f.fail(method, "refused")
-		_, err := call(peer, newBrowser(f), settings{}, `{"action": "read"}`)
+		server := wsBrowser(t, f)
+		s := settings{Provider: "cdp", Endpoint: server.URL, Token: "test-secret"}
+		_, err := backendCall(ctx, newBrowser(f), s, `{"action": "read"}`)
 		fails(t, method, err, method+": refused")
 	}
-	// The downloads of the context of a peer.
-	f = newFake(t)
-	b := newBrowser(f)
-	if _, err := call(ctx, b, settings{}, `{"action": "read"}`); err != nil {
-		t.Fatal(err)
-	}
-	f.fail("Browser.setDownloadBehavior", "refused")
-	_, err = call(peer, b, settings{}, `{"action": "read"}`)
-	fails(t, "downloads of a peer", err, "refused")
 
 	// A tab that cannot go back to its page.
 	f = newFake(t)
-	b = newBrowser(f)
+	b := newBrowser(f)
 	if _, err := call(ctx, b, settings{}, `{"action": "open", "url": "example.com"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -626,14 +610,14 @@ func TestRunRefusesBeforeTheBrowser(t *testing.T) {
 // context lasts.
 func TestConversationWaitsForItsCall(t *testing.T) {
 	b := newBrowser(newFake(t))
-	c, _, err := b.conversation(context.Background(), "/", false, false, nil)
+	c, _, err := b.conversation(context.Background(), "/", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := b.conversation(ctx, "/", false, false, nil); !errors.Is(err, context.Canceled) {
+	if _, _, err := b.conversation(ctx, "/", false, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %v", err)
 	}
 	if c.mu.TryLock() {

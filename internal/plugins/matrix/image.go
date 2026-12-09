@@ -89,9 +89,6 @@ func imageTool(l *live, files *guard.Guard) plugin.Tool {
 		"Send an image to the owner's Matrix room, end-to-end encrypted: a local PNG, JPEG, GIF or WebP file of at most 10 MiB, or an image attachment of the conversation. It arrives at once, before the text of the current answer. Only rooms in which an allowed user talks to Ouro can receive it.",
 		[]plugin.Param{{Name: "path", Description: "The local image file", Optional: true}},
 		func(ctx context.Context, args imageArgs) (string, error) {
-			if _, peer := plugin.OriginFrom(ctx); peer {
-				return "", errors.New("sending Matrix images is owner-only")
-			}
 			if (args.Path == "") == (args.Attachment == 0) {
 				return "", errors.New("give either a path or an attachment")
 			}

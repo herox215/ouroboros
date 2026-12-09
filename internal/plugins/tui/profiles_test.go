@@ -36,7 +36,7 @@ func TestProfilesInOneUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lunaID, _ := luna.Identity()
+	lunaID, _ := luna.ID()
 	term := cli.Terminal{Interactive: true, In: strings.NewReader(""), Out: &strings.Builder{}}
 	node, err := cli.New(s, term)
 	if err != nil {
@@ -60,12 +60,12 @@ func TestProfilesInOneUI(t *testing.T) {
 		m.Update(key(' ')) // skips the splash
 		drive(t, m, m.Init(), shows(m, "TERRA 1/2"))
 		_, cmd := m.Update(shiftTab)
-		if !shows(m, "profile Luna ("+lunaID.ID()+") · shift+tab shows the next")() {
+		if !shows(m, "profile Luna ("+lunaID+") · shift+tab shows the next")() {
 			t.Errorf("no word of the profile:\n%s", ansi.Strip(m.View().Content))
 		}
 		drive(t, m, cmd, func() bool { return shows(m, " LUNA 2/2")() && shows(m, "localhost / gpt-")() }) // the head names the profile shown
 		drive(t, m, typed(m, "hello Luna"), shows(m, "last=hello Luna"))
-		if m.Profile() != lunaID.ID() {
+		if m.Profile() != lunaID {
 			t.Errorf("the UI shows %q", m.Profile())
 		}
 		return nil
@@ -106,7 +106,7 @@ func TestProfilesInOneUI(t *testing.T) {
 
 	// Named, a profile is shown first.
 	tuiplugin.Use(t, func(m *tui.Model) error {
-		if m.Profile() != lunaID.ID() {
+		if m.Profile() != lunaID {
 			t.Errorf("the UI opens on %q", m.Profile())
 		}
 		return nil

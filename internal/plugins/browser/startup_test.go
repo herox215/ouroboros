@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"ouroboros/internal/a2a"
 )
 
 // Only the launch-time blank page is eligible; ambiguous pages and targets
@@ -38,9 +36,8 @@ func TestLaunchStartupTarget(t *testing.T) {
 	}
 }
 
-// A peer may start the process, but only the first owner adopts its launch
-// tab, including its sessions and event listeners. Other conversations
-// cannot list, switch to, or close it.
+// Only the first conversation adopts the launch tab, including its sessions
+// and event listeners. Other conversations cannot list, switch to, or close it.
 func TestStartupTabOwnership(t *testing.T) {
 	f := newFake(t)
 	start = func(ctx context.Context, profile string, visible bool) (*process, error) {
@@ -52,13 +49,10 @@ func TestStartupTabOwnership(t *testing.T) {
 	}
 	b := newBrowser(f)
 	ctx := context.Background()
-	peer := a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "peer"})
-	got, err := call(peer, b, settings{}, `{"action":"tabs"}`)
-	is(t, "peer", got, err, "the conversation has no tab")
 	f.on("Target.getTargetInfo", func(json.RawMessage) (any, error) {
 		return map[string]any{"targetInfo": map[string]string{"title": "", "url": "about:blank"}}, nil
 	})
-	got, err = call(ctx, b, settings{}, `{"action":"tabs"}`)
+	got, err := call(ctx, b, settings{}, `{"action":"tabs"}`)
 	is(t, "startup", got, err, `[1] "" about:blank (current)`)
 	if f.last("Target.attachToTarget") != `{"flatten":true,"targetId":"startup"}` || f.last("Target.createTarget") != "" {
 		t.Fatalf("attached %s; created %s", f.last("Target.attachToTarget"), f.last("Target.createTarget"))
@@ -85,7 +79,7 @@ func TestStartupTabOwnership(t *testing.T) {
 	if len(b.convs["/"].tabs) != 1 || f.last("Target.createTarget") != "" || f.last("Page.navigate") != `{"url":"https://example.com/"}` {
 		t.Fatal("replacement did not restore the saved tab in startup")
 	}
-	c, p, err := b.conversation(ctx, "other", false, false, nil)
+	c, p, err := b.conversation(ctx, "other", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +189,7 @@ func TestStartupAttachmentRetry(t *testing.T) {
 	f.fail("Runtime.enable", "refused")
 	_, err := call(ctx, b, settings{}, `{"action":"tabs"}`)
 	fails(t, "attach", err, "Runtime.enable: refused")
-	c, p, err := b.conversation(ctx, "other", false, false, nil)
+	c, p, err := b.conversation(ctx, "other", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

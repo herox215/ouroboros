@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/guard"
 	"ouroboros/plugin"
 )
@@ -58,7 +57,6 @@ func TestAudioToolSendsToTheRoomOfTheOwner(t *testing.T) {
 			t.Fatalf("want %q, got %v", want, err)
 		}
 	}
-	run(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), args, "owner-only")
 	run(context.Background(), json.RawMessage(`{}`), "path of the audio file")
 	run(context.Background(), args, "not connected")
 	conn := &audioConnection{}

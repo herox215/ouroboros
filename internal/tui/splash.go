@@ -62,7 +62,7 @@ const (
 
 const (
 	titleText = "ouroboros"
-	tagline   = "a tiny A2A agent node"
+	tagline   = "a tiny agent runtime"
 	skipHint  = "press any key"
 )
 

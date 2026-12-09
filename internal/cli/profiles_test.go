@@ -100,14 +100,14 @@ func serve(t *testing.T, app *cli.App, dir home.Dir, args ...string) (done <-cha
 func TestProfiles(t *testing.T) {
 	s := clitest.Settings(t)
 	terra, luna := twoProfiles(t, s)
-	terraID, _ := terra.Identity()
+	terraID, _ := terra.ID()
 	var out syncBuffer
 	app, err := cli.New(s, cli.Terminal{In: strings.NewReader(""), Out: &out})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, args := range [][]string{{"chat", "hi"}, {"status"}, {"start", "--setup"}} {
+	for _, args := range [][]string{{"status"}, {"start", "--setup"}} {
 		if err := app.Run(ctx, args); err == nil || !strings.Contains(err.Error(), "the node has several profiles: name the one to run it for, as in ouro --profile PROFILE "+strings.Join(args, " ")) {
 			t.Errorf("%v without a profile: %v", args, err)
 		}
@@ -119,15 +119,15 @@ func TestProfiles(t *testing.T) {
 	}
 	// What is about the node needs no profile, and neither does ouro
 	// without a command.
-	if err := app.Run(ctx, nil); err != nil || !strings.HasPrefix(out.Take(), "ouro – tiny A2A agent node") {
+	if err := app.Run(ctx, nil); err != nil || !strings.HasPrefix(out.Take(), "ouro – local agent runtime") {
 		t.Fatalf("without a command: %v", err)
 	}
 	if err := app.Run(ctx, []string{"profile"}); err != nil {
 		t.Fatal(err)
 	}
 	listed := out.Take()
-	lunaID, _ := luna.Identity()
-	if !strings.Contains(listed, terraID.ID()+"  Terra  model=gpt-4o\n") || !strings.Contains(listed, lunaID.ID()+"  Luna  model=luna-model\n") {
+	lunaID, _ := luna.ID()
+	if !strings.Contains(listed, terraID+"  Terra  model=gpt-4o\n") || !strings.Contains(listed, lunaID+"  Luna  model=luna-model\n") {
 		t.Fatalf("profiles:\n%s", listed)
 	}
 	if err := app.Run(ctx, []string{"--profile=luna", "status"}); err != nil || out.Take() != "○ not running\n" {
@@ -143,27 +143,23 @@ func TestProfiles(t *testing.T) {
 
 	// The node runs from the first profile, whichever is named.
 	done, served := serve(t, app, terra, "--profile", "Luna")
-	if err := app.Run(ctx, []string{"--profile", "Luna", "chat", "hello Luna"}); err != nil {
-		t.Fatal(err)
+	terraSessions, lunaSessions := session.NewClient(terra), session.NewClient(luna)
+	if reply, err := plugin.Await(ctx, lunaSessions, "c-luna", "hello Luna"); err != nil || reply != "[luna-model] turns=1 last=hello Luna" {
+		t.Fatalf("Luna answered %q, %v", reply, err)
 	}
-	// What the node logs goes to the terminal too.
-	if got := out.Take(); !strings.HasSuffix(got, "\n[luna-model] turns=1 last=hello Luna\n") || !strings.Contains(got, "(Luna) listening on") {
-		t.Fatalf("Luna answered %q", got)
-	}
-	if err := app.Run(ctx, []string{"--profile", terraID.ID()[:8], "chat", "hello Terra"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := out.Take(); got != "[gpt-4o] turns=1 last=hello Terra\n" {
-		t.Fatalf("Terra answered %q", got)
+	if reply, err := plugin.Await(ctx, terraSessions, "c-terra", "hello Terra"); err != nil || reply != "[gpt-4o] turns=1 last=hello Terra" {
+		t.Fatalf("Terra answered %q, %v", reply, err)
 	}
 	if err := app.Run(ctx, []string{"--profile", "Luna", "status"}); err != nil || !strings.Contains(out.Take(), "name=Luna") {
 		t.Fatalf("status of Luna: %v", err)
 	}
+	if err := app.Run(ctx, []string{"--profile", terraID[:8], "status"}); err != nil || !strings.Contains(out.Take(), "name=Terra") {
+		t.Fatalf("status of Terra by prefix: %v", err)
+	}
 	// Named without a command, a profile is run like ouro without one.
-	if err := app.Run(ctx, []string{"--profile", "Luna"}); err != nil || !strings.HasPrefix(out.Take(), "ouro – tiny A2A agent node") {
+	if err := app.Run(ctx, []string{"--profile", "Luna"}); err != nil || !strings.HasPrefix(out.Take(), "ouro – local agent runtime") {
 		t.Fatalf("Luna without a command: %v", err)
 	}
-	terraSessions, lunaSessions := session.NewClient(terra), session.NewClient(luna)
 	terraList, err := terraSessions.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -222,12 +218,12 @@ func TestOneProfile(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	// It has its workspace as soon as it has the key that names it.
+	// It has its workspace as soon as it has the ID that names it.
 	if _, err := os.Stat(s.Home + "-workspaces"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a node without a key has a workspace: %v", err)
+		t.Fatalf("a node without an ID has a workspace: %v", err)
 	}
 	dir := home.Dir(s.Home)
-	if _, err := dir.Identity(); err != nil {
+	if _, err := dir.ID(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cli.New(s, cli.Terminal{In: strings.NewReader(""), Out: &out}); err != nil {
@@ -253,9 +249,9 @@ func TestProfilesThatCannotStart(t *testing.T) {
 
 	s := clitest.Settings(t)
 	_, luna := twoProfiles(t, s)
-	os.WriteFile(filepath.Join(string(luna), "config.json"), []byte(`{"private_key":"nonsense"}`), 0o600)
+	os.WriteFile(filepath.Join(string(luna), "config.json"), []byte("{"), 0o600)
 	if _, err := cli.New(s, term); err == nil || !strings.Contains(err.Error(), "the profile in "+string(luna)) {
-		t.Errorf("a profile without an identity: %v", err)
+		t.Errorf("a profile with broken config: %v", err)
 	}
 
 	s = clitest.Settings(t)

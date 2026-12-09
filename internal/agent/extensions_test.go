@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/openai"
 	"reflect"
 	"strings"
@@ -41,7 +40,7 @@ func TestProviderToolLoopAndHooks(t *testing.T) {
 	prepares := 0
 	tool := NewTool("test", "test", nil, func(context.Context, struct{}) (string, error) { return "result", nil })
 	p := ContextProvider{Name: "p", Observe: func(ctx context.Context, p Processing, m openai.Message) error {
-		if !p.Conversation.Peer || p.Conversation.Origin.PublicKey != "peer" {
+		if p.Conversation.ID != "id" {
 			t.Fatal(p.Conversation)
 		}
 		events = append(events, m)
@@ -81,7 +80,7 @@ func TestProviderToolLoopAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	diagnostics := 0
-	reply, err := a.Run(a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer"}), "id", "call test", Observer{Diagnostic: func(d Diagnostic) {
+	reply, err := a.Run(context.Background(), "id", "call test", Observer{Diagnostic: func(d Diagnostic) {
 		diagnostics++
 		if d.Plugin != "one" || d.Phase != "after" {
 			t.Fatal(d)

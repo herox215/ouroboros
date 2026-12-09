@@ -1,5 +1,5 @@
-// Package clitest runs ouro for the tests of its plugins: whole nodes on this
-// host, with a fake LLM, that find each other without a network.
+// Package clitest runs ouro for the tests of its plugins: local nodes on this
+// host with a fake LLM.
 package clitest
 
 import (
@@ -7,13 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -22,13 +20,10 @@ import (
 	"ouroboros/internal/cli"
 	"ouroboros/internal/config"
 	"ouroboros/internal/daemon"
-	"ouroboros/internal/discovery"
 	"ouroboros/internal/home"
 	"ouroboros/internal/modelsdev"
-	"ouroboros/internal/node"
 	"ouroboros/internal/openai"
 	"ouroboros/internal/openai/openaitest"
-	"ouroboros/internal/peers"
 	sessionplugin "ouroboros/internal/plugins/session"
 	"ouroboros/internal/sandbox"
 	"ouroboros/internal/session"
@@ -71,34 +66,19 @@ func ouro(args []string) int {
 func Env(t *testing.T, s cli.Settings) {
 	t.Helper()
 	t.Setenv("OURO_HOME", s.Home)
-	t.Setenv("OURO_PORT", "0")
-	t.Setenv("OURO_DISCO_PORT", fmt.Sprint(s.DiscoPort))
 	t.Setenv("OPENAI_BASE_URL", s.BaseURL)
 	t.Setenv("OPENAI_API_KEY", s.APIKey)
 	t.Setenv("DEEPSEEK_API_KEY", s.DeepSeekKey)
 }
 
-// freeUDPPort returns a UDP port that is currently unused.
-func freeUDPPort(t *testing.T) int {
-	t.Helper()
-	conn, err := net.ListenUDP("udp4", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	return conn.LocalAddr().(*net.UDPAddr).Port
-}
-
-// Settings are the settings of a node of its own: with an empty home, free
-// ports and a fake LLM.
+// Settings are the settings of a node of its own: with an empty home and a
+// fake LLM.
 func Settings(t *testing.T) cli.Settings {
 	t.Helper()
 	t.Setenv(modelsdev.Env, "off") // no test reaches models.dev
 	return cli.Settings{
-		Home:      t.TempDir(),
-		HTTPPort:  0,
-		DiscoPort: freeUDPPort(t),
-		BaseURL:   openaitest.NewServer(t),
+		Home:    t.TempDir(),
+		BaseURL: openaitest.NewServer(t),
 	}
 }
 
@@ -145,78 +125,9 @@ func NodeID(t *testing.T, s cli.Settings) string {
 	return MustLoad(t, s).ID()
 }
 
-// PublicKey is the key the node of s signs with.
-func PublicKey(t *testing.T, s cli.Settings) string {
-	t.Helper()
-	id, err := home.Dir(s.Home).Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id.Public()
-}
-
-// Port is the A2A port of the node of s, which runs.
-func Port(t *testing.T, s cli.Settings) int {
-	t.Helper()
-	p, ok := home.Dir(s.Home).Service().Running()
-	if !ok {
-		t.Fatal("the node does not run")
-	}
-	return p.Port
-}
-
-// Network is the network of the node of s as the frame of ouro has it: with
-// the contacts and the decisions on connection requests, which no plugin
-// gets. It finds nodes the way app does.
-func Network(t *testing.T, s cli.Settings, app *cli.App) *peers.Network {
-	t.Helper()
-	scanner, ok := cli.Service[*discovery.Scanner](app)
-	if !ok {
-		t.Fatal("no scanner")
-	}
-	dir := home.Dir(s.Home)
-	return &peers.Network{Finder: scanner, Contacts: dir.Contacts(), Client: node.Local{Home: dir}.Client}
-}
-
-// Trust makes the node of s trust the node of peer.
-func Trust(t *testing.T, s, peer cli.Settings, name string) {
-	t.Helper()
-	if err := home.Dir(s.Home).Contacts().AddTrusted(PublicKey(t, peer), name, ""); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// probed are the hosts the node with the given home probes directly.
-var probed = struct {
-	sync.Mutex
-	hosts map[string][]string
-}{hosts: map[string][]string{}}
-
-// Finds makes the node of s find the nodes of others, as VPN peers.
-func Finds(s cli.Settings, others ...cli.Settings) {
-	hosts := make([]string, len(others))
-	for i, o := range others {
-		hosts[i] = fmt.Sprintf("127.0.0.1:%d", o.DiscoPort)
-	}
-	probed.Lock()
-	defer probed.Unlock()
-	probed.hosts[s.Home] = hosts
-}
-
-// Plugins is the standard ouro with one plugin swapped: instead of the
-// tailnet, the nodes given to Finds are asked, so that tests stay on this
-// host. extra are plugins added to it.
+// Plugins is the standard ouro with extra plugins added to it.
 func Plugins(s cli.Settings, term cli.Terminal, extra ...plugin.Plugin) []plugin.Plugin {
-	list := slices.DeleteFunc(cli.Plugins(s, term), func(p plugin.Plugin) bool { return p.Name == "tailscale" })
-	list = append(list, plugin.New("testpeers", func(ctx *plugin.Context, _ struct{}) error {
-		plugin.Add(ctx, plugin.PeerSource(func(context.Context) []string {
-			probed.Lock()
-			defer probed.Unlock()
-			return probed.hosts[s.Home]
-		}))
-		return nil
-	}))
-	return append(list, extra...)
+	return append(cli.Plugins(s, term), extra...)
 }
 
 // NewApp returns ouro for the node of s, see Plugins, with a user who types
@@ -244,14 +155,11 @@ func newApp(t *testing.T, s cli.Settings, term cli.Terminal, change func([]plugi
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, _ := cli.Service[*discovery.Scanner](app)
-	scanner.Wait = 300 * time.Millisecond
 	return app, &out
 }
 
 // Run runs the command args of ouro for the node of s and returns what it
-// printed. Its sessions are in its own process, see InProcess: "ouro chat"
-// needs no node.
+// printed. Its sessions are in its own process, see InProcess.
 func Run(t *testing.T, s cli.Settings, input string, args ...string) (string, error) {
 	t.Helper()
 	app, out := newApp(t, s, cli.Terminal{In: strings.NewReader(input)}, InProcess(s))
@@ -291,8 +199,8 @@ func inProcess(dir home.Dir, list []plugin.Plugin) []plugin.Plugin {
 }
 
 // StartNode runs "ouro serve" for the node of s, configured by cfg, in the
-// background and returns its port. The node is stopped when the test ends.
-func StartNode(t *testing.T, s cli.Settings, cfg config.Config, extra ...plugin.Plugin) int {
+// background. The node is stopped when the test ends.
+func StartNode(t *testing.T, s cli.Settings, cfg config.Config, extra ...plugin.Plugin) {
 	t.Helper()
 	if err := config.Save(s.Home, cfg); err != nil {
 		t.Fatal(err)
@@ -303,7 +211,6 @@ func StartNode(t *testing.T, s cli.Settings, cfg config.Config, extra ...plugin.
 			t.Errorf("serve: %v", err)
 		}
 	})
-	return Port(t, s)
 }
 
 // Node is "ouro serve" that runs in the process of the test.
@@ -350,18 +257,10 @@ func Serve(t *testing.T, s cli.Settings, extra ...plugin.Plugin) *Node {
 		if !ok {
 			t.Fatal("node did not start")
 		}
-		// The PID file is the node's before it answers anything: the tests find
-		// their nodes with discovery, so wait until it answers a probe. A scan
-		// that starts before that would miss it, and would have no second try.
-		want := MustLoad(t, s).ID()
-		for deadline := time.Now().Add(Patience); ; {
-			nodes, _ := discovery.Discover(context.Background(), s.DiscoPort, 100*time.Millisecond)
-			if slices.ContainsFunc(nodes, func(n discovery.Node) bool { return n.ID == want }) {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the node does not answer discovery on port %d", s.DiscoPort)
-			}
+		client := session.NewClient(home.Dir(s.Home))
+		client.Listening = Patience
+		if _, err := client.Instance(context.Background()); err != nil {
+			t.Fatalf("the node does not answer on its socket: %v", err)
 		}
 	case <-n.done:
 		// The sandbox of the tool bash allows no socket of the file system,
@@ -372,23 +271,6 @@ func Serve(t *testing.T, s cli.Settings, extra ...plugin.Plugin) *Node {
 		t.Fatalf("node did not start: %v", n.err)
 	}
 	return n
-}
-
-// TwoNodes starts the node "beta" and returns the settings of "alpha", which
-// is configured and finds beta as a VPN peer.
-func TwoNodes(t *testing.T) (alpha, beta cli.Settings) {
-	t.Helper()
-	beta = Settings(t)
-	cfg := NodeConfig(beta)
-	cfg.Name, cfg.Model = "beta", "gpt-4o-mini"
-	StartNode(t, beta, cfg)
-
-	alpha = Settings(t)
-	Finds(alpha, beta)
-	if err := config.Save(alpha.Home, NodeConfig(alpha)); err != nil {
-		t.Fatal(err)
-	}
-	return alpha, beta
 }
 
 // bystander starts a process that is no node and returns its PID and what
@@ -424,15 +306,15 @@ func bystander(t *testing.T) (pid int, alive func() bool) {
 func Bystander(t *testing.T, s cli.Settings) (alive func() bool) {
 	t.Helper()
 	pid, alive := bystander(t)
-	stale := fmt.Appendf(nil, "%d 41337\n", pid)
+	stale := fmt.Appendf(nil, "%d 0\n", pid)
 	if err := os.WriteFile(filepath.Join(s.Home, "ouro.pid"), stale, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return alive
 }
 
-// Ghost makes the node of s look as if it ran, on a port nobody listens on,
-// without a process that could be stopped: stopping it fails.
+// Ghost makes the node of s look as if it ran, without a process that could
+// be stopped: stopping it fails.
 func Ghost(t *testing.T, s cli.Settings) {
 	t.Helper()
 	gone := exec.Command("true")
@@ -449,7 +331,7 @@ func Ghost(t *testing.T, s cli.Settings) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Fprintf(f, "%d 1\n", gone.Process.Pid); err != nil {
+	if _, err := fmt.Fprintf(f, "%d 0\n", gone.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 }

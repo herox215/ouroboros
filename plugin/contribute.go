@@ -7,54 +7,26 @@ import (
 	"ouroboros/internal/chat"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
-	"ouroboros/internal/discovery"
 	"ouroboros/internal/llm"
 	"ouroboros/internal/openai"
+	"ouroboros/internal/session"
 )
 
 // What a plugin contributes with Add, besides a Command.
 type (
 	// Tool is something the agents can do while they answer, made with
-	// NewTool. Which agent gets it is the owner's choice: a tool is allowed
-	// for the owner's agent by default and for peers only when the
-	// configuration lists it.
+	// NewTool. Which agent gets it is the owner's choice.
 	Tool = agent.Tool
 	// Param is a text argument of a Tool.
 	Param = agent.Param
 	// Option is a setting a Tool takes, which the owner sets on the
 	// settings screen: see Configurable and OptionsOf.
 	Option = agent.Option
-
-	// Method is a JSON-RPC method added to the node, for a plugin on a
-	// connected peer to run with Network.Call. Its Handle runs only for a
-	// request that the caller signed for this node and this method, and only
-	// if the owner of this node is connected to the caller: everyone else is
-	// refused before Handle is reached. A name that is built in is never
-	// handed to it.
-	Method = a2a.Method
-	// Caller is the peer that runs a Method, authenticated by its signature.
-	Caller = a2a.Caller
-	// Message is what a Method answers with and Network.Call returns; Reply
-	// makes one, and its Text method reads it.
-	Message = a2a.Message
-	// Error is the error a Method answers with and Network.Call returns for
-	// it, with one of the Code constants.
-	Error = a2a.Error
-
-	// PeerSource returns hosts to look for nodes on, in addition to the
-	// local network.
-	PeerSource = discovery.PeerSource
 )
 
-// The codes of an Error.
-const (
-	CodeInvalidParams = a2a.CodeInvalidParams // the params are not what the method takes
-	CodeInternalError = a2a.CodeInternalError // the method failed
-	CodeUnauthorized  = a2a.CodeUnauthorized  // the caller is not a connected peer, or not who it says
-	CodeMethodMissing = a2a.CodeMethodNotFound
-)
+// NewID returns a random UUIDv4.
+func NewID() string { return session.NewID() }
 
 // NewTool returns a tool that takes params as its arguments and hands them to
 // run decoded into T, whose JSON field names are the names of the params. A
@@ -140,24 +112,8 @@ func ShowImage(ctx context.Context, images ...Image) bool { return agent.Show(ct
 // outside of a call of a tool.
 func Remark(ctx context.Context, text string) bool { return agent.Remark(ctx, text) }
 
-// Reply returns the message a Method answers text with.
-func Reply(text string) *Message {
-	m := a2a.NewMessage("agent", "", text)
-	return &m
-}
-
-// Origin is the peer a conversation comes from.
-type Origin = a2a.Origin
-
-// OriginFrom returns the peer the conversation of ctx comes from, and false
-// for a conversation of the owner. A Tool may run for either: one that only
-// the owner may use asks here.
-func OriginFrom(ctx context.Context) (Origin, bool) { return a2a.OriginFrom(ctx) }
-
 // ContextID returns the conversation a Tool runs for: the ID the agent
-// remembers it by, "" outside of an answer. Together with OriginFrom it
-// names the conversation for a plugin that keeps something of it; the ID
-// alone is local to the agent that answers.
+// remembers it by, "" outside of an answer.
 func ContextID(ctx context.Context) string { return agent.ContextID(ctx) }
 
 // Provider is an API the agents can talk to: how the owner signs in to it,

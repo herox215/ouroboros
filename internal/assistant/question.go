@@ -92,9 +92,6 @@ func userQuestion(heard ...func(context.Context, Question, string)) agent.Tool {
 			`},"required":["question"]}`,
 		OwnerOnly: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			if err := ownerOnly(ctx, ToolUserQuestion); err != nil {
-				return "", err
-			}
 			q, err := ParseQuestion(raw)
 			if err != nil {
 				return "", err

@@ -7,16 +7,12 @@ import (
 	"reflect"
 	"slices"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/chat"
 )
 
-// Conversation identifies the trusted caller. ID is local to an agent's memory;
-// plugins must include Peer and Origin.PublicKey in persistent storage keys.
+// Conversation identifies a conversation in an agent's memory.
 type Conversation struct {
-	ID     string
-	Peer   bool
-	Origin a2a.Origin
+	ID string
 }
 
 // Processing gives plugins direct, configured model access. Complete does not

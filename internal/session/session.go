@@ -23,7 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/agents"
 	"ouroboros/internal/assistant"
@@ -199,8 +198,6 @@ type Info struct {
 	Title   string    `json:"title"`
 	Running bool      `json:"running"` // an answer is on its way
 	Last    time.Time `json:"last"`    // when the last Event happened
-	// Peer is the peer a conversation of a peer is with, see API.Peers.
-	Peer string `json:"peer,omitempty"`
 	// Agent is the agent of the profile the session runs as, see agents.
 	Agent string `json:"agent,omitempty"`
 	// WorktreeBranch is the git branch of this session's isolated worktree, if any.
@@ -270,34 +267,26 @@ type API interface {
 	// List describes the sessions that have a message, the one with the
 	// latest Event first: also those the node keeps from before it started.
 	List(ctx context.Context) ([]Info, error)
-	// Delete removes the session id, or the conversation of a peer id as
-	// Peers names it: from the archive, and what the agent remembers of it.
-	// It fails with ErrBusy while an answer is on its way in it, and with
-	// ErrNoSession if there is nothing of it.
+	// Delete removes the session id from the archive, and what the agent
+	// remembers of it. It fails with ErrBusy while an answer is on its way in
+	// it, and with ErrNoSession if there is nothing of it.
 	Delete(ctx context.Context, id string) error
-	// Peers describes the conversations of peers with the agent of the
-	// node, the latest first. They are only to read and delete.
-	Peers(ctx context.Context) ([]Info, error)
 	// Find returns the sessions whose content holds query, ignoring case,
-	// as List and Peers name them: for a list filtered by what was said in
-	// a session and not only by what it is titled.
+	// as List names them: for a list filtered by what was said in a session
+	// and not only by what it is titled.
 	Find(ctx context.Context, query string) ([]string, error)
-	// Read returns what happened in the conversation of a peer id, as Peers
-	// names it.
-	Read(ctx context.Context, id string) ([]Event, error)
 	// Contents returns what the next call of the LLM in the session id is
 	// sent, message by message. With an error it returns what it has of it.
 	Contents(ctx context.Context, id string) ([]Line, error)
 	// Jobs are the commands that run in the background for the answers on
-	// their way, the oldest first: in the sessions and in the
-	// conversations of peers.
+	// their way, the oldest first.
 	Jobs(ctx context.Context) ([]Job, error)
-	// StopJob stops the job n of the answer on its way in the session or
-	// conversation of a peer id, as Jobs names them, with everything it
-	// started. It fails with ErrNoJob if that job does not run.
+	// StopJob stops the job n of the answer on its way in the session id, as
+	// Jobs names them, with everything it started. It fails with ErrNoJob if
+	// that job does not run.
 	StopJob(ctx context.Context, id string, n int) error
 	// Services are the services that run past the answers, like servers,
-	// the oldest first: those of the owner and those of peers.
+	// the oldest first.
 	Services(ctx context.Context) ([]ServiceInfo, error)
 	// StopService stops the service id, as Services names it, with
 	// everything it started. It fails with ErrNoService if it does not run.
@@ -634,7 +623,7 @@ func (s *Service) New(context.Context) (string, error) {
 	if s.closed {
 		return "", ErrStopped
 	}
-	id := a2a.NewID()
+	id := NewID()
 	se := s.get(id)
 	// Creating a session is intentional, unlike merely watching an unknown
 	// ID. Keep even an empty directory so a later startup default cannot
@@ -1538,9 +1527,6 @@ func (s *Service) Cancel(_ context.Context, id string) error {
 // task the agent delegated runs there. Those who watch it are let go:
 // watched again, it is empty.
 func (s *Service) Delete(_ context.Context, id string) error {
-	if peerID(id) {
-		return s.deletePeer(id)
-	}
 	if err := valid(id); err != nil {
 		return err
 	}

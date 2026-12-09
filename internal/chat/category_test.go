@@ -43,6 +43,7 @@ func TestCategory(t *testing.T) {
 		"unexpected eof":    {io.ErrUnexpectedEOF, Transient},
 		"reset":             {reset(syscall.ECONNRESET), Unavailable | Transient},
 		"network":           {reset(errors.New("unreachable")), Unavailable},
+		"network timeout":   {timeoutError{}, Unavailable | Timeout},
 		"nothing":           {nil, 0},
 		"anything else":     {errors.New("no choices"), 0},
 	} {
@@ -82,3 +83,9 @@ type statusError Category
 
 func (e statusError) Error() string      { return fmt.Sprint("HTTP ", int(e)) }
 func (e statusError) Category() Category { return Category(e) }
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }

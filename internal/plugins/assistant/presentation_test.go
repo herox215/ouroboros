@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/history"
 	"ouroboros/internal/openai"
@@ -16,14 +15,12 @@ import (
 func TestArchivedPresentationID(t *testing.T) {
 	for _, test := range []struct {
 		name       string
-		peer       bool
 		statistics bool
 		err        error
 		outcome    string
 	}{
-		{"failed without statistics", false, false, errors.New("private failure"), history.Failed},
-		{"canceled with statistics", false, true, context.Canceled, history.Canceled},
-		{"peer without statistics", true, true, context.Canceled, history.Canceled},
+		{"failed without statistics", false, errors.New("private failure"), history.Failed},
+		{"canceled with statistics", true, context.Canceled, history.Canceled},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			archive := history.Open(t.TempDir())
@@ -35,7 +32,7 @@ func TestArchivedPresentationID(t *testing.T) {
 			}
 			messageID := presentation.Next(ctx)
 			o := agent.AnswerOutcome{
-				Processing: agent.Processing{Conversation: agent.Conversation{ID: "chat", Peer: test.peer, Origin: a2a.Origin{PublicKey: "key"}}},
+				Processing: agent.Processing{Conversation: agent.Conversation{ID: "chat"}},
 				Messages:   []openai.Message{{Role: "assistant", Content: "partial", PresentationID: messageID}},
 				Err:        test.err,
 			}
@@ -54,9 +51,6 @@ func TestArchivedPresentationID(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := history.Owner("chat")
-			if test.peer {
-				id = history.Party("key") + "/chat"
-			}
 			got, err := archive.Records(id)
 			if err != nil || len(got) != 2 {
 				t.Fatalf("records: %+v, %v", got, err)
@@ -65,8 +59,7 @@ func TestArchivedPresentationID(t *testing.T) {
 			if got[0].PresentationID != messageID || end.PresentationID != terminalID || end.Outcome != test.outcome {
 				t.Fatalf("presentation/outcome: %+v", got)
 			}
-			wantStatistics := test.statistics && !test.peer
-			if asked != wantStatistics || (end.Statistics != nil) != wantStatistics {
+			if asked != test.statistics || (end.Statistics != nil) != test.statistics {
 				t.Fatalf("statistics: asked=%v, end=%+v", asked, end)
 			}
 		})

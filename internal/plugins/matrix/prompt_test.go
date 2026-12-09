@@ -16,18 +16,16 @@ func TestOutputHookScope(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		messages []openai.Message
-		peer     bool
 		want     int
 	}{
-		{"matrix", []openai.Message{matrix}, false, 1},
-		{"gui after matrix", []openai.Message{matrix, {Role: "user", Source: openai.MessageSource{Interface: "gui"}}}, false, 0},
-		{"skips what the assistant said", []openai.Message{matrix, {Role: "assistant", Content: "thinking"}}, false, 1},
-		{"other gateway", []openai.Message{{Role: "user", Source: openai.MessageSource{Interface: "api", Gateway: "other"}}}, false, 0},
-		{"unattributed", []openai.Message{matrix, {Role: "user"}}, false, 0},
-		{"peer", []openai.Message{matrix}, true, 0},
+		{"matrix", []openai.Message{matrix}, 1},
+		{"gui after matrix", []openai.Message{matrix, {Role: "user", Source: openai.MessageSource{Interface: "gui"}}}, 0},
+		{"skips what the assistant said", []openai.Message{matrix, {Role: "assistant", Content: "thinking"}}, 1},
+		{"other gateway", []openai.Message{{Role: "user", Source: openai.MessageSource{Interface: "api", Gateway: "other"}}}, 0},
+		{"unattributed", []openai.Message{matrix, {Role: "user"}}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := plugin.Preparation{Messages: tc.messages, Processing: plugin.Processing{Conversation: plugin.Conversation{Peer: tc.peer}}}
+			p := plugin.Preparation{Messages: tc.messages, Processing: plugin.Processing{Conversation: plugin.Conversation{}}}
 			got, err := outputHook().Before(t.Context(), p)
 			if err != nil || len(got) != tc.want {
 				t.Fatalf("contribution: %+v, %v", got, err)

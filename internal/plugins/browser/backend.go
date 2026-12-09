@@ -94,9 +94,6 @@ func remoteHTTP() *http.Client {
 }
 
 func (p *process) ownContext(id string) {
-	if !p.remote {
-		return
-	}
 	p.ownedMu.Lock()
 	defer p.ownedMu.Unlock()
 	if p.owned == nil {

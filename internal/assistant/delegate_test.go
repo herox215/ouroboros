@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/agents"
 	"ouroboros/internal/chat"
@@ -120,14 +119,6 @@ func TestDelegateRefuses(t *testing.T) {
 		if len(llm.asked) != 0 {
 			t.Errorf("%s: asked %q", args, llm.asked)
 		}
-	}
-	// A peer never gets the tool, and cannot run it either.
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "k"})
-	if _, err := delegating(newHelpers(1)).Run(peer, tasks("a")); err == nil || err.Error() != "delegate is for the owner of this node only" {
-		t.Fatalf("for a peer: %v", err)
-	}
-	if _, err := pick([]agent.Tool{delegateTool()}, config.Named(ToolDelegate), forPeers); err == nil {
-		t.Fatal("delegate is listed for peers")
 	}
 	// Without the LLM of the owner's agent no helper starts.
 	failing := Builder{LLM: func(string) (agent.LLM, error) { return nil, errTest }}.delegate(config.Config{}, nil)
@@ -238,10 +229,6 @@ func TestDelegateShown(t *testing.T) {
 // it is archived, and the owner is shown how the tasks ended.
 func TestOwnerDelegates(t *testing.T) {
 	cfg, b := directNode(t)
-	tools := b.Tools
-	b.Tools = func() []agent.Tool {
-		return append(tools(), PeerTools(nil, func() string { return "" })...)
-	}
 	var archived []string
 	b.AnswerHooks = func() []agent.AnswerHook {
 		return []agent.AnswerHook{{Name: "archive", After: func(_ context.Context, o agent.AnswerOutcome) error {
@@ -304,7 +291,7 @@ func TestOwnerDelegates(t *testing.T) {
 	}
 	// A task for the tools that are not for a helper is refused.
 	cfg.Tools = nil
-	for _, name := range []string{toolAskPeer, ToolUserQuestion, ToolDelegate} {
+	for _, name := range []string{ToolUserQuestion, ToolDelegate} {
 		source := request(task{Task: "a", Tools: []string{name}})
 		got, err := a.Ask(ctx, "chat", source, nil)
 		if got := result(t, got, err); !strings.Contains(got, fmt.Sprintf(`delegate: task 1: a helper has no tool %q (there are: who, note)`, name)) {
@@ -507,6 +494,10 @@ func TestTaskTools(t *testing.T) {
 		t.Fatalf("stopped %v, told %v", background.stopped, background.told)
 	}
 	for name, call := range map[string]func() error{
+		"tell no tasks": func() error {
+			_, err := tell.Run(context.Background(), json.RawMessage(`{"task":1,"text":"x"}`))
+			return err
+		},
 		"empty text": func() error { _, err := tell.Run(ctx, json.RawMessage(`{"task":3,"text":" "}`)); return err },
 		"bad tell":   func() error { _, err := tell.Run(ctx, json.RawMessage(`{"task":3,"text":"x","why":"x"}`)); return err },
 		"tell not running": func() error {
@@ -516,10 +507,6 @@ func TestTaskTools(t *testing.T) {
 		},
 		"unknown":  func() error { _, err := stop.Run(ctx, json.RawMessage(`{"task":3,"why":"x"}`)); return err },
 		"no tasks": func() error { _, err := stop.Run(context.Background(), json.RawMessage(`{"task":1}`)); return err },
-		"for a peer": func() error {
-			_, err := tell.Run(a2a.WithOrigin(ctx, a2a.Origin{PublicKey: "k"}), json.RawMessage(`{"task":1,"text":"x"}`))
-			return err
-		},
 		"not running": func() error {
 			background.err = errTest
 			_, err := stop.Run(ctx, json.RawMessage(`{"task":9}`))

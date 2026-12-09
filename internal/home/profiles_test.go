@@ -35,7 +35,7 @@ func node(t *testing.T) Dir {
 // of the first one, and the process and the accesses are shared.
 func TestAddProfile(t *testing.T) {
 	root := node(t)
-	terra, _ := root.Identity()
+	terra, _ := root.ID()
 	archive := history.Open(root.History())
 	archive.Append(history.Who{Session: "old"}, []openai.Message{{Role: "user", Content: "kept"}}, nil)
 	archive.SetTitle(history.Owner("old"), "The conversation")
@@ -52,11 +52,11 @@ func TestAddProfile(t *testing.T) {
 		t.Fatalf("title %q", title)
 	}
 	cfg, _ := luna.Config()
-	id, _ := luna.Identity()
-	if id.ID() == terra.ID() || cfg.Name != "Luna" || cfg.Description != "" || cfg.Tools != nil || cfg.Access != LegacyAccess || cfg.Model != "m" {
+	id, _ := luna.ID()
+	if id == terra || cfg.Name != "Luna" || cfg.Description != "" || cfg.Tools != nil || cfg.Access != LegacyAccess || cfg.Model != "m" {
 		t.Fatalf("the profile %+v", cfg)
 	}
-	if luna != Dir(filepath.Join(string(root), "profiles", id.ID())) || luna.Root() != root || root.Root() != root {
+	if luna != Dir(filepath.Join(string(root), "profiles", id)) || luna.Root() != root || root.Root() != root {
 		t.Fatalf("the profile is in %s", luna)
 	}
 	if luna.Socket() != root.Socket() || luna.Service().PIDFile != root.Service().PIDFile || luna.Models() != root.Models() {
@@ -74,17 +74,21 @@ func TestAddProfile(t *testing.T) {
 	if luna.History() == root.History() {
 		t.Fatal("the state is shared")
 	}
-	if data, err := luna.Contacts().Snapshot(); err != nil || len(data.Incoming)+len(data.Outgoing)+len(data.Trusted) != 0 {
-		t.Fatalf("contacts %+v, %v", data, err)
-	}
 	if entries, _ := os.ReadDir(filepath.Join(string(root), "profiles")); len(entries) != 1 {
 		t.Fatalf("left behind: %v", entries)
 	}
 	if profiles, err := root.Profiles(); err != nil || !slices.Equal(profiles, []Dir{root, luna}) {
 		t.Fatalf("profiles %v, %v", profiles, err)
 	}
-	if again, _ := luna.Identity(); again.ID() != id.ID() {
-		t.Fatal("the identity changed")
+	if again, _ := luna.ID(); again != id {
+		t.Fatal("the ID changed")
+	}
+	// A non-root profile whose config lacks an ID recovers its directory ID.
+	if err := config.Save(string(luna), config.Config{Name: "Luna", Access: LegacyAccess, Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := luna.ID(); err != nil || recovered != id {
+		t.Fatalf("recovered ID = %q, %v; want %q", recovered, err, id)
 	}
 }
 
@@ -121,8 +125,8 @@ func TestProfiles(t *testing.T) {
 func TestAddProfileFails(t *testing.T) {
 	root := node(t)
 	luna, _ := root.AddProfile("Luna")
-	id, _ := luna.Identity()
-	for _, name := range []string{"", "  ", "a\nb", "\x1b[31mred", "luna", "TERRA", id.ID()} {
+	id, _ := luna.ID()
+	for _, name := range []string{"", "  ", "a\nb", "\x1b[31mred", "luna", "TERRA", id} {
 		if _, err := root.AddProfile(name); err == nil {
 			t.Errorf("%q should fail", name)
 		}
@@ -216,9 +220,9 @@ func TestRenameProfile(t *testing.T) {
 func TestNameFree(t *testing.T) {
 	root := node(t)
 	luna, _ := root.AddProfile("Luna")
-	lunaID, _ := luna.Identity()
-	terraID, _ := root.Identity()
-	for _, name := range []string{"luna", "Luna", lunaID.ID()} {
+	lunaID, _ := luna.ID()
+	terraID, _ := root.ID()
+	for _, name := range []string{"luna", "Luna", lunaID} {
 		if err := luna.NameFree(name); err != nil {
 			t.Errorf("%q for Luna: %v", name, err)
 		}
@@ -226,7 +230,7 @@ func TestNameFree(t *testing.T) {
 			t.Errorf("%q for Terra should not be free", name)
 		}
 	}
-	for _, name := range []string{"TERRA", terraID.ID()} {
+	for _, name := range []string{"TERRA", terraID} {
 		if err := luna.NameFree(name); err == nil {
 			t.Errorf("%q for Luna should not be free", name)
 		}
@@ -244,20 +248,20 @@ func TestNameFree(t *testing.T) {
 // other has.
 func TestSelectProfile(t *testing.T) {
 	root := node(t)
-	terra, _ := root.Identity()
+	terra, _ := root.ID()
 	var profiles []Dir
 	for _, name := range []string{"Luna", "Sol", "Helios", "Gaia", "Mars", "Venus", "Ceres"} {
 		p, _ := root.AddProfile(name)
 		profiles = append(profiles, p)
 	}
 	luna := profiles[0]
-	id, _ := luna.Identity()
-	for _, target := range []string{"Luna", "luna", id.ID(), id.ID()[:10]} {
+	id, _ := luna.ID()
+	for _, target := range []string{"Luna", "luna", id, id[:10]} {
 		if got, err := root.SelectProfile(target); err != nil || got != luna {
 			t.Errorf("%s: %s, %v", target, got, err)
 		}
 	}
-	if got, err := luna.SelectProfile(terra.ID()); err != nil || got != root {
+	if got, err := luna.SelectProfile(terra); err != nil || got != root {
 		t.Errorf("the first one: %s, %v", got, err)
 	}
 	if _, err := root.SelectProfile("Pluto"); err == nil || !strings.Contains(err.Error(), `the node has no profile "Pluto"`) {
@@ -300,11 +304,11 @@ func TestSelectProfile(t *testing.T) {
 func TestWorkspacesAndSecrets(t *testing.T) {
 	root := node(t)
 	if root.WorkingDir() != "" {
-		t.Fatal("a node without a key has a workspace")
+		t.Fatal("a node without an ID has a workspace")
 	}
-	terraID, _ := root.Identity()
+	terraID, _ := root.ID()
 	workspaces := string(root) + "-workspaces"
-	if w := root.WorkingDir(); w != filepath.Join(workspaces, terraID.ID()) {
+	if w := root.WorkingDir(); w != filepath.Join(workspaces, terraID) {
 		t.Fatalf("workspace of the only profile %s", w)
 	}
 	shared := append(config.Files(string(root)), credentials.Files(string(root))...)
@@ -313,30 +317,30 @@ func TestWorkspacesAndSecrets(t *testing.T) {
 		t.Fatalf("secrets of one profile %v", got)
 	}
 	luna, _ := root.AddProfile("Luna")
-	lunaID, _ := luna.Identity()
-	if w := root.WorkingDir(); w != filepath.Join(workspaces, terraID.ID()) {
+	lunaID, _ := luna.ID()
+	if w := root.WorkingDir(); w != filepath.Join(workspaces, terraID) {
 		t.Fatalf("workspace %s", w)
 	}
-	if w := luna.WorkingDir(); w != filepath.Join(workspaces, lunaID.ID()) {
+	if w := luna.WorkingDir(); w != filepath.Join(workspaces, lunaID) {
 		t.Fatalf("workspace %s", w)
 	}
-	if got := root.Secrets(); !slices.Equal(got, append(slices.Clone(own), string(luna), filepath.Join(workspaces, lunaID.ID()))) {
+	if got := root.Secrets(); !slices.Equal(got, append(slices.Clone(own), string(luna), filepath.Join(workspaces, lunaID))) {
 		t.Fatalf("secrets of the first one %v", got)
 	}
-	want := append(slices.Clone(shared), luna.Browser(), luna.Gateways(), filepath.Join(string(root), "contacts.json"), filepath.Join(string(root), "proposals.json"),
-		filepath.Join(string(root), "failures.json"), root.History(), root.Browser(), root.Gateways(), filepath.Join(workspaces, terraID.ID()))
+	want := append(slices.Clone(shared), luna.Browser(), luna.Gateways(), filepath.Join(string(root), "proposals.json"),
+		root.History(), root.Browser(), root.Gateways(), filepath.Join(workspaces, terraID))
 	want = append(want, config.Files(string(luna))...)
 	if got := luna.Secrets(); !slices.Equal(got, want) {
 		t.Fatalf("secrets of another one\n%v\nwant\n%v", got, want)
 	}
-	// A profile without an identity has no workspace to keep from the
+	// A profile without a valid ID has no workspace to keep from the
 	// others, and works where it did.
-	os.WriteFile(filepath.Join(string(luna), "config.json"), []byte(`{"private_key":"nonsense"}`), 0o600)
+	os.WriteFile(filepath.Join(string(luna), "config.json"), []byte(`{"id":"nonsense"}`), 0o600)
 	if got := root.Secrets(); !slices.Equal(got, append(slices.Clone(own), string(luna))) {
 		t.Fatalf("secrets %v", got)
 	}
 	if luna.WorkingDir() != "" {
-		t.Fatal("a profile without an identity has a workspace")
+		t.Fatal("a profile without a valid ID has a workspace")
 	}
 	os.WriteFile(filepath.Join(string(luna), "config.json"), []byte(`{`), 0o600)
 	if luna.WorkingDir() != "" {

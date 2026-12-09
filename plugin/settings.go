@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +12,6 @@ import (
 	"ouroboros/internal/assistant"
 	"ouroboros/internal/config"
 	"ouroboros/internal/credentials"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/kernel"
 )
 
@@ -24,24 +21,14 @@ import (
 // Change changes one thing of it at a time, checked the way the node checks
 // its configuration before anything is written.
 
-// Audience is whom a list of tools is for.
-type Audience int
-
-// The two lists of tools.
-const (
-	ForOwner Audience = iota // h2a: the agent of the owner
-	ForPeers                 // a2a: the agent that answers connected peers
-)
-
 // Settings is the configuration of the node as the owner sees it in a front
-// end. The key of the node and what the accesses sign in with are not in it:
-// Access is what the access in use is called, and About what tells it apart,
-// like its endpoint or its account.
+// end. What the accesses sign in with is not in it: Access is what the access
+// in use is called, and About what tells it apart, like its endpoint or its
+// account.
 type Settings struct {
 	Name, Access, About, Model, ID string
-	// Description is what the node says about itself in its agent card;
-	// DescriptionDefault says that the configuration has none and the
-	// default holds.
+	// Description is what the node says about itself; DescriptionDefault says
+	// that the configuration has none and the default holds.
 	Description        string
 	DescriptionDefault bool
 	// ContextProvider is the one selected, "" for none; ContextProviders
@@ -51,17 +38,11 @@ type Settings struct {
 	// ThreadWindow is how long the thread hands messages to a session, as
 	// the configuration has it, or the default where it says nothing of it.
 	ThreadWindow string
-	// PeerToolMax is how many tool rounds the agent makes for one answer to
-	// a peer, as the configuration has it, or the default.
-	PeerToolMax int
-	Plugins     []PluginState
+	Plugins      []PluginState
 	// PluginsKept says why the plugins the configuration turns off run all
 	// the same, "" if they do not.
 	PluginsKept string
-	Tools       [2]ToolList // by Audience
-	// Peers are the peers the owner trusts, and those that have a list of
-	// tools of their own in the configuration, tools.peers, by name.
-	Peers []PeerTools
+	Tools       ToolList
 	// Protected are the paths no tool for files touches; ProtectedDefault
 	// says that the configuration has none and the default holds.
 	Protected        []string
@@ -87,24 +68,15 @@ type PluginState struct {
 	// Fixed says why it cannot be turned off, "" if it can.
 	Fixed string
 	// Missing says that the configuration turns off a plugin that is not
-	// part of this build, as after a rebuild without it.
+	// part of this build.
 	Missing bool
 }
 
 // ToolList is a list of tools as it applies.
 type ToolList struct {
-	All   bool // every tool, "*"; for peers every tool but those of the owner alone
+	All   bool // every tool, "*"
 	Unset bool // the configuration has no list: the default holds
 	Tools []ToolState
-}
-
-// PeerTools is a peer as the owner gives it tools.
-type PeerTools struct {
-	ID, Name string // Name is "" for one that is no contact
-	// Own says that the peer has a list of its own, List: else the list
-	// for peers applies to it.
-	Own  bool
-	List ToolList
 }
 
 // ToolState is a tool in a list.
@@ -114,9 +86,8 @@ type ToolState struct {
 	Listed            bool   // by its name, not only by "*"
 	Settings          string // its settings as a JSON object, "" for none
 	Configurable      bool   // it takes settings
-	OwnerOnly         bool   // never for peers
+	OwnerOnly         bool   // only for the owner's agent, not delegated helpers
 	ThreadOnly        bool   // only in the thread, not in the sessions
-	Trusted           bool   // for a peer only in a list of its own, tools.peers
 	// Options are the settings it takes one by one, with what they are set
 	// to in Settings.
 	Options []ToolOption
@@ -140,14 +111,12 @@ const (
 	SetName            SettingKind = iota // Value
 	SetContextProvider                    // Value, "" for none
 	SetPlugin                             // Name, On; a missing one is forgotten
-	SetAllTools                           // For, On
-	SetTool                               // For, Name, On
-	SetToolSettings                       // For, Name, Value: a JSON object, "" for none
+	SetAllTools                           // On
+	SetTool                               // Name, On
+	SetToolSettings                       // Name, Value: a JSON object, "" for none
 	SetProtected                          // Value: one path a line; On resets to the default
 	SetDescription                        // Value, "" for the default
-	SetPeerList                           // Peer, On: a list of its own, as the one for peers; off: none
 	SetThreadWindow                       // Value: a duration like "3h"
-	SetPeerToolMax                        // Value: a number from 1 to config.MaxPeerToolMax
 	SetWeb                                // On: the page of the thread is served to the network
 	SetWebUser                            // Value: the user the page asks for
 	SetWebPort                            // Value: a number from config.MinWebPort to config.MaxWebPort
@@ -155,11 +124,7 @@ const (
 
 // Setting is one change the owner makes in the settings.
 type Setting struct {
-	Kind SettingKind
-	For  Audience
-	// Peer is the ID of the peer whose own list of tools a change of tools
-	// for peers is of, "" for the list of all peers.
-	Peer  string
+	Kind  SettingKind
 	Name  string
 	On    bool
 	Value string
@@ -230,7 +195,6 @@ func (o *Owner) Settings(tools []Tool, providers []ContextProvider) (Settings, e
 		Description: cfg.About(), DescriptionDefault: cfg.Description == "",
 		ContextProvider: cfg.ContextProvider,
 		ThreadWindow:    threadWindow(cfg),
-		PeerToolMax:     cfg.PeerRounds(),
 		PluginsKept:     o.plugins.kept, Protected: cfg.Protected(),
 		ProtectedDefault: cfg.Tools == nil || cfg.Tools.Protected == nil,
 		Web: WebSettings{Enabled: cfg.Web.Enabled, Port: cfg.Web.PortOr(),
@@ -260,65 +224,12 @@ func (o *Owner) Settings(tools []Tool, providers []ContextProvider) (Settings, e
 		}
 	}
 	all := o.builder(tools).Available()
-	s.Tools[ForOwner] = toolList(all, cfg.OwnerTools(), cfg.Tools == nil || cfg.Tools.H2A == nil, false)
-	s.Tools[ForPeers] = toolList(all, cfg.PeerTools(), cfg.Tools == nil || cfg.Tools.A2A == nil, true)
-	s.Peers = o.peerTools(cfg, all)
+	s.Tools = toolList(all, cfg.OwnerTools(), cfg.Tools == nil || cfg.Tools.H2A == nil)
 	return s, nil
 }
 
-// peerTools are the trusted peers and those with a list of their own in cfg,
-// with the tools of all as they apply to each.
-func (o *Owner) peerTools(cfg config.Config, all []agent.Tool) []PeerTools {
-	var out []PeerTools
-	add := func(id, name string) {
-		if slices.ContainsFunc(out, func(p PeerTools) bool { return p.ID == id }) {
-			return
-		}
-		entries, own := cfg.ToolsOf(id)
-		l := toolList(all, entries, false, true)
-		if own {
-			l = ownList(all, entries)
-		}
-		out = append(out, PeerTools{ID: id, Name: name, Own: own, List: l})
-	}
-	if o.net != nil && o.net.Contacts != nil {
-		data, _ := o.net.Contacts.Snapshot() // contacts that cannot be read are none
-		for _, c := range data.Trusted {
-			add(identity.IDOf(c.PublicKey), c.Name)
-		}
-	}
-	if cfg.Tools != nil {
-		for _, id := range slices.Sorted(maps.Keys(cfg.Tools.Peers)) {
-			add(id, "")
-		}
-	}
-	return out
-}
-
-// ownList is the list of tools of a single peer, entries: a trusted tool
-// is allowed in it by its name, and never by "*".
-func ownList(all []agent.Tool, entries []config.Entry) ToolList {
-	l := toolList(all, entries, false, true)
-	for i, t := range all {
-		if t.Trusted {
-			_, named := listed(entries, t.Name)
-			l.Tools[i].Trusted, l.Tools[i].Allowed = false, named
-		}
-	}
-	return l
-}
-
-// listed is the entry of the tool name in entries, if there is one.
-func listed(entries []config.Entry, name string) (config.Entry, bool) {
-	at := slices.IndexFunc(entries, func(e config.Entry) bool { return e.Tool == name })
-	if at < 0 {
-		return config.Entry{}, false
-	}
-	return entries[at], true
-}
-
 // toolList is the list entries of the tools all as it applies.
-func toolList(all []agent.Tool, entries []config.Entry, unset, peers bool) ToolList {
+func toolList(all []agent.Tool, entries []config.Entry, unset bool) ToolList {
 	l := ToolList{Unset: unset}
 	listed := map[string]config.Entry{}
 	for _, e := range entries {
@@ -329,8 +240,8 @@ func toolList(all []agent.Tool, entries []config.Entry, unset, peers bool) ToolL
 	}
 	for _, t := range all {
 		e, named := listed[t.Name]
-		state := ToolState{Name: t.Name, Description: t.Description, Listed: named, Configurable: t.Configure != nil, OwnerOnly: t.OwnerOnly, ThreadOnly: t.ThreadOnly, Trusted: t.Trusted}
-		state.Allowed = (named || l.All) && !(peers && (t.OwnerOnly || t.Trusted))
+		state := ToolState{Name: t.Name, Description: t.Description, Listed: named, Configurable: t.Configure != nil, OwnerOnly: t.OwnerOnly, ThreadOnly: t.ThreadOnly}
+		state.Allowed = named || l.All
 		if settings := string(e.Settings); settings != "{}" { // none at all is ""
 			state.Settings = settings
 		}
@@ -368,8 +279,7 @@ func options(of []agent.Option, settings json.RawMessage) []ToolOption {
 // from when it holds. tools and providers are those the plugins contributed.
 // The configuration that would result is checked the way the node checks it
 // when it starts: what would keep a node from starting or an agent from
-// answering is refused, and nothing is written. The keys are no setting:
-// the setup changes them.
+// answering is refused, and nothing is written.
 func (o *Owner) Change(s Setting, tools []Tool, providers []ContextProvider) (string, error) {
 	// A name is that of a profile too: no two profiles of the node have
 	// the same, whatever the case of its letters.
@@ -378,7 +288,7 @@ func (o *Owner) Change(s Setting, tools []Tool, providers []ContextProvider) (st
 			return "", err
 		}
 		o.home.Log("the owner changed the settings: %s", s)
-		return "saved: the node is called so from now on, also on the network", nil
+		return "saved: the node is called so from now on", nil
 	}
 	b := o.builder(tools)
 	var holds string
@@ -398,24 +308,16 @@ func (o *Owner) Change(s Setting, tools []Tool, providers []ContextProvider) (st
 
 // String names a change for the log: what it changes, not to what.
 func (s Setting) String() string {
-	what := [...]string{"the name", "the context provider", "the plugin", "all tools", "the tool", "the settings of the tool", "the protected paths", "the description", "the own list of tools", "the window of the thread", "the tool rounds for a peer", "the page of the thread", "the user of the page", "the port of the page"}[s.Kind]
+	what := [...]string{"the name", "the context provider", "the plugin", "all tools", "the tool", "the settings of the tool", "the protected paths", "the description", "the window of the thread", "the page of the thread", "the user of the page", "the port of the page"}[s.Kind]
 	if s.Name != "" {
 		what += " " + s.Name
-	}
-	switch {
-	case s.Kind == SetPeerList:
-		what += " of the peer " + s.Peer
-	case s.Kind >= SetAllTools && s.Kind <= SetToolSettings && s.Peer != "":
-		what += " for the peer " + s.Peer
-	case s.Kind >= SetAllTools && s.Kind <= SetToolSettings:
-		what += [...]string{" of the owner", " for peers"}[s.For]
 	}
 	return what
 }
 
 // From when a change holds.
 const (
-	holdsNow     = "saved: it holds from the next message, for you and for peers"
+	holdsNow     = "saved: it holds from the next message"
 	holdsRestart = "saved: it holds once ouro starts anew: quit and start ouro, /stop and /start the node"
 )
 
@@ -424,7 +326,7 @@ func (o *Owner) change(c *config.Config, s Setting, all []agent.Tool, providers 
 	switch s.Kind {
 	case SetDescription:
 		description, _ := json.Marshal(strings.TrimSpace(s.Value)) // a text: cannot fail
-		return "saved: the card of the node says so from now on, for anyone who reads it", c.SetField(config.FieldDescription, description)
+		return "saved: the description is updated from now on", c.SetField(config.FieldDescription, description)
 	case SetContextProvider:
 		if s.Value != "" && !slices.ContainsFunc(providers, func(p ContextProvider) bool { return p.Name == s.Value }) {
 			return "", fmt.Errorf("this build has no context provider %q", s.Value)
@@ -434,38 +336,11 @@ func (o *Owner) change(c *config.Config, s Setting, all []agent.Tool, providers 
 	case SetPlugin:
 		return holdsRestart, o.switchPlugin(c, s.Name, s.On)
 	case SetAllTools, SetTool, SetToolSettings:
-		if s.Peer != "" {
-			s.For = ForPeers
-			if _, own := c.ToolsOf(s.Peer); !own {
-				return "", fmt.Errorf("the peer %s has no list of its own: give it one first", s.Peer)
-			}
-		}
-		entries, err := changeTools(listOf(c, s.For, s.Peer), s, all)
+		entries, err := changeTools(slices.Clone(c.OwnerTools()), s, all)
 		if err != nil {
 			return "", err
 		}
-		setList(c, s.For, s.Peer, entries)
-		return holdsNow, nil
-	case SetPeerList:
-		if !nodeID.MatchString(s.Peer) {
-			return "", fmt.Errorf("%q is no ID of a node, which is 12 hex digits", s.Peer)
-		}
-		tools := copyTools(c)
-		lists := maps.Clone(tools.Peers)
-		if s.On {
-			if lists == nil {
-				lists = map[string][]config.Entry{}
-			}
-			if _, ok := lists[s.Peer]; !ok {
-				lists[s.Peer] = append([]config.Entry{}, c.PeerTools()...)
-			}
-		} else {
-			delete(lists, s.Peer)
-		}
-		if len(lists) == 0 {
-			lists = nil
-		}
-		tools.Peers = lists
+		setList(c, entries)
 		return holdsNow, nil
 	case SetProtected:
 		if s.On {
@@ -488,16 +363,6 @@ func (o *Owner) change(c *config.Config, s Setting, all []agent.Tool, providers 
 		}
 		c.ThreadWindow = &value
 		return "saved: the thread reads it from its next message on", nil
-	case SetPeerToolMax:
-		n, err := strconv.Atoi(strings.TrimSpace(s.Value))
-		if err == nil {
-			err = config.ValidPeerToolMax(n)
-		}
-		if err != nil {
-			return "", fmt.Errorf("peer_tool_max is a number from 1 to %d", config.MaxPeerToolMax)
-		}
-		c.PeerToolMax = &n
-		return "saved: peers are answered with it from their next message on", nil
 	case SetWeb:
 		c.Web.Enabled = s.On
 		if s.On && c.Web.User == "" {
@@ -568,57 +433,22 @@ func copyTools(c *config.Config) *config.Tools {
 	return c.Tools
 }
 
-// nodeID is what the ID of a node is.
-var nodeID = regexp.MustCompile(`^[0-9a-f]{12}$`)
-
-// listOf is the list of tools for who in c, as it applies, or the own list
-// of the peer if it is not "".
-func listOf(c *config.Config, who Audience, peer string) []config.Entry {
-	switch {
-	case peer != "":
-		entries, _ := c.ToolsOf(peer)
-		return slices.Clone(entries)
-	case who == ForOwner:
-		return slices.Clone(c.OwnerTools())
-	}
-	return slices.Clone(c.PeerTools())
-}
-
-// setList makes entries the list of tools for who in c, or the own list of
-// the peer if it is not "".
-func setList(c *config.Config, who Audience, peer string, entries []config.Entry) {
-	if entries == nil {
-		entries = []config.Entry{} // none is an empty list: null would be the default
-	}
+// setList makes entries the list of tools for the owner in c.
+func setList(c *config.Config, entries []config.Entry) {
 	tools := copyTools(c)
-	switch {
-	case peer != "":
-		tools.Peers = maps.Clone(tools.Peers)
-		tools.Peers[peer] = entries
-	case who == ForOwner:
-		tools.H2A = entries
-	default:
-		tools.A2A = entries
-	}
+	tools.H2A = entries
 }
 
 // changeTools returns entries, a list of tools of all, with the change s.
 func changeTools(entries []config.Entry, s Setting, all []agent.Tool) ([]config.Entry, error) {
-	peers := s.For == ForPeers
 	every := slices.ContainsFunc(entries, func(e config.Entry) bool { return e.Tool == config.AllTools })
 	if s.Kind == SetAllTools {
 		switch {
 		case s.On && !every:
-			// A name next to "*" says nothing: the tools with settings stay,
-			// and in the list of a single peer the trusted ones, which "*"
-			// does not give.
-			kept := slices.DeleteFunc(entries, func(e config.Entry) bool {
-				trusted := s.Peer != "" && slices.ContainsFunc(all, func(t agent.Tool) bool { return t.Name == e.Tool && t.Trusted })
-				return e.Settings == nil && !trusted
-			})
+			kept := slices.DeleteFunc(entries, func(e config.Entry) bool { return e.Settings == nil })
 			return append([]config.Entry{{Tool: config.AllTools}}, kept...), nil
 		case !s.On && every:
-			return named(entries, all, peers, ""), nil
+			return named(entries, all, ""), nil
 		}
 		return entries, nil
 	}
@@ -626,19 +456,13 @@ func changeTools(entries []config.Entry, s Setting, all []agent.Tool) ([]config.
 	if at < 0 {
 		return nil, fmt.Errorf("there is no tool %q", s.Name)
 	}
-	if peers && all[at].OwnerOnly {
-		return nil, fmt.Errorf("%s is for your agent alone: no peer gets it", s.Name)
-	}
-	if peers && all[at].Trusted && s.Peer == "" {
-		return nil, fmt.Errorf("%s is for a peer with a list of its own alone: give it to the peer under Tools of single peers", s.Name)
-	}
 	listed := slices.IndexFunc(entries, func(e config.Entry) bool { return e.Tool == s.Name })
 	if s.Kind == SetTool {
 		switch {
 		case s.On && listed < 0 && !every:
 			return append(entries, config.Entry{Tool: s.Name}), nil
 		case !s.On && every:
-			return named(entries, all, peers, s.Name), nil
+			return named(entries, all, s.Name), nil
 		case !s.On && listed >= 0:
 			return slices.Delete(entries, listed, listed+1), nil
 		}
@@ -662,10 +486,10 @@ func changeTools(entries []config.Entry, s Setting, all []agent.Tool) ([]config.
 
 // named is entries without "*", with every tool of all that "*" gave named
 // instead, but except: so that the tools it gave are the same, but except.
-func named(entries []config.Entry, all []agent.Tool, peers bool, except string) []config.Entry {
+func named(entries []config.Entry, all []agent.Tool, except string) []config.Entry {
 	out := slices.DeleteFunc(entries, func(e config.Entry) bool { return e.Tool == config.AllTools || e.Tool == except })
 	for _, t := range all {
-		if t.Name == except || peers && (t.OwnerOnly || t.Trusted) || slices.ContainsFunc(out, func(e config.Entry) bool { return e.Tool == t.Name }) {
+		if t.Name == except || slices.ContainsFunc(out, func(e config.Entry) bool { return e.Tool == t.Name }) {
 			continue
 		}
 		out = append(out, config.Entry{Tool: t.Name})

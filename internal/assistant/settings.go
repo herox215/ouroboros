@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
 	"ouroboros/internal/guard"
@@ -50,24 +49,12 @@ func (b Builder) configTools() []agent.Tool {
 	return []agent.Tool{b.getConfig(), b.proposeConfig(), b.withdrawProposal()}
 }
 
-// ownerOnly refuses a tool for a conversation of a peer. No list hands these
-// tools to a peer, see pick; this holds whatever happens to the lists.
-func ownerOnly(ctx context.Context, tool string) error {
-	if _, peer := a2a.OriginFrom(ctx); peer {
-		return errors.New(tool + " is for the owner of this node only")
-	}
-	return nil
-}
-
 func (b Builder) getConfig() agent.Tool {
 	tool := agent.NewTool(toolGetConfig,
-		"Show the configuration of this node as JSON text, with defaults for what is not set: name, description (what the agent card of the node tells anyone about it), model, the provider that answers, under \"tools\" "+
-			"the tools for your owner (h2a), for peers (a2a) and the paths no tool for files touches (protected).",
+		"Show the configuration of this node as JSON text, with defaults for what is not set: name, description, model, the provider that answers, under \"tools\" "+
+			"the tools for your owner (h2a) and the paths no tool for files touches (protected).",
 		nil,
 		func(ctx context.Context, _ struct{}) (string, error) {
-			if err := ownerOnly(ctx, toolGetConfig); err != nil {
-				return "", err
-			}
 			cfg, err := b.node.config()
 			if err != nil {
 				return "", err
@@ -95,17 +82,14 @@ func (b Builder) proposeConfig() agent.Tool {
 			"Only the exact answer Apply change authorizes it; any other answer leaves it unchanged. " +
 			"Look at it with " + toolGetConfig + " first, and propose the whole new value of one field.",
 		Schema: `{"type":"object","properties":{` +
-			`"path":{"type":"string","description":"the field: name, description, model, tools.h2a, tools.a2a or tools.protected"},` +
+			`"path":{"type":"string","description":"the field: name, description, model, tools.h2a or tools.protected"},` +
 			`"value":{"description":"the new value of the field as JSON: a text for name, description and model, ` +
 			`a list for the others. ` +
-			`The description is public, one line of at most 300 characters; an empty one is the default"},` +
+			`The description is one line of at most 300 characters; an empty one is the default"},` +
 			`"reason":{"type":"string","description":"one sentence on why, for your owner to read"}},` +
 			`"required":["path","value","reason"]}`,
 		OwnerOnly: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			if err := ownerOnly(ctx, toolProposeConfig); err != nil {
-				return "", err
-			}
 			var args proposeArgs
 			if json.Unmarshal(raw, &args) != nil || args.Path == "" || len(args.Value) == 0 || args.Reason == "" {
 				return "", errors.New(toolProposeConfig + ` needs "path", "value" and "reason"`)
@@ -155,9 +139,6 @@ func (b Builder) withdrawProposal() agent.Tool {
 			`"id":{"type":"string","description":"the id of the proposal to take back; leave it out to see what waits"}}}`,
 		OwnerOnly: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			if err := ownerOnly(ctx, toolWithdrawConfig); err != nil {
-				return "", err
-			}
 			var args withdrawArgs
 			if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
 				return "", errors.New(toolWithdrawConfig + ` takes an "id", or nothing at all to list what waits`)
@@ -228,12 +209,6 @@ func (b Builder) propose(args proposeArgs) (proposal.Proposal, error) {
 // a protected path that is none and a description that is no line are errors.
 func (b Builder) Check(cfg config.Config) error {
 	if _, err := b.ownerTools(cfg, true); err != nil {
-		return err
-	}
-	if _, err := b.peerTools(cfg, ""); err != nil {
-		return err
-	}
-	if err := b.checkPeers(cfg); err != nil {
 		return err
 	}
 	if err := guard.Valid(cfg.Protected()); err != nil {

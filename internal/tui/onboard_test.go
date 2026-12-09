@@ -28,7 +28,7 @@ type fakeSetup struct {
 	providers      []plugin.SetupProvider
 	accesses       []plugin.SetupAccess
 	models         plugin.SetupModels
-	owner, peers   []string
+	owner          []string
 	protected      []string
 	loginErr       error
 	saveErr        error
@@ -135,7 +135,7 @@ func (f *fakeSetup) Remove(_ context.Context, id string) (string, error) {
 	return f.note, nil
 }
 
-func (f *fakeSetup) Rights() (owner, peers, protected []string) { return f.owner, f.peers, f.protected }
+func (f *fakeSetup) Rights() (owner, protected []string) { return f.owner, f.protected }
 func (f *fakeSetup) Save(model, name string) error {
 	f.result = [2]string{model, name}
 	return f.saveErr
@@ -883,10 +883,14 @@ func TestInitOpensTheSetupOnlyWhenNeeded(t *testing.T) {
 func TestSetupDialog(t *testing.T) {
 	o := &onboarding{setup: newFakeSetup(), step: stepRights}
 	f := o.setup.(*fakeSetup)
-	f.owner, f.peers, f.protected = []string{"read", "write"}, nil, nil
+	f.owner, f.protected = []string{"read", "write"}, nil
 	v := ansi.Strip(o.dialog("", false))
-	if !strings.Contains(v, "For you    read, write") || !strings.Contains(v, "For peers  nothing") || !strings.Contains(v, "Protected  nothing") {
+	if !strings.Contains(v, "For you    read, write") || !strings.Contains(v, "Protected  nothing") {
 		t.Fatalf("rights:\n%s", v)
+	}
+	f.owner = nil
+	if v := ansi.Strip(o.dialog("", false)); !strings.Contains(v, "For you    nothing") {
+		t.Fatalf("empty owner rights:\n%s", v)
 	}
 	if got := ansi.Strip(o.progress()); got != "● ● ● ◉" {
 		t.Fatalf("progress %q", got)
@@ -1086,9 +1090,9 @@ func TestSetupDialogCutsLongLines(t *testing.T) {
 	for i := range 20 {
 		many = append(many, fmt.Sprintf("tool%d", i))
 	}
-	f.owner, f.peers, f.protected = many, many, many
+	f.owner, f.protected = many, many
 	v := ansi.Strip(o.dialog("", false))
-	if lipgloss.Height(v) != rows || lipgloss.Width(v) != boxWidth || strings.Count(v, "… ") != 3 {
+	if lipgloss.Height(v) != rows || lipgloss.Width(v) != boxWidth || strings.Count(v, "… ") != 2 {
 		t.Fatalf("%d rows, %d cells, want %d and %d:\n%s", lipgloss.Height(v), lipgloss.Width(v), rows, boxWidth, v)
 	}
 	o.models.Chat = []string{strings.Repeat("m", 40), "short"}

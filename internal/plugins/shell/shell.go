@@ -150,7 +150,6 @@ func Tool(g *guard.Guard) plugin.Tool {
 			`"job":{"type":"integer","description":"the number of a job: shows how it does, without \"command\""},` +
 			`"stop":{"type":"boolean","description":"with \"job\": stop the job"}` +
 			`}}`,
-		Trusted: true,
 	}
 	return plugin.Configurable(t, func(s settings) (plugin.RunFunc, error) {
 		for _, name := range s.Env {
@@ -245,11 +244,8 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 
 // prepare is the directory a command of the tool for the conversation of
 // ctx runs in: dir as g allows reading it, the home directory or the
-// workspace if it is "". A peer runs none: there is no sandbox to hold it.
+// workspace if it is "".
 func prepare(ctx context.Context, tool string, g *guard.Guard, dir string) (string, error) {
-	if _, peer := plugin.OriginFrom(ctx); peer {
-		return "", errors.New(tool + " runs no command of a peer: it runs in no sandbox")
-	}
 	return workDir(g, guard.Access{Tool: tool, Directory: workdir.Of(ctx)}, dir)
 }
 

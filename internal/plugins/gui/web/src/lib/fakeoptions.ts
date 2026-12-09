@@ -23,7 +23,6 @@ export function fakeOptions(): FakeOptions {
       { scope: 'owner', access: 'a2', model: 'sonnet' },
       { scope: 'sessions', access: 'a2', model: 'sonnet' },
       { scope: 'thread', access: 'a1', model: 'gpt-5', own: true },
-      { scope: 'peers', access: 'a2', model: 'sonnet' },
     ],
     fallbacks: [],
     effort: '',

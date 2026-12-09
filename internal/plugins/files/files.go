@@ -184,8 +184,7 @@ func tool[T any](g *guard.Guard, name, description string, params []param, run f
 				if err := plugin.Decode(name, raw, &args); err != nil {
 					return "", err
 				}
-				_, peer := plugin.OriginFrom(ctx)
-				c, err := g.Checker(guard.Access{Tool: name, Allow: s.Allow, Deny: s.Deny, Peer: peer, Directory: workdir.Of(ctx)})
+				c, err := g.Checker(guard.Access{Tool: name, Allow: s.Allow, Deny: s.Deny, Directory: workdir.Of(ctx)})
 				if err != nil {
 					return "", err
 				}

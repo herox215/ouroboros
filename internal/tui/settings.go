@@ -112,7 +112,6 @@ type settingsScreen struct {
 	rows         []row           // what the categories show of it
 	category     int             // the category selected, of sections
 	opened       bool            // its rows are shown, not the list of categories
-	peer         string          // the ID of the peer whose own list of tools is open
 	tool         string          // the tool whose settings are open
 	back         []int           // the row selected on each level above the one open
 	sel          int             // the row selected, of those shown
@@ -139,7 +138,7 @@ func (c *settingsScreen) reload(m *Model) tea.Cmd {
 func (m *Model) openSettings() tea.Cmd {
 	m.screen = screenSettings
 	c := &m.config
-	c.category, c.opened, c.peer, c.tool, c.back = 0, false, "", "", nil
+	c.category, c.opened, c.tool, c.back = 0, false, "", nil
 	c.sel, m.choice, c.top = 0, 0, 0
 	c.editing, c.info = nil, nil
 	c.input.SetValue("")
@@ -177,11 +176,7 @@ func (c *settingsScreen) loaded(m *Model, msg settingsMsg) {
 		// selection on a row that is still there when they shrink.
 		c.rows = append(rows(msg.settings), mcpRows(c.mcp)...)
 	}
-	// A peer or a tool that is no more closes what showed it.
-	if c.peer != "" && c.peerList() == nil {
-		c.peer, c.tool = "", ""
-		c.back = c.back[:min(len(c.back), 1)]
-	}
+	// A tool that is no more closes what showed it.
 	if c.tool != "" && c.toolState() == nil {
 		c.tool = ""
 		c.back = c.back[:max(len(c.back)-1, 0)]
@@ -215,12 +210,7 @@ func (c *settingsScreen) page(m *Model) []row {
 		return c.gatewayPage(m)
 	case c.tool != "":
 		if t := c.toolState(); t != nil {
-			return toolPage(c.section(), c.audience(), c.peer, *t)
-		}
-		return nil
-	case c.peer != "":
-		if p := c.peerList(); p != nil {
-			return toolRows(c.section(), plugin.ForPeers, p.ID, p.List)
+			return toolPage(c.section(), *t)
 		}
 		return nil
 	}
@@ -239,33 +229,9 @@ func (c *settingsScreen) page(m *Model) []row {
 	return out
 }
 
-// audience is whom the list of tools open is for.
-func (c *settingsScreen) audience() plugin.Audience {
-	if c.section() == ownerSection {
-		return plugin.ForOwner
-	}
-	return plugin.ForPeers
-}
-
-// peerList is the peer whose list is open, nil if none is.
-func (c *settingsScreen) peerList() *plugin.PeerTools {
-	at := slices.IndexFunc(c.values.Peers, func(p plugin.PeerTools) bool { return p.ID == c.peer })
-	if c.peer == "" || at < 0 {
-		return nil
-	}
-	return &c.values.Peers[at]
-}
-
 // toolState is the tool whose settings are open, nil if none is.
 func (c *settingsScreen) toolState() *plugin.ToolState {
-	list := &c.values.Tools[c.audience()]
-	if c.peer != "" {
-		p := c.peerList()
-		if p == nil {
-			return nil
-		}
-		list = &p.List
-	}
+	list := &c.values.Tools
 	at := slices.IndexFunc(list.Tools, func(t plugin.ToolState) bool { return t.Name == c.tool })
 	if c.tool == "" || at < 0 {
 		return nil
@@ -283,11 +249,8 @@ func (c *settingsScreen) selectedRow(m *Model) row {
 
 // enter goes a level down, as to the settings of a tool, from the row
 // selected.
-func (c *settingsScreen) enter(m *Model, peer, tool string) tea.Cmd {
+func (c *settingsScreen) enter(m *Model, tool string) tea.Cmd {
 	c.back = append(c.back, c.sel)
-	if peer != "" {
-		c.peer = peer
-	}
 	c.tool = tool
 	c.sel, m.choice, c.top = 0, 0, 0
 	return nil
@@ -302,8 +265,6 @@ func (c *settingsScreen) leave(m *Model) {
 		c.input.SetValue("")
 	case c.tool != "":
 		c.tool = ""
-	case c.peer != "":
-		c.peer = ""
 	default:
 		c.opened, c.top, c.back = false, 0, nil
 		return
@@ -454,15 +415,13 @@ const (
 	pluginsSection   = "Plugins"
 	mcpSection       = "MCP servers"
 	ownerSection     = "Tools of your agent"
-	peersSection     = "Tools for peers"
-	singleSection    = "Tools of single peers"
 	protectedSection = "Protected paths"
 	gatewaysSection  = "Gateways"
 	webSection       = "The network"
 )
 
 // sections are the categories in the order the settings screen lists them.
-var sections = []string{nodeSection, agentsSection, webSection, pluginsSection, mcpSection, ownerSection, peersSection, singleSection, gatewaysSection, protectedSection}
+var sections = []string{nodeSection, agentsSection, webSection, pluginsSection, mcpSection, ownerSection, gatewaysSection, protectedSection}
 
 // contents is what the list of categories says is in each.
 var contents = map[string]string{
@@ -473,23 +432,19 @@ var contents = map[string]string{
 	pluginsSection:   "which plugins are turned on",
 	mcpSection:       "the MCP servers the agent reaches, and their tools",
 	ownerSection:     "what your agent may do when you ask it",
-	peersSection:     "what your agent may do when a peer asks it",
-	singleSection:    "what it may do for one peer: also bash and more",
 	protectedSection: "the paths no tool for files touches",
 }
 
 // about is what an open category says of its lines.
 var about = map[string]string{
 	gatewaysSection:  "Allowlisted users are delegated this profile’s agent tools, INCLUDING permission answers, not just chat. Empty denies all.",
-	webSection:       "The page shows the thread of this profile, with the same tools your agent has: anyone who gets past its login acts as you do. It is served while the node serves, and asks for the user and the password below. Over a tailnet, reach it with tailscale serve, which gives it the certificate a browser and a phone ask for.",
+	webSection:       "The page shows the thread of this profile, with the same tools your agent has: anyone who gets past its login acts as you do. It is served while the node serves, and asks for the user and the password below.",
 	nodeSection:      "The access and the models are changed with the setup and /model, the effort with /effort.",
-	agentsSection:    "A change holds from the next message, for you and for peers.",
+	agentsSection:    "A change holds from the next message.",
 	pluginsSection:   "Plugins are part of the build. Turning one on or off holds once ouro starts anew: quit and start ouro, /stop and /start the node.",
 	mcpSection:       "The servers are added and their sign-in is done with /mcp. A tool turned off here is no longer offered to your agent from the next message on, and a server that is off starts nothing.",
 	ownerSection:     "What your agent may do when you ask it. A change holds from the next message.",
-	peersSection:     "What your agent may do when a connected peer asks it. A change holds from the next message.",
-	singleSection:    "A peer with a list of its own gets the tools of that list instead of those for peers: also trusted ones like bash, by their name.",
-	protectedSection: "For you and for peers alike. A change holds from the next call of a tool.",
+	protectedSection: "Paths no tool for files touches. A change holds from the next call of a tool.",
 }
 
 // rows are the lines of the categories for s, but those of the models,
@@ -506,11 +461,11 @@ func rows(s Settings) []row {
 		return action{name, func(m *Model) tea.Cmd { return m.config.change(m, s) }}
 	}
 
-	add(nodeSection, "Name", s.Name, "what the node is called on the network, and your agent too",
+	add(nodeSection, "Name", s.Name, "what the node and your agent are called",
 		editing("the name of the node", s.Name, func(v string) Setting { return Setting{Kind: plugin.SetName, Value: v} }))
-	about := "public: anyone reads it in the agent card; empty is the default"
+	about := "the description of the node; empty is the default"
 	if s.DescriptionDefault {
-		about = "the default; public: anyone reads it in the agent card"
+		about = "the default description of the node"
 	}
 	add(nodeSection, "Description", s.Description, about,
 		editing("the description of the node", s.Description, func(v string) Setting { return Setting{Kind: plugin.SetDescription, Value: v} }))
@@ -521,7 +476,7 @@ func rows(s Settings) []row {
 	add(nodeSection, "Access", access, "how the LLM is reached; what it signs in with is never shown",
 		action{"open /setup", (*Model).setup})
 	add(nodeSection, "Model", s.Model, "", action{"open /model", (*Model).openModel})
-	add(nodeSection, "Node ID", s.ID, "the fingerprint of the key of the node, which nothing here changes")
+	add(nodeSection, "Node ID", s.ID, "the ID of the node, which nothing here changes")
 
 	provider, choices := "none", []action{set("none", Setting{Kind: plugin.SetContextProvider})}
 	if s.ContextProvider != "" {
@@ -536,11 +491,6 @@ func rows(s Settings) []row {
 		"how long after its last message the thread hands a message to a session; a duration like 3h",
 		editing("how long the thread continues a session, like 3h", s.ThreadWindow, func(v string) Setting {
 			return Setting{Kind: plugin.SetThreadWindow, Value: v}
-		}))
-	add(agentsSection, "Tool rounds for a peer", strconv.Itoa(s.PeerToolMax),
-		"how many tool rounds (calls of the LLM) your agent makes for one answer to a peer that asks it; 1 to 100, the default is 30",
-		editing("tool rounds per answer to a peer, a number", strconv.Itoa(s.PeerToolMax), func(v string) Setting {
-			return Setting{Kind: plugin.SetPeerToolMax, Value: v}
 		}))
 
 	// The page of the thread on the network: the GUI in a browser.
@@ -581,10 +531,7 @@ func rows(s Settings) []row {
 		out = append(out, pluginRow(p))
 	}
 
-	for who, section := range []string{ownerSection, peersSection} {
-		out = append(out, toolRows(section, plugin.Audience(who), "", s.Tools[who])...)
-	}
-	out = append(out, peerRows(s)...)
+	out = append(out, toolRows(ownerSection, s.Tools)...)
 
 	for i, p := range s.Protected {
 		rest := append(append([]string{}, s.Protected[:i]...), s.Protected[i+1:]...)
@@ -691,10 +638,6 @@ func onOff(on bool) (value, action string) {
 // /effort, /debug and /mode change them, and the status says them as it is
 // read anew.
 func modelRows(m *Model, fallbacks []Fallback) []row {
-	peers := "the same as yours"
-	if m.status.PeerModel != "" {
-		peers = m.status.PeerModel
-	}
 	names := make([]string, len(fallbacks))
 	for i, f := range fallbacks {
 		names[i] = f.Model
@@ -717,7 +660,6 @@ func modelRows(m *Model, fallbacks []Fallback) []row {
 		threads = m.status.ThreadModel + " · " + m.status.ThreadAccess
 	}
 	return []row{
-		{section: nodeSection, label: "Model for peers", value: peers, note: "what your agent answers peers with; p on /model chooses it", actions: []action{model}},
 		{section: nodeSection, label: "Fallbacks", value: fallback, note: "what your agent goes on with when the model cannot answer for now; f on /model adds or removes one", actions: []action{model}},
 		{section: nodeSection, label: "Effort", value: effortName(m.status.Effort), note: "how much the model thinks before it answers you", actions: []action{{"open /effort", (*Model).openEffort}}},
 		{section: nodeSection, label: "Debug mode", value: debug, note: "the log of the node (ouro.log) tells much more of every call of the LLM", actions: []action{{turnDebug, (*Model).toggleDebug}}},
@@ -756,47 +698,8 @@ func pluginRow(p plugin.PluginState) row {
 	return r
 }
 
-// peerRows are the lines of the peers that may have a list of tools of their
-// own, and the line that gives one to a peer by its ID.
-func peerRows(s Settings) []row {
-	var out []row
-	for _, p := range s.Peers {
-		id := p.ID
-		r := row{section: singleSection, label: cmp.Or(p.Name, id), value: "the tools for peers", note: "node " + id}
-		if p.Name == "" {
-			r.note = "no contact: a list in the configuration"
-		}
-		if p.Own {
-			allowed := 0
-			for _, t := range p.List.Tools {
-				if t.Allowed {
-					allowed++
-				}
-			}
-			r.value = "a list of its own: " + count(allowed, "tool")
-			r.actions = []action{
-				{"open", func(m *Model) tea.Cmd { return m.config.enter(m, id, "") }},
-				{"remove the list", func(m *Model) tea.Cmd { return m.config.change(m, Setting{Kind: plugin.SetPeerList, Peer: id}) }},
-			}
-		} else {
-			r.actions = []action{{"give it a list", func(m *Model) tea.Cmd {
-				return m.config.change(m, Setting{Kind: plugin.SetPeerList, Peer: id, On: true})
-			}}}
-		}
-		out = append(out, r)
-	}
-	out = append(out, row{section: singleSection, label: "Add a peer", note: "by the ID of its node, 12 hex digits as list_peers shows them; it starts with the tools for peers",
-		actions: []action{{"by its ID", func(m *Model) tea.Cmd {
-			return m.config.startEdit(m, "the ID of the node of a peer", "", func(v string) Setting {
-				return Setting{Kind: plugin.SetPeerList, Peer: strings.TrimSpace(v), On: true}
-			})
-		}}}})
-	return out
-}
-
-// toolRows are the lines of a list of tools: the one for who, or the own
-// list of the peer if it is not "".
-func toolRows(section string, who plugin.Audience, peer string, l plugin.ToolList) []row {
+// toolRows are the lines of the owner's list of tools.
+func toolRows(section string, l plugin.ToolList) []row {
 	all := row{section: section, label: "All tools", value: "no"}
 	if l.All {
 		all.value = "yes"
@@ -805,28 +708,18 @@ func toolRows(section string, who plugin.Audience, peer string, l plugin.ToolLis
 		all.value += ", the default"
 	}
 	all.note = "every tool, also those of plugins turned on later"
-	if who == plugin.ForPeers {
-		all.note = "every tool but those for your agent alone, also those of plugins turned on later"
-	}
-	if peer != "" {
-		all.note = "every tool but those for your agent alone and the trusted ones, also those of plugins turned on later"
-	}
 	all.actions = []action{{"turn on", func(m *Model) tea.Cmd {
-		return m.config.change(m, Setting{Kind: plugin.SetAllTools, For: who, Peer: peer, On: true})
+		return m.config.change(m, Setting{Kind: plugin.SetAllTools, On: true})
 	}}}
 	if l.All {
 		all.actions = []action{{"turn off", func(m *Model) tea.Cmd {
-			return m.config.change(m, Setting{Kind: plugin.SetAllTools, For: who, Peer: peer})
+			return m.config.change(m, Setting{Kind: plugin.SetAllTools})
 		}}}
 	}
 	out := []row{all}
 	for _, t := range l.Tools {
 		r := row{section: section, label: t.Name, note: firstSentence(t.Description)}
 		switch {
-		case who == plugin.ForPeers && t.OwnerOnly:
-			r.value = "for your agent alone"
-		case who == plugin.ForPeers && t.Trusted:
-			r.value = "for a peer with a list of its own alone"
 		case t.Allowed && t.ThreadOnly:
 			r.value = "allowed, in the thread alone"
 		case t.Allowed && !t.Listed:
@@ -839,18 +732,13 @@ func toolRows(section string, who plugin.Audience, peer string, l plugin.ToolLis
 		if t.Allowed {
 			r.details = optionDetails(t)
 		}
-		if who == plugin.ForPeers && (t.OwnerOnly || t.Trusted) {
-			out = append(out, r)
-			continue
-		}
 		name, settings := t.Name, t.Settings
-		key := string(rune(who)) + "/" + peer + "/" + name
 		toggle := action{"allow", func(m *Model) tea.Cmd {
-			if kept := m.config.refused[key]; kept != "" {
-				delete(m.config.refused, key)
-				return m.config.change(m, Setting{Kind: plugin.SetToolSettings, For: who, Peer: peer, Name: name, Value: kept})
+			if kept := m.config.refused[name]; kept != "" {
+				delete(m.config.refused, name)
+				return m.config.change(m, Setting{Kind: plugin.SetToolSettings, Name: name, Value: kept})
 			}
-			return m.config.change(m, Setting{Kind: plugin.SetTool, For: who, Peer: peer, Name: name, On: true})
+			return m.config.change(m, Setting{Kind: plugin.SetTool, Name: name, On: true})
 		}}
 		if t.Allowed {
 			toggle = action{"refuse", func(m *Model) tea.Cmd {
@@ -858,14 +746,14 @@ func toolRows(section string, who plugin.Audience, peer string, l plugin.ToolLis
 					if m.config.refused == nil {
 						m.config.refused = map[string]string{}
 					}
-					m.config.refused[key] = settings
+					m.config.refused[name] = settings
 				}
-				return m.config.change(m, Setting{Kind: plugin.SetTool, For: who, Peer: peer, Name: name})
+				return m.config.change(m, Setting{Kind: plugin.SetTool, Name: name})
 			}}
 		}
 		r.actions = []action{toggle}
 		if t.Configurable && t.Allowed {
-			r.actions = append(r.actions, action{"settings", func(m *Model) tea.Cmd { return m.config.enter(m, "", name) }})
+			r.actions = append(r.actions, action{"settings", func(m *Model) tea.Cmd { return m.config.enter(m, name) }})
 		}
 		out = append(out, r)
 	}
@@ -905,15 +793,15 @@ func optionValue(o plugin.ToolOption) string {
 	return o.Value
 }
 
-// toolPage are the lines of the settings of the tool t in a list of tools:
+// toolPage are the lines of the settings of the tool t:
 // a line for every setting, below a list one for every entry, and one for
 // all of them as JSON.
-func toolPage(section string, who plugin.Audience, peer string, t plugin.ToolState) []row {
+func toolPage(section string, t plugin.ToolState) []row {
 	name := t.Name
 	// with saves the settings of t with key set to value, or without it
 	// for nil.
 	with := func(m *Model, key string, value any) tea.Cmd {
-		return m.config.change(m, setting(t, who, peer, key, value))
+		return m.config.change(m, setting(t, key, value))
 	}
 	var out []row
 	for _, o := range t.Options {
@@ -932,7 +820,7 @@ func toolPage(section string, who plugin.Audience, peer string, t plugin.ToolSta
 			list := slices.Clone(o.List)
 			r.actions = []action{{"add", func(m *Model) tea.Cmd {
 				return m.config.startEdit(m, "an entry of "+key+" of "+name, "", func(v string) Setting {
-					return setting(t, who, peer, key, append(slices.Clone(list), strings.TrimSpace(v)))
+					return setting(t, key, append(slices.Clone(list), strings.TrimSpace(v)))
 				})
 			}}}
 			if !o.Set {
@@ -946,7 +834,7 @@ func toolPage(section string, who plugin.Audience, peer string, t plugin.ToolSta
 					if n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && o.Kind == plugin.OptionNumber {
 						typed = n // what is no number goes as typed: the node says why it is wrong
 					}
-					return setting(t, who, peer, key, typed)
+					return setting(t, key, typed)
 				})
 			}}}
 		}
@@ -966,7 +854,7 @@ func toolPage(section string, who plugin.Audience, peer string, t plugin.ToolSta
 	out = append(out, row{section: section, label: "As JSON", value: settings, note: "all its settings at once, as the configuration keeps them",
 		actions: []action{{"change", func(m *Model) tea.Cmd {
 			return m.config.startEdit(m, "the settings of "+name, settings, func(v string) Setting {
-				return Setting{Kind: plugin.SetToolSettings, For: who, Peer: peer, Name: name, Value: v}
+				return Setting{Kind: plugin.SetToolSettings, Name: name, Value: v}
 			})
 		}}}})
 	return out
@@ -974,7 +862,7 @@ func toolPage(section string, who plugin.Audience, peer string, t plugin.ToolSta
 
 // setting is the change of the settings of the tool t to key set to value,
 // or to key not set for nil.
-func setting(t plugin.ToolState, who plugin.Audience, peer, key string, value any) Setting {
+func setting(t plugin.ToolState, key string, value any) Setting {
 	settings := map[string]any{}
 	_ = json.Unmarshal([]byte(t.Settings), &settings) // "" is none
 	if value == nil {
@@ -987,15 +875,7 @@ func setting(t plugin.ToolState, who plugin.Audience, peer, key string, value an
 		b, _ := json.Marshal(settings) // of JSON and texts: cannot fail
 		v = string(b)
 	}
-	return Setting{Kind: plugin.SetToolSettings, For: who, Peer: peer, Name: t.Name, Value: v}
-}
-
-// count is n things, like "1 tool" or "3 tools".
-func count(n int, thing string) string {
-	if n == 1 {
-		return "1 " + thing
-	}
-	return strconv.Itoa(n) + " " + thing + "s"
+	return Setting{Kind: plugin.SetToolSettings, Name: t.Name, Value: v}
 }
 
 // firstSentence is the first sentence of text.
@@ -1020,9 +900,6 @@ func (c *settingsScreen) title() []string {
 	path := []string{"Settings"}
 	if c.opened {
 		path = append(path, c.section())
-	}
-	if p := c.peerList(); p != nil {
-		path = append(path, cmp.Or(p.Name, p.ID))
 	}
 	if c.tool != "" {
 		path = append(path, c.tool)

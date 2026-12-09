@@ -1,17 +1,20 @@
 package history_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"ouroboros/internal/assistant"
+	"ouroboros/internal/cli"
 	"ouroboros/internal/cli/clitest"
 	"ouroboros/internal/config"
 	"ouroboros/internal/history"
 	"ouroboros/internal/home"
+	"ouroboros/internal/kernel"
 	"ouroboros/plugin"
 )
 
@@ -21,8 +24,28 @@ func call(tool string, args map[string]any) string {
 	return "!" + tool + " " + string(b)
 }
 
-// lines are the messages a user types, one per line.
-func lines(msgs ...string) string { return strings.Join(msgs, "\n") + "\n" }
+func ask(t *testing.T, s cli.Settings, conv string, msgs ...string) (string, error) {
+	t.Helper()
+	k := kernel.New()
+	if err := k.Start(cli.Plugins(s, cli.Terminal{})...); err != nil {
+		t.Fatal(err)
+	}
+	defer k.Stop()
+	a, ok := kernel.Service[*assistant.Assistant](k)
+	if !ok {
+		t.Fatal("no assistant service")
+	}
+	var out strings.Builder
+	for _, msg := range msgs {
+		reply, err := a.Ask(context.Background(), conv, msg, nil)
+		if err != nil {
+			return out.String(), err
+		}
+		out.WriteString(reply)
+		out.WriteByte('\n')
+	}
+	return out.String(), nil
+}
 
 // logged is what the log of the node of home has.
 func logged(t *testing.T, dir string) string {
@@ -52,11 +75,11 @@ func TestOwner(t *testing.T) {
 	if _, err := clitest.Run(t, s, "", "history"); err == nil {
 		t.Fatal("ouro history should be no command")
 	}
-	if _, err := clitest.Run(t, s, "", "chat", "the roof is red"); err != nil {
+	if _, err := ask(t, s, "first", "the roof is red"); err != nil {
 		t.Fatal(err)
 	}
 
-	out, err := clitest.Run(t, s, lines(
+	out, err := ask(t, s, "second",
 		"the garden is green",
 		call("history_search", map[string]any{"query": "GARDEN"}),
 		call("history_search", map[string]any{"query": "roof"}),
@@ -65,7 +88,7 @@ func TestOwner(t *testing.T) {
 		call("history_sessions", nil),
 		call("history_read", map[string]any{"from": 1, "count": 1}),
 		call("history_read", map[string]any{"from": 1, "count": 1, "offset": 1}),
-	), "chat")
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,14 +124,14 @@ func TestOwner(t *testing.T) {
 		t.Fatalf("history: %+v", entries)
 	}
 	session := strings.TrimPrefix(entries[1].ID, "owner/")
-	out, _ = clitest.Run(t, s, "", "chat", call("history_read", map[string]any{"session": session}))
+	out, _ = ask(t, s, "third", call("history_read", map[string]any{"session": session}))
 	if !strings.Contains(out, "the roof is red\n") {
 		t.Errorf("read another session: %q", out)
 	}
-	if out, _ = clitest.Run(t, s, "", "chat", call("history_read", map[string]any{"session": "../x"})); !strings.Contains(out, "error: there is no session") {
+	if out, _ = ask(t, s, "fourth", call("history_read", map[string]any{"session": "../x"})); !strings.Contains(out, "error: there is no session") {
 		t.Errorf("read no session: %q", out)
 	}
-	if out, _ = clitest.Run(t, s, "", "chat", call("history_read", map[string]any{"from": "one"})); !strings.Contains(out, `error: history_read: invalid arguments: "from" is a whole number, not a string`) {
+	if out, _ = ask(t, s, "fifth", call("history_read", map[string]any{"from": "one"})); !strings.Contains(out, `error: history_read: invalid arguments: "from" is a whole number, not a string`) {
 		t.Errorf("invalid arguments: %q", out)
 	}
 	if !strings.Contains(logged(t, s.Home), "history_read for the owner, scope a named session, failed: there is no session") {
@@ -123,86 +146,18 @@ func TestArchiveFails(t *testing.T) {
 	s := clitest.Settings(t)
 	config.Save(s.Home, clitest.NodeConfig(s))
 	os.WriteFile(home.Dir(s.Home).History(), nil, 0o600)
-	out, err := clitest.Run(t, s, "", "chat", "hello")
+	out, err := ask(t, s, "c1", "hello")
 	if err != nil || !strings.Contains(out, "last=hello") {
 		t.Fatalf("answer: %q, %v", out, err)
 	}
 	if !strings.Contains(logged(t, s.Home), " plugin archive after failed: ") {
 		t.Errorf("not logged:\n%s", logged(t, s.Home))
 	}
-	if out, _ := clitest.Run(t, s, "", "chat", call("history_sessions", nil)); !strings.Contains(out, "error: ") {
+	if out, _ := ask(t, s, "c2", call("history_sessions", nil)); !strings.Contains(out, "error: ") {
 		t.Errorf("sessions: %q", out)
 	}
 	if !strings.Contains(logged(t, s.Home), "history_sessions for the owner: 0 sessions, failed: ") {
 		t.Error("a failed listing is not logged")
-	}
-}
-
-// A peer reaches the conversation it is in, and nothing of the owner or of
-// another conversation.
-func TestPeer(t *testing.T) {
-	beta := clitest.Settings(t)
-	cfg := clitest.NodeConfig(beta)
-	cfg.Name, cfg.Model = "beta", "gpt-4o-mini"
-	cfg.Tools = &config.Tools{A2A: []config.Entry{{Tool: "history_search"}, {Tool: "history_read"}, {Tool: "history_sessions"}}}
-	clitest.StartNode(t, beta, cfg)
-	alpha := clitest.Settings(t)
-	clitest.StartNode(t, alpha, clitest.NodeConfig(alpha))
-	clitest.Finds(alpha, beta)
-	clitest.Trust(t, alpha, beta, "beta")
-	clitest.Trust(t, beta, alpha, "alpha")
-
-	// What the owner of beta said.
-	if _, err := clitest.Run(t, beta, "", "chat", "the secret of beta"); err != nil {
-		t.Fatal(err)
-	}
-	// An earlier conversation of alpha.
-	if _, err := clitest.Run(t, alpha, "", "ask", "beta", "the secret of an earlier talk"); err != nil {
-		t.Fatal(err)
-	}
-	out, err := clitest.Run(t, alpha, lines(
-		"my own words",
-		call("history_search", map[string]any{"query": "words"}),
-		call("history_search", map[string]any{"query": "secret"}),
-		call("history_search", map[string]any{"query": "secret", "scope": "all"}),
-		call("history_sessions", nil),
-		call("history_read", map[string]any{"count": 1}),
-	), "ask", "beta")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"(this conversation) · ", " · #1 user: my own words\n", "[2 hits in this conversation]",
-		`last=no record of this conversation contains "secret"`,
-		"error: a peer can only reach the archive of the conversation it is in",
-		"(this conversation) · started ", `"my own words"`, "[1 session]",
-		"· user\nmy own words\n[records 1 to 1 of ",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("lacks %q:\n%s", want, out)
-		}
-	}
-	// The session of the owner of beta is no session of a peer.
-	var session string
-	var peers []history.Entry
-	for _, e := range archived(t, beta.Home) {
-		if id, ok := strings.CutPrefix(e.ID, "owner/"); ok {
-			session = id
-		} else {
-			peers = append(peers, e)
-		}
-	}
-	for _, s := range []string{session, "../owner/" + session} {
-		if out, _ := clitest.Run(t, alpha, "", "ask", "beta", call("history_read", map[string]any{"session": s})); !strings.Contains(out, "error: a peer can only reach") {
-			t.Errorf("%q: %q", s, out)
-		}
-	}
-	if !strings.Contains(logged(t, beta.Home), "history_search for a peer, scope current: 2 hits\n") {
-		t.Error("the call of a peer is not logged")
-	}
-	// The conversations of the peer are archived apart from those of the owner.
-	if len(peers) != 2 || !slices.ContainsFunc(peers, func(e history.Entry) bool { return e.Title == "the secret of an earlier talk" }) {
-		t.Errorf("the archive of beta: %+v", peers)
 	}
 }
 

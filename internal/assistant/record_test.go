@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +17,6 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai"
 )
 
@@ -119,7 +116,7 @@ func recorded(t *testing.T, cfg config.Config, llm agent.LLM) (*Assistant, *logg
 }
 
 func ownerConfig() config.Config {
-	return config.Config{Access: "http://llm", APIKey: "sk-secret-123", Model: "m", Name: "me", PrivateKey: identity.Generate().Private()}
+	return config.Config{Access: "http://llm", APIKey: "sk-secret-123", Model: "m", Name: "me", NodeID: config.NewID()}
 }
 
 func equal(t *testing.T, what string, got, want []string) {
@@ -381,17 +378,13 @@ func TestHowMuchTextIsLogged(t *testing.T) {
 // accessToken is what an access of the node signs in with, in these tests.
 const accessToken = "tok-of-an-access-456"
 
-// Neither the key of the API nor the key of the node is in the log, in any of
-// the ways it is written, also not as part of an argument, an error, what the
-// LLM says along with a tool call or an answer.
+// Neither the key of the API nor an access token is in the log, also not as
+// part of an argument, an error, what the LLM says along with a tool call or
+// an answer.
 func TestNoSecretIsLogged(t *testing.T) {
 	cfg := ownerConfig()
-	key, _ := base64.StdEncoding.DecodeString(cfg.PrivateKey)
-	seed := key[:32]
 	leaks := []string{
-		accessToken, accessToken + "-longer", cfg.APIKey, cfg.PrivateKey, base64.RawStdEncoding.EncodeToString(key), base64.URLEncoding.EncodeToString(key),
-		base64.RawURLEncoding.EncodeToString(key), hex.EncodeToString(key), strings.ToUpper(hex.EncodeToString(key)),
-		base64.StdEncoding.EncodeToString(seed), hex.EncodeToString(seed),
+		accessToken, accessToken + "-longer", cfg.APIKey,
 	}
 	llm := &toolLLM{}
 	a, log := recorded(t, cfg, llm)
@@ -420,8 +413,7 @@ func TestNoSecretIsLogged(t *testing.T) {
 		t.Fatalf("log:\n%s", text)
 	}
 
-	// A key of the node that cannot be read is redacted as it is written.
-	if got := longestFirst(secrets(config.Config{APIKey: "k", PrivateKey: "not base64!"})); strings.Join(got, ",") != "not base64!,k" {
+	if got := longestFirst(secrets(config.Config{APIKey: "k"})); strings.Join(got, ",") != "k" {
 		t.Fatalf("secrets %q", got)
 	}
 	if got := longestFirst(secrets(config.Config{})); len(got) != 0 {

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/config"
 	"ouroboros/internal/home"
 )
@@ -44,13 +43,11 @@ func fakeNode(dir home.Dir) int {
 	return 0
 }
 
-// testServer is a node on free ports that answers no messages.
+// testServer is a node that answers on its local socket.
 func testServer(dir home.Dir) Server {
 	return Server{
-		Home:      dir,
-		Version:   "test",
-		Log:       io.Discard,
-		Responder: func(func(string, ...any)) (a2a.Responder, error) { return nil, nil },
+		Home: dir,
+		Log:  io.Discard,
 	}
 }
 
@@ -75,12 +72,12 @@ func unreadable(t *testing.T) home.Dir {
 	return home.Dir(filepath.Join(file, "home"))
 }
 
-// keyless returns the home of a node whose key is not one.
-func keyless(t *testing.T) home.Dir {
+// invalidID returns the home of a node whose ID is invalid.
+func invalidID(t *testing.T) home.Dir {
 	t.Helper()
 	dir := configured(t)
 	cfg, _ := dir.Config()
-	cfg.PrivateKey = "nonsense"
+	cfg.NodeID = "nonsense"
 	if err := dir.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}

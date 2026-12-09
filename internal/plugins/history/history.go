@@ -58,22 +58,11 @@ func who(ctx context.Context) (history.Who, error) {
 	if w.Session == "" {
 		return w, errors.New("the history is only reachable within a conversation")
 	}
-	if origin, peer := plugin.OriginFrom(ctx); peer {
-		if origin.PublicKey == "" {
-			return w, history.ErrScope
-		}
-		w.Peer = origin.PublicKey
-	}
 	return w, nil
 }
 
 // party is how the log names whom a call was for.
-func party(w history.Who) string {
-	if w.Peer == "" {
-		return "the owner"
-	}
-	return "a peer"
-}
+func party(_ history.Who) string { return "the owner" }
 
 type searchArgs struct {
 	Query string `json:"query"`
@@ -104,7 +93,7 @@ func (h *archive) tools() []plugin.Tool {
 			Name: Search,
 			Description: about + fmt.Sprintf("Search the archive for a text, ignoring case. Returns per hit the session, the time, "+
 				"the record number and an excerpt; read the records around a hit with %s. At most %d hits. ", Read, history.MaxHits) +
-				"The owner may search all of their conversations; a peer only the one it is in. " +
+				"Search all of the owner's archived conversations. " +
 				"When the user refers back to an earlier agreement (including UI or dialog design), search the conversation history before confirming specific details as agreed. " +
 				"Use scope all for the owner's earlier conversations, and read the surrounding records with history_read to distinguish a proposal from an agreement. " +
 				"If the reference remains ambiguous or the history is unavailable or inconclusive, state what is unverified; ask a focused question only if needed, rather than inventing details or giving blanket agreement. " + hint,
@@ -158,7 +147,7 @@ func (h *archive) tools() []plugin.Tool {
 		{
 			Name: Sessions,
 			Description: about + fmt.Sprintf("List the archived conversations, the most recent first, with when they started "+
-				"and their first message: for the owner all of theirs (at most %d), for a peer the one it is in.", history.MaxSessions),
+				"and their first message (at most %d).", history.MaxSessions),
 			Schema: `{"type":"object","properties":{}}`,
 			Run: run(Sessions, func(ctx context.Context, _ struct{}) (string, error) {
 				w, err := who(ctx)

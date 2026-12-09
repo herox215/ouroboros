@@ -14,51 +14,6 @@
 # An entry stops matching when its line or column moves; the mutant then shows
 # up as not covered again and gets another look.
 
-internal/a2a/a2a.go:33:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:33:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:34:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:34:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:35:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:35:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:36:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:36:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:37:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:37:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:38:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:38:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:39:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:39:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:40:23 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:40:23 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:43:24 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:43:24 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:46:24 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:46:24 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:49:15 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:49:15 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:52:19 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:52:19 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:55:21 ARITHMETIC_BASE  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/a2a.go:55:21 INVERT_NEGATIVES  # a JSON-RPC error code in a constant declaration, which gremlins never counts as covered; TestErrorCodesStay pins every value
-internal/a2a/auth.go:35:21 ARITHMETIC_BASE  # a duration in a constant declaration, which gremlins never counts as covered
-internal/a2a/auth.go:39:21 ARITHMETIC_BASE  # a duration in a constant declaration, which gremlins never counts as covered
-internal/a2a/channel.go:270:12 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:274:12 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:277:13 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:446:15 INVERT_LOGICAL  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:446:32 CONDITIONALS_BOUNDARY  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:446:32 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/channel.go:54:25 ARITHMETIC_BASE  # a duration in a constant declaration, which gremlins never counts as covered
-internal/a2a/channel.go:65:16 ARITHMETIC_BASE  # a duration in a constant declaration, which gremlins never counts as covered
-internal/a2a/dialog.go:26:20 ARITHMETIC_BASE  # a multiplication in the declaration of a package variable, which no coverage block holds; the tests set QuestionTime themselves
-internal/a2a/dialog.go:29:18 ARITHMETIC_BASE  # a multiplication in the declaration of a package variable, which no coverage block holds; the tests set dialogKept themselves
-internal/a2a/server.go:329:11 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/a2a/task.go:22:16 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; TestTask asserts how long a new task has
-internal/a2a/task.go:27:128 ARITHMETIC_BASE  # strings joined in the declaration of a package variable, which no coverage block holds; minus does not compile for strings
-internal/a2a/transport.go:25:23 ARITHMETIC_BASE  # a timeout in a constant declaration, which gremlins never counts as covered
-internal/a2a/transport.go:26:24 ARITHMETIC_BASE  # a timeout in a constant declaration, which gremlins never counts as covered
-internal/a2a/transport.go:27:24 ARITHMETIC_BASE  # a timeout in a constant declaration, which gremlins never counts as covered
-internal/a2a/transport.go:32:22 ARITHMETIC_BASE  # a multiplication in the declaration of a package variable, which no coverage block holds; killed by TestChannelBetweenNodes, TestChannelClosedByTheHandler and others
 internal/agent/agent.go:34:26 ARITHMETIC_BASE  # the arithmetic of warnRounds in a constant declaration, which gremlins never counts as covered
 internal/agent/agent.go:34:30 ARITHMETIC_BASE  # the arithmetic of warnRounds in a constant declaration, which gremlins never counts as covered
 internal/agent/agent.go:70:67 ARITHMETIC_BASE  # strings joined in a constant declaration: gremlins never counts it as covered, and minus does not compile for strings
@@ -69,22 +24,6 @@ internal/agent/tool.go:134:49 CONDITIONALS_NEGATION  # an expression of a case c
 internal/agent/tool.go:134:67 INVERT_LOGICAL  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
 internal/agent/tool.go:134:87 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
 internal/agent/tool.go:136:18 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; the tests of the package kill it when applied by hand
-internal/assistant/archivist.go:35:23 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; killed by TestArchivistMergesAndThenSleeps, TestArchivistChangesOnlyWhatItSaw and others
-internal/assistant/archivist.go:60:159 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:61:199 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:62:49 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:63:27 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:63:44 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:63:112 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:63:129 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:63:154 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:64:89 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:65:143 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:66:177 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:67:104 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:68:148 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:69:68 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
-internal/assistant/archivist.go:70:92 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/asking.go:40:119 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/asking.go:41:106 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
 internal/assistant/asking.go:42:111 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt: gremlins never counts it as covered, and minus does not compile for strings
@@ -547,13 +486,6 @@ internal/desktop/tray/tray_darwin.go:97:4 INVERT_LOOPCTRL  # built on macOS only
 internal/desktop/tray/tray_darwin.go:104:4 INVERT_LOOPCTRL  # built on macOS only, so a run on Linux never measures it and one on macOS tries it; killed by TestRunFeedsHelperUntilItExits
 internal/desktop/tray/tray_darwin.go:106:3 INVERT_LOOPCTRL  # built on macOS only, so a run on Linux never measures it and one on macOS tries it; killed by TestRunFeedsHelperUntilItExits
 internal/desktop/tray/tray_darwin.go:110:15 CONDITIONALS_NEGATION  # built on macOS only, so a run on Linux never measures it and one on macOS tries it; killed by TestRunFeedsHelperUntilItExits and TestRunHelperStopsReading
-internal/diagnosis/diagnosis.go:93:34 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/diagnosis/diagnosis.go:95:33 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/diagnosis/diagnosis.go:97:36 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/diagnosis/diagnosis.go:99:30 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/diagnosis/diagnosis.go:101:29 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/diagnosis/diagnosis.go:103:33 CONDITIONALS_NEGATION  # a case expression; killed by TestClassify
-internal/discovery/tailscale.go:16:26 ARITHMETIC_BASE  # a multiplication in a variable declaration, which no coverage block holds
 internal/guard/guard.go:222:15 CONDITIONALS_NEGATION  # a case expression, which gremlins never counts as covered; negated, TestBox panics on the allow of the owner that is nil
 internal/history/history.go:239:11 CONDITIONALS_NEGATION  # a case expression; killed by TestRead
 internal/history/history.go:334:86 CONDITIONALS_BOUNDARY  # after a function literal; equivalent as well: moving the session at index 0 to the front leaves the order as it is
@@ -575,8 +507,6 @@ internal/matrix/avatar.go:17:25 ARITHMETIC_BASE  # a multiplication in a constan
 internal/matrix/avatar.go:17:32 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; the tests of the package kill it when applied by hand
 internal/matrix/media.go:14:26 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; the tests of the package kill it when applied by hand
 internal/matrix/media.go:14:33 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds; the tests of the package kill it when applied by hand
-internal/memory/archivist.go:383:81 CONDITIONALS_BOUNDARY  # a condition after a function literal in the same statement, which go cover leaves out of every block; killed by TestArchivistRewrite, TestArchivistMergeCore and the other tests of changes
-internal/memory/archivist.go:383:81 CONDITIONALS_NEGATION  # a condition after a function literal in the same statement, which go cover leaves out of every block; killed by TestArchivistRewrite, TestArchivistMergeCore and the other tests of changes
 internal/modelsdev/modelsdev.go:133:13 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; TestEnv asserts that "off" fetches nothing, and every other test that it does
 internal/modelsdev/modelsdev.go:134:10 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; TestEfforts asserts that a new catalog is read without a fetch
 internal/modelsdev/modelsdev.go:134:17 INVERT_LOGICAL  # the expression of a case clause lies outside every coverage block; TestFetchFails asserts that a file without providers is fetched anew
@@ -595,10 +525,6 @@ internal/openai/trace.go:116:12 CONDITIONALS_NEGATION  # a case expression; kill
 internal/pasteboard/pasteboard.go:64:14 CONDITIONALS_NEGATION  # case expression: coverage gives it no block; killed by TestPicture and TestNoPicture, which read on macOS and beside it
 internal/pasteboard/pasteboard.go:66:35 CONDITIONALS_NEGATION  # case expression: coverage gives it no block; killed by TestPicture and TestNoPicture, which read with and without Wayland
 internal/pasteboard/pasteboard.go:70:27 CONDITIONALS_NEGATION  # case expression: coverage gives it no block; killed by TestPicture and TestNoPicture, which read with and without X11
-internal/peers/card.go:15:18 ARITHMETIC_BASE  # a duration in a constant declaration
-internal/peers/peers.go:30:26 ARITHMETIC_BASE  # a duration in a constant declaration
-internal/peers/peers.go:357:18 INVERT_LOGICAL  # a case expression; killed by TestSendProposesOnlyForTheOwner
-internal/peers/peers.go:393:11 CONDITIONALS_NEGATION  # a case expression; killed by TestSendThatCannotConnect
 internal/plugins/board/board.go:38:17 ARITHMETIC_BASE  # a limit of the board in a constant declaration, which gremlins never counts as covered; TestLimitsStay pins every value
 internal/plugins/board/board.go:44:21 ARITHMETIC_BASE  # a limit of the board in a constant declaration, which gremlins never counts as covered; TestLimitsStay pins every value
 internal/plugins/board/prompt.go:23:45 ARITHMETIC_BASE  # strings joined in a constant declaration of a prompt or of what a tool says of itself: gremlins never counts it as covered, and minus does not compile for strings
@@ -718,7 +644,6 @@ internal/plugins/computer/computer.go:527:19 CONDITIONALS_BOUNDARY  # the expres
 internal/plugins/computer/computer.go:527:19 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestLook
 internal/plugins/computer/computer.go:529:23 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestLook and TestLookCut
 internal/plugins/computer/mcp.go:22:22 ARITHMETIC_BASE  # a package variable (closeTimeout): set before any test runs, gremlins never sees it covered; killed by TestTimes
-internal/plugins/discovery/discovery.go:12:19 ARITHMETIC_BASE  # a multiplication in a constant declaration, which no coverage block holds
 internal/plugins/files/files.go:397:116 ARITHMETIC_BASE  # strings joined in the declaration of a package variable, which no coverage block holds; minus does not compile for strings
 internal/plugins/files/files.go:451:15 INVERT_LOGICAL  # the expression of a case clause lies outside every coverage block; killed by TestPageIsNotWrittenBack and TestWriteAndEditAreRefused
 internal/plugins/files/files.go:451:28 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; killed by TestEditLines and TestEditCRLF
@@ -820,7 +745,6 @@ internal/session/archive.go:513:9 CONDITIONALS_BOUNDARY  # the expression of a c
 internal/session/archive.go:513:9 CONDITIONALS_NEGATION  # the expression of a case clause lies outside every coverage block; TestAgo asserts 47 hours against exactly 48
 internal/session/diagnose.go:48:11 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestThreadStopsJob, TestThreadDiagnoses and others
 internal/session/diagnose.go:123:16 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestStateTellsEverything and TestThreadDiagnoses
-internal/session/restart.go:61:92 ARITHMETIC_BASE  # strings joined in a constant declaration: gremlins never counts it as covered, and minus does not compile for strings
 internal/session/scheduled_socket.go:71:18 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestScheduledSocketFailure and TestScheduledClientReadsTheNode
 internal/session/scheduled_socket.go:73:12 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestScheduledSocketFailure and TestScheduledClientReadsTheNode
 internal/session/scheduled_socket.go:78:19 CONDITIONALS_NEGATION  # an expression of a case clause, which belongs to no block of the coverage profile and is never counted as covered; killed by TestScheduledSocketFailure and TestRunScheduledSocketResult

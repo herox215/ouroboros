@@ -131,13 +131,13 @@ describe('Options of the node', () => {
   it('shows what a scope had again when the node refuses the choice', async () => {
     const bridge = fakeOptions();
     const { container } = shown(bridge);
-    await waitFor(() => expect(container.querySelectorAll('#scope-peers optgroup')).toHaveLength(2));
+    await waitFor(() => expect(container.querySelectorAll('#scope-sessions optgroup')).toHaveLength(2));
     bridge.fail.SetLLM = 'the access is gone';
-    const peers = container.querySelector('#scope-peers') as HTMLSelectElement;
-    peers.value = 'a1\ngpt-5';
-    await fireEvent.change(peers);
+    const sessions = container.querySelector('#scope-sessions') as HTMLSelectElement;
+    sessions.value = 'a1\ngpt-5';
+    await fireEvent.change(sessions);
     await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toBe('the access is gone'));
-    expect(peers.value).toBe('');
+    expect(sessions.value).toBe('');
   });
 
   it('adds a provider through what it asks, and uses its model', async () => {
@@ -249,7 +249,6 @@ describe('Options of the node', () => {
     expect(row('thread').textContent).toContain('does not hold now');
     expect(names('sessions')).toEqual(['pythia → gpt-5-mini · OpenAI', 'Researcher → opus · Work']);
     expect(names('owner')).toEqual([]);
-    expect(names('peers')).toEqual([]);
     expect(names('effort')).toEqual(['Archivist → low']);
     await fireEvent.click(button(container, 'Open Agents'));
     expect(opened).toEqual(['agents']);

@@ -7,9 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/assistant"
-	"ouroboros/internal/history"
 )
 
 // jobs are what a tool tells of the jobs of an answer: they run since at.
@@ -88,47 +86,34 @@ func TestJobs(t *testing.T) {
 	}
 }
 
-// The jobs of an answer to a peer are among the jobs of the node, named by
-// the conversation and the peer, until the answer ends; over the socket too.
-func TestJobsOfPeers(t *testing.T) {
+// Jobs can be listed and stopped over the local socket.
+func TestJobsOverSocket(t *testing.T) {
 	at := time.Unix(100, 0)
-	s, _, _ := archived(t, &fakeAgent{}, t.TempDir(), at)
-	plain := service(t, &fakeAgent{}) // without an archive, which names the peer
-	ctx := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "peer-key"})
-	id := history.Party("peer-key") + "/" + history.Name("conv")
 	stopped := 0
-	for _, s := range []*Service{s, plain} {
-		var later context.Context
-		s.Peer(ctx, "conv", func(ctx context.Context) (string, error) {
-			TellJobs(ctx, jobs(at, "serve", "watch"), func(n int) bool { stopped += n; return true })
-			list, _ := s.Jobs(ctx)
-			if len(list) != 2 || list[0].Session != id || list[0].Peer == "" || list[0].Title != "" {
-				t.Errorf("jobs %+v", list)
-			}
-			c := NewClient(serve(t, Handler(s)).dir)
-			if list, err := c.Jobs(ctx); err != nil || len(list) != 2 || list[1].Command != "watch" || !list[1].Since.Equal(at) {
-				t.Errorf("over the socket: %+v, %v", list, err)
-			}
-			if err := c.StopJob(ctx, id, 2); err != nil {
-				t.Errorf("stop over the socket: %v", err)
-			}
-			if err := c.StopJob(ctx, "s1", 1); !errors.Is(err, ErrNoJob) {
-				t.Errorf("stop one that does not run, over the socket: %v", err)
-			}
-			// Once they ended, they are no more.
-			TellJobs(ctx, nil, nil)
-			if list, _ := s.Jobs(ctx); len(list) != 0 {
-				t.Errorf("once they ended: %+v", list)
-			}
-			later = ctx
-			return "", nil
-		})
-		TellJobs(later, jobs(at, "serve"), nil)
-		if list, _ := s.Jobs(ctx); len(list) != 0 {
-			t.Fatalf("after the answer: %+v", list)
-		}
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	a := &fakeAgent{run: func(ctx context.Context, _ string, _ func(assistant.Step), _ func(string)) (string, error) {
+		TellJobs(ctx, jobs(at, "serve", "watch"), func(n int) bool { stopped += n; return true })
+		close(started)
+		<-gate
+		return "done", nil
+	}}
+	s := service(t, a)
+	ctx := context.Background()
+	s.Ask(ctx, "s1", "run")
+	<-started
+	c := NewClient(serve(t, Handler(s)).dir)
+	if list, err := c.Jobs(ctx); err != nil || len(list) != 2 || list[1].Command != "watch" || !list[1].Since.Equal(at) {
+		t.Fatalf("over the socket: %+v, %v", list, err)
 	}
-	if stopped != 4 {
+	if err := c.StopJob(ctx, "s1", 2); err != nil {
+		t.Fatalf("stop over the socket: %v", err)
+	}
+	if err := c.StopJob(ctx, "s2", 1); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("stop one that does not run, over the socket: %v", err)
+	}
+	close(gate)
+	if stopped != 2 {
 		t.Fatalf("stopped %d", stopped)
 	}
 }
@@ -156,5 +141,11 @@ func TestJobsInOrder(t *testing.T) {
 		if j.Title != "" {
 			t.Fatalf("job %+v", j)
 		}
+	}
+	// Passing no jobs removes the entry for that session.
+	s.setJobs("b", nil, nil)
+	list, _ = s.Jobs(context.Background())
+	if len(list) != 2 {
+		t.Fatalf("after clearing b: %+v", list)
 	}
 }

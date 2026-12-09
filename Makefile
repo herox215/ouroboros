@@ -66,7 +66,7 @@ lint:
 cover-check: cover
 	@scripts/cover-check.sh cover.out
 
-# Mutation tests of the whole module, or of some packages: make mutation PKGS="internal/a2a internal/agent"
+# Mutation tests of the whole module, or of some packages: make mutation PKGS="internal/session internal/agent"
 mutation:
 	@scripts/mutation.sh $(PKGS)
 

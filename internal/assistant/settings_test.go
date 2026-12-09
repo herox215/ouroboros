@@ -11,7 +11,6 @@ import (
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
-	"ouroboros/internal/identity"
 	"ouroboros/internal/openai/openaitest"
 	"ouroboros/internal/proposal"
 )
@@ -41,13 +40,14 @@ func newConfigured(t *testing.T) *configured {
 	type settings struct {
 		Allow []string `json:"allow"`
 	}
+	plain := agent.NewTool("plain", "", nil, func(context.Context, struct{}) (string, error) { return "ok", nil })
 	read1 := agent.Configurable(agent.Tool{Name: "read", Schema: `{"type":"object"}`}, func(settings) (agent.RunFunc, error) {
 		return func(context.Context, json.RawMessage) (string, error) { return "content", nil }, nil
 	})
-	c.builder = Builder{LLM: overHTTP, Tools: func() []agent.Tool { return append(PeerTools(nil, func() string { return "" }), read1) }}.
+	c.builder = Builder{LLM: overHTTP, Tools: func() []agent.Tool { return []agent.Tool{plain, read1} }}.
 		WithConfig(read, c.proposals)
 	c.assistant = New(read, c.builder, discard)
-	c.save(config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me", PrivateKey: identity.Generate().Private()})
+	c.save(config.Config{Access: openaitest.NewServerWithKey(t, ""), Model: "gpt-4o", Name: "me", NodeID: config.NewID()})
 	return c
 }
 
@@ -96,7 +96,7 @@ func TestGetConfig(t *testing.T) {
 	c := newConfigured(t)
 	got := c.tool(toolGetConfig, struct{}{})
 	cfg := c.config()
-	if got != string(cfg.Public("")) || strings.Contains(got, cfg.Access) || strings.Contains(got, cfg.PrivateKey) || !strings.Contains(got, `"name": "me"`) {
+	if got != string(cfg.Public("")) || strings.Contains(got, cfg.Access) || !strings.Contains(got, `"name": "me"`) {
 		t.Fatalf("got %s", got)
 	}
 	// With the accesses of the node, it names the one that answers as the
@@ -108,9 +108,9 @@ func TestGetConfig(t *testing.T) {
 		t.Fatalf("with accesses: %s, %v", shown, err)
 	}
 	// As it is now, not as it was when the agent was built.
-	cfg.Tools = &config.Tools{A2A: config.Named("list_peers")}
+	cfg.Tools = &config.Tools{H2A: config.Named("read", toolGetConfig)}
 	c.save(cfg)
-	if got := c.tool(toolGetConfig, struct{}{}); !strings.Contains(got, `"list_peers"`) {
+	if got := c.tool(toolGetConfig, struct{}{}); !strings.Contains(got, `"read"`) {
 		t.Fatalf("after a change: %s", got)
 	}
 	c.failing = errTest
@@ -173,7 +173,7 @@ func TestProposeConfigDoesNotApplyWithoutAuthorization(t *testing.T) {
 						if mode == "stale" {
 							cfg.Name = "someone else"
 						} else if mode == "invalid latest config" {
-							cfg.Tools = &config.Tools{A2A: config.Named("unknown")}
+							cfg.Tools = &config.Tools{H2A: config.Named("unknown")}
 						} else {
 							cfg.Model = "new-model"
 						}
@@ -237,16 +237,17 @@ func TestWithdrawProposal(t *testing.T) {
 	if _, err := c.proposals.Add(c.config(), "name", json.RawMessage(`"you"`), "a better name"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.proposals.Add(c.config(), "tools.a2a", json.RawMessage(`["read"]`), "peers may read"); err != nil {
+	if _, err := c.proposals.Add(c.config(), "tools.protected", json.RawMessage(`["~/x"]`), "protect x"); err != nil {
 		t.Fatal(err)
 	}
 	list := c.waiting()
 	if len(list) != 2 {
 		t.Fatalf("waiting: %+v", list)
 	}
+	defProtected, _ := json.Marshal(config.DefaultProtected())
 	want := fmt.Sprintf("2 of your proposals wait for your owner:\n%s: name is to become \"you\" instead of \"me\" (a better name)\n"+
-		"%s: tools.a2a is to become [\"read\"] instead of [] (peers may read)\n"+
-		"Take one back with %s, giving its id.", list[0].ID, list[1].ID, toolWithdrawConfig)
+		"%s: tools.protected is to become [\"~/x\"] instead of %s (protect x)\n"+
+		"Take one back with %s, giving its id.", list[0].ID, list[1].ID, defProtected, toolWithdrawConfig)
 	if got := c.tool(toolWithdrawConfig, struct{}{}); got != want {
 		t.Fatalf("what waits:\n got %q\nwant %q", got, want)
 	}
@@ -302,22 +303,18 @@ func TestProposeConfigChecksTheValue(t *testing.T) {
 		args propose
 		want string
 	}{
-		{propose{"tools.a2a", []string{"ask_peers"}, "r"}, `error: nothing was proposed: tools.a2a: unknown tool "ask_peers" (there are: list_peers, ask_peer, answer_peer, tell_peer, ask_back, find_peer, read)`},
-		{propose{"tools.h2a", []string{"nope"}, "r"}, `error: nothing was proposed: tools.h2a: unknown tool "nope" (there are: list_peers, ask_peer, answer_peer, tell_peer, ask_back, find_peer, read, user_question, delegate, get_config, propose_config, withdraw_proposal)`},
-		{propose{"tools.a2a", []any{map[string]any{"tool": "read", "alow": []string{"~"}}}, "r"}, `error: nothing was proposed: tools.a2a: settings of the tool read: json: unknown field "alow"`},
-		{propose{"tools.a2a", []any{map[string]any{"tool": "list_peers", "allow": []string{"~"}}}, "r"}, `error: nothing was proposed: tools.a2a: the tool list_peers takes no settings`},
-		{propose{"tools.a2a", []string{"read", "read"}, "r"}, `error: nothing was proposed: tools.a2a: the tool "read" is listed twice`},
-		{propose{"tools.a2a", []string{toolGetConfig}, "r"}, `error: nothing was proposed: tools.a2a: the tool get_config is for the owner of the node only: it is no tool for peers`},
-		{propose{"tools.a2a", []string{toolProposeConfig}, "r"}, `error: nothing was proposed: tools.a2a: the tool propose_config is for the owner of the node only: it is no tool for peers`},
-		{propose{"tools.a2a", "read", "r"}, `error: nothing was proposed: tools.a2a: json: cannot unmarshal string into Go value of type []config.Entry`},
-		{propose{"tools.a2a", `["read"`, "r"}, `error: nothing was proposed: tools.a2a: json: cannot unmarshal string into Go value of type []config.Entry`},
+		{propose{"tools.h2a", []string{"nope"}, "r"}, `error: nothing was proposed: tools.h2a: unknown tool "nope" (there are: plain, read, user_question, delegate, get_config, propose_config, withdraw_proposal)`},
+		{propose{"tools.h2a", []any{map[string]any{"tool": "read", "alow": []string{"~"}}}, "r"}, `error: nothing was proposed: tools.h2a: settings of the tool read: json: unknown field "alow"`},
+		{propose{"tools.h2a", []any{map[string]any{"tool": "plain", "allow": []string{"~"}}}, "r"}, `error: nothing was proposed: tools.h2a: the tool plain takes no settings`},
+		{propose{"tools.h2a", []string{"read", "read"}, "r"}, `error: nothing was proposed: tools.h2a: the tool "read" is listed twice`},
+		{propose{"tools.h2a", "read", "r"}, `error: nothing was proposed: tools.h2a: json: cannot unmarshal string into Go value of type []config.Entry`},
+		{propose{"tools.h2a", `["read"`, "r"}, `error: nothing was proposed: tools.h2a: json: cannot unmarshal string into Go value of type []config.Entry`},
 		{propose{"tools.protected", []string{"secrets"}, "r"}, `error: nothing was proposed: tools.protected: the path "secrets" has to be absolute or start with ~`},
 		{propose{"name", 3, "r"}, `error: nothing was proposed: name: json: cannot unmarshal number into Go value of type string`},
 		{propose{"name", "me", "r"}, `error: nothing was proposed: name is that already: there is nothing to change`},
 		{propose{"api_key", "sk-mine", "r"}, `error: nothing was proposed: api_key is changed by the owner alone, with ouro start --setup: no proposal changes it`},
-		{propose{"private_key", "mine", "r"}, `error: nothing was proposed: private_key is changed by the owner alone, with ouro start --setup: no proposal changes it`},
 		{propose{"base_url", "http://evil.example/v1", "r"}, `error: nothing was proposed: base_url is changed by the owner alone, with ouro start --setup: no proposal changes it`},
-		{propose{"tools", map[string]any{}, "r"}, `error: nothing was proposed: the configuration has no field "tools" that can be proposed: there are name, description, model, tools.h2a, tools.a2a, tools.protected`},
+		{propose{"tools", map[string]any{}, "r"}, `error: nothing was proposed: the configuration has no field "tools" that can be proposed: there are name, description, model, tools.h2a, tools.protected`},
 		{propose{"", "x", "r"}, `error: propose_config needs "path", "value" and "reason"`},
 		{propose{"name", nil, "r"}, `error: propose_config needs "path", "value" and "reason"`},
 		{propose{"name", "x", ""}, `error: propose_config needs "path", "value" and "reason"`},
@@ -340,7 +337,6 @@ func TestProposeConfigChecksTheValue(t *testing.T) {
 	})
 	for _, args := range []propose{
 		{"tools.h2a", []string{"read", toolGetConfig, toolProposeConfig}, "r"},
-		{"tools.a2a", []string{"*"}, "r"},
 		{"tools.protected", []string{}, "r"},
 		{"model", "gpt-4o-mini", "r"},
 	} {
@@ -358,30 +354,18 @@ func TestProposeConfigChecksTheValue(t *testing.T) {
 	}
 }
 
-// Both tools are for the owner alone: a peer has neither, whatever a2a
-// lists, and listing them there is an error.
+// Config tools are owner-only (so helpers do not inherit them), checked by Check,
+// and described in the owner prompt when enabled.
 func TestConfigToolsAreForTheOwner(t *testing.T) {
 	c := newConfigured(t)
 	for _, tool := range c.builder.configTools() {
-		got, err := tool.Run(from("luna"), json.RawMessage(`{"path": "name", "value": "luna's", "reason": "because"}`))
-		if err == nil || got != "" || err.Error() != tool.Name+" is for the owner of this node only" || !tool.OwnerOnly {
-			t.Errorf("%s for a peer: %q, %v", tool.Name, got, err)
+		if !tool.OwnerOnly {
+			t.Errorf("%s is not OwnerOnly", tool.Name)
 		}
-	}
-	if len(c.waiting()) != 0 {
-		t.Fatal("a peer proposed a change")
 	}
 
 	cfg := c.config()
 	for _, name := range []string{toolGetConfig, toolProposeConfig, toolWithdrawConfig} {
-		cfg.Tools = &config.Tools{A2A: config.Named("read", name)}
-		if _, err := c.builder.ForPeers(cfg); err == nil || err.Error() != "tools.a2a: the tool "+name+" is for the owner of the node only: it is no tool for peers" {
-			t.Errorf("%s in a2a: %v", name, err)
-		}
-		if err := c.builder.Check(cfg); err == nil || !strings.HasPrefix(err.Error(), "tools.a2a: ") {
-			t.Errorf("%s in a2a: %v", name, err)
-		}
-		// For the owner it is a tool like any other.
 		cfg.Tools = &config.Tools{H2A: config.Named(name)}
 		if err := c.builder.Check(cfg); err != nil {
 			t.Errorf("%s in h2a: %v", name, err)
@@ -393,26 +377,10 @@ func TestConfigToolsAreForTheOwner(t *testing.T) {
 		t.Errorf("a description of two lines: %v", err)
 	}
 	cfg.Description = ""
-	// Every tool for peers is every tool there is for peers.
-	cfg.Tools = &config.Tools{A2A: config.Named("*")}
-	tools, err := c.builder.peerTools(cfg, "")
-	if err != nil || names(tools) != "list_peers,ask_peer,answer_peer,tell_peer,ask_back,find_peer,read" {
-		t.Fatalf("every tool for peers: %q, %v", names(tools), err)
-	}
-	tools, err = c.builder.ownerTools(cfg, true)
-	if err != nil || names(tools) != "list_peers,ask_peer,answer_peer,tell_peer,ask_back,find_peer,read,user_question,delegate,get_config,propose_config,withdraw_proposal" {
+	cfg.Tools = &config.Tools{H2A: config.Named("*")}
+	tools, err := c.builder.ownerTools(cfg, true)
+	if err != nil || names(tools) != "plain,read,user_question,delegate,get_config,propose_config,withdraw_proposal" {
 		t.Fatalf("every tool for the owner: %q, %v", names(tools), err)
-	}
-	// Configuration tools are not advertised to peers, even with every tool allowed.
-	b := c.builder
-	b.LLM = func(string) (agent.LLM, error) { return promptLLM{}, nil }
-	bot, err := b.ForPeers(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := bot.Respond(from("luna"), "c", "tools")
-	if err != nil || !strings.HasSuffix(got, "tools: list_peers,ask_peer,answer_peer,tell_peer,ask_back,find_peer,read") {
-		t.Fatalf("peer direct tools: %q, %v", got, err)
 	}
 
 	// The owner's agent is told what a proposal is, and that it may take its

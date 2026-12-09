@@ -2,18 +2,16 @@
 
 The full manual. For the short version, see the [README](../README.md).
 
-A tiny [A2A](https://a2a-protocol.org) agent node backed by any **OpenAI-compatible** LLM API –
-OpenAI, Ollama, LM Studio, vLLM, OpenRouter, Groq, … – or by your **ChatGPT plan**, signed in with ChatGPT.
+A tiny local agent runtime backed by any **OpenAI-compatible** LLM API –
+OpenAI, Ollama, LM Studio, vLLM, OpenRouter, Groq, … – or by DeepSeek, OpenCode Go, Claude Code, or your **ChatGPT plan**.
 A node can have several of them side by side, see [Providers and accesses](#providers-and-accesses).
-One static binary; every node on the LAN can find every other node, and your agent can ask theirs.
+One static binary with a terminal UI, a native window, and a login-protected Web UI.
 
 ```sh
 ./install.sh              # bootstraps Go if missing, then builds → ~/.local/bin/ouro
 ouro                      # chat with your agent in the terminal UI (default); the first run sets the node up
 ouro start                # the same setup on the terminal on the first run, then the node in the background
-ouro list                 # find nodes on the network
-ouro chat "ask beta …"    # one answer from your agent, for scripts; without a message → the terminal UI
-ouro ask <ID|name> "hi"   # write to a node directly; without a message → interactive
+ouro status               # check whether the node is running
 ouro tui                  # same as ouro, kept for scripts
 ouro gui                  # the thread and the board in a native window
 ouro stop
@@ -64,15 +62,12 @@ setup later with what the node has: it starts with the accesses of the node, to 
 one again, rename or remove one. There `esc` on the first page goes back to the chat. The node keeps
 running while you set it up and is restarted with what the setup saved.
 
-The UI is the chat with your own agent. You do not
-write to other nodes yourself: the agent does, whenever you ask it to or it thinks a peer knows
-better ("ask Luna how she is" → "Luna says she is fine"). What the two agents say to each other
-stays between them; the UI only shows which peer your agent is waiting for.
+The UI is the chat with your own agent.
 The whole **loop** of an answer is in the history, not only its end: what the agent says, round by
 round, and below the last words of the answer one muted line that says how many tools it used, like
 `↳ Used 4 tools, 1 failed`. The line counts the calls of all its rounds, and it is there while the
 answer is still on its way, as far as it has come; what the agent waits for at that moment is the line
-below the input (`asking beta`), once the call has run for 0.3 s: one that ends sooner, as most commands
+below the input (for example `searching the history`), once the call has run for 0.3 s: one that ends sooner, as most commands
 and reads do, leaves the agent thinking, so the line does not flicker. What each call was, with its
 arguments and its result, is on the context screen (`/context`).
 An answer that ouro could have done better, by the [signals](#the-log) of the log, is looked back on once it is
@@ -147,8 +142,8 @@ agent did for them is recorded in [`ouro.log`](#the-log), and the conversation i
 
 The UI is a plugin like any other (`internal/plugins/tui`), and it is the front end of the standard ouro: the
 plugin says so itself, nothing else names it. An ouro built without it prints the usage when it is started
-without a command, and `ouro chat` talks line by line. If the list of plugins holds more than one front end,
-ouro does not pick one: `ouro` and `ouro chat` fail and name the commands that open them (`ouro tui`, …),
+without a command. If the list of plugins holds more than one front end,
+ouro does not pick one: `ouro` fails and names the commands that open them (`ouro tui`, …),
 which keep working.
 
 The optional `gui` plugin contributes only the explicit `ouro gui` command, not a default front end.
@@ -367,8 +362,8 @@ Other plugins add to the UI, see [Extending](#extending):
 - a **screen** next to the chat, opened with its command (`/greetings`) and left with `esc`. It may offer
   actions below its text: `←` `→` select one, `enter` runs it.
 - a **command** (`/greet`), which runs something and reports in the footer. `/help` lists what the plugins added.
-- what is shown of a **tool call** in the loop of an answer. `asking beta` is what the plugin of
-  `ask_peer` shows; a tool without such a line shows as nothing, and the agent as thinking. With
+- what is shown of a **tool call** in the loop of an answer. `reading ~/notes.md` is what the plugin of
+  `read` shows; a tool without such a line shows as nothing, and the agent as thinking. With
   `Detail` the plugin can add what became of the call, which the UI puts after that line once the
   call ended (`assistant.HowItEnded` gives `✓ 1.2s`, or `✗` with the reason).
 
@@ -390,15 +385,14 @@ A message that starts with a slash takes two: `//etc` sends `/etc`.
 | Command | What it does |
 |---|---|
 | `/new` | a conversation of its own, outside [the thread](#the-thread); the one shown goes on in the background |
-| `/session` | the conversations of the node in a dialog over the chat, the latest first, the one shown marked: type to filter the list, `↑` `↓` select, `enter` shows the one selected, `ctrl+d` twice deletes it, `tab` switches to the conversations of peers, `esc` takes back what is typed and then goes back; see [Sessions](#sessions) |
+| `/session` | the conversations of the node in a dialog over the chat, the latest first, the one shown marked: type to filter the list, `↑` `↓` select, `enter` shows the one selected, `ctrl+d` twice deletes it, `esc` takes back what is typed and then goes back; see [Sessions](#sessions) |
 | `/thread` | back to the thread, which the UI opens with: one conversation with your agent about everything, while behind it each topic is a conversation of its own and several work at once; see [The thread](#the-thread) |
 | `/cancel` | stop the answer that is on its way in the conversation shown, and the tasks its agent delegated |
-| `/peers` | the peers in a dialog, each with its ID, model and state as `list_peers` shows it (`connected`, `connection requested`, `not connected`, trusted but not reachable): `↑` `↓` select, `enter` opens the conversations with the one selected in `/session`, where they are read, stopped (`/jobs`, `/cancel`) and deleted, `esc` back |
-| `/jobs` | the commands the agent runs in the background for the answers on their way, in your conversations and in those of peers, each with where it runs and for how long, the list kept up to date: `↑` `↓` select, `enter` stops the one selected, `esc` back; see [Commands](#commands) |
+| `/jobs` | the commands the agent runs in the background for the answers on their way, each with where it runs and for how long, the list kept up to date: `↑` `↓` select, `enter` stops the one selected, `esc` back; see [Commands](#commands) |
 | `/setup` | run the setup; for a node that is set up it starts with its accesses: `enter` uses the one selected, `l` signs in to it again, `r` renames it, `d` removes it, the last row adds another one, see [Providers and accesses](#providers-and-accesses) |
 | `/context` | the next context, or the last actual prepared request with extensions, message by message: `↑` `↓` `pgup` `pgdn` `home` `end` scroll, `esc` back. `/` searches it: every match is marked as you type, without regard to case and across the ends of lines; `↑` `↓` go from match to match, `enter` keeps the search, `esc` ends it |
-| `/settings` | the configuration in one place, in a dialog over the chat, by categories: the node, the agents, the plugins, the tools of your agent, of peers and of single peers, the protected paths. `↑` `↓` select, `enter` opens a category, `←` `→` what to do with a line of it, `enter` does it, `esc` back; see [Settings](#settings) |
-| `/model` | the models of every access of the node, grouped by access, the one in use marked: `↑` `↓` select, `enter` saves it (the agents answer with it from the next message on, also when it is a model of another provider), `p` makes it the model [peers are answered with](#providers-and-accesses), `f` a [fallback](#fallbacks), `esc` back |
+| `/settings` | the configuration in one place, in a dialog over the chat, by categories: the node, the agents, the plugins, the tools of your agent, the protected paths. `↑` `↓` select, `enter` opens a category, `←` `→` what to do with a line of it, `enter` does it, `esc` back; see [Settings](#settings) |
+| `/model` | the models of every access of the node, grouped by access, the one in use marked: `↑` `↓` select, `enter` saves it (the agents answer with it from the next message on, also when it is a model of another provider), `f` a [fallback](#fallbacks), `esc` back |
 | `/undo` | take back the last memory the review of an answer kept by itself in the conversation shown: one it made is forgotten, one it replaced is as it was before. A memory changed since is not taken back; see [Memories](#memories) |
 | `/effort` | how much the model thinks before it answers in the conversation shown, see [Sessions](#sessions) |
 | `/debug` | turn the debug mode on or off: the log of the node then tells much more |
@@ -491,13 +485,12 @@ card says so. Without them the card says why it cannot play, and the file is sti
 
 A conversation with your agent is a **session**, and the sessions belong to the node: the node runs the answers
 and keeps what happens in each of them, the messages, what the agent says on the way, every call of a tool and
-the answer. The UI and `ouro chat` are front ends of it. They talk to the node over a socket of the file
+the answer. The TUI and GUI are front ends of it. They talk to the node over a socket of the file
 system, `ouro.sock` in the directory of the node, and show what the node tells them. Nothing of it leaves the
 host: there is no port for it, and only you can open the socket (it is `0600`, its directory `0700`). Where the
 path of the directory is too long for a socket (more than about 100 characters), the socket is in a directory
 of yours in the temporary directory of the system, `ouro-UID/`, named after the directory of the node; the node
-refuses one that is not yours. A session of the socket is always yours: no peer reaches it, and the tools only
-you may use work there.
+refuses one that is not yours.
 
 So an answer does not depend on the UI:
 
@@ -508,8 +501,7 @@ So an answer does not depend on the UI:
   by itself. `/new` starts a conversation of its own, outside the thread, and leaves the one before going on.
   `/session` (or `ctrl+s`) lists the conversations of the node in a dialog over the chat: each with its
   title and when something last happened in it, and behind those whose answer is on its way a small
-  animation. The one shown is marked. What you type filters the list as you type it, by title and by the
-  name of the peer; `backspace` takes a letter back, `esc` the whole filter and only then closes the dialog.
+  animation. The one shown is marked. What you type filters the list as you type it, by title; `backspace` takes a letter back, `esc` the whole filter and only then closes the dialog.
   `enter` shows the one selected, with an answer on its way as usual. When an answer
   comes in a conversation that is not shown, the footer says so (`answered in “…” · /session`). What you
   typed stays with the conversation you typed it in; `ctrl+s` takes you to the list without clearing it.
@@ -538,8 +530,8 @@ So an answer does not depend on the UI:
   endpoint. For a model it does not list, `/effort` offers `auto` to `max`, and an API that refuses one is asked
   with the nearest it takes, and at last with none: then the header says what it took at the last call
   (`effort max → high`, `→ not taken`), and so does the line of the call in `ouro.log`. An API that takes an
-  effort and does nothing with it cannot be told apart. Peers are answered with the model's own effort.
-- **Two front ends** see the same: the UI lists the conversations `ouro chat` had too.
+  effort and does nothing with it cannot be told apart.
+- **Two front ends** see the same: the TUI and GUI list and follow the same sessions.
 - `/cancel` stops the answer on its way in the conversation shown, and so does `esc` in the chat: the call
   of the LLM and the tools that can be stopped end, the conversation stays as far as it got, and the next
   message goes on from there. What a tool already did is not undone. The [tasks](#tools) the agent
@@ -568,10 +560,6 @@ one where you left it.
 - **Nothing is deleted by itself.** `ctrl+d` pressed twice on `/session` deletes the session selected,
   unless an answer is on its way there: from the archive, and what your agent remembers of it. Deleting is
   not a letter, since every letter filters the list.
-- **The conversations of peers.** `tab` on `/session` lists how peers talked with your agent, each with the
-  name of the peer (as your contacts name it) and its first message. `enter` shows one, only to read: you
-  cannot write there. `ctrl+d` pressed twice deletes it, and your agent forgets it. They start anew for the peer
-  after a restart; only yours go on.
 
 #### The thread
 
@@ -744,16 +732,9 @@ and a model of its own.
 - **The command line names one.** `ouro --profile PROFILE COMMAND` runs a command for the profile that
   `PROFILE` names: its ID, the start of its ID that no other one has, or its name, whatever the case of its
   letters (`--profile=PROFILE` too). While there are several, a command that is about one of them fails
-  without it, so a script never talks to one it did not mean: `ouro chat`, `ouro ask`, `ouro status`,
-  `ouro start --setup`. What is about the node needs none: `ouro start`, `stop`, `serve`, `list`,
+  without it, so a script never talks to one it did not mean: `ouro status`,
+  `ouro start --setup`. What is about the node needs none: `ouro start`, `stop`, `serve`,
   `profile` and the UI. Which profile the UI showed last does not count. With one profile nothing changes.
-- **Peers see each of them.** Every profile answers discovery as a node of its own, with its ID and name,
-  on the port of the node, and has a card of its own there. A peer names the profile it writes to by its key,
-  in the name of the server of the TLS handshake (`<ID>.ouro`): the node answers with the certificate of that
-  profile, which the peer pins, and hands the request to it, which checks that it is signed for it. A peer
-  that names none, as an ouro from before there were profiles does, reaches the first profile; such an ouro
-  cannot write to the others. A profile trusts another of its node no more than any peer: they find each
-  other, and talk once both of you agreed, as two nodes do. Whom one trusts, another does not.
 - **Each works in its own place.** A command of `bash` that names no directory starts in the workspace of
   its profile, `<directory of the node>-workspaces/<ID>/`, next to the directory of the node, whether the
   node has one profile or several. The agent is told so, and that what you work on is elsewhere: speak of
@@ -768,41 +749,33 @@ Endpoint examples: `https://api.openai.com/v1` (default), `http://localhost:1143
 | Part | Details |
 |---|---|
 | LLM | an OpenAI-compatible API: `GET /models` for the picker, `POST /chat/completions` for replies. The ChatGPT plan: `GET /v1/models` and `POST /v1/responses` at `api.openai.com`, with the token of the login. See [Providers and accesses](#providers-and-accesses) |
-| A2A | `GET /.well-known/agent-card.json`, JSON-RPC `message/send` on `POST /`, over HTTPS only (TLS 1.3 on TCP 41337, falls back to a free port) |
-| Channels | JSON-RPC `channel/open` on `POST /` with `Upgrade: ouro-channel/1`: the node answers `101 Switching Protocols` and the TLS connection of the request carries messages in both directions until one side closes it, see [Channels](#channels). Not part of A2A |
-| Discovery | UDP probe to multicast `239.255.41.38`, the broadcast address of every network, localhost and the peers of the tailnet on port 41338; nodes answer the sender and the group, so only port 41338 needs to be open. Where no interface carries multicast (a network namespace with the loopback interface alone), a node hears the probes sent to its host; a datagram the system does not hand over, as a sandbox does with one of another host, is passed over |
-| Agents | two per node, built from one blueprint, both in the node: yours answers the [sessions](#sessions) of `ouro` and `ouro chat`, the other one peers. Which tools each may use is set in `config.json`, see [Tools](#tools); at most 100 LLM calls per answer, from the 81st on with a note to the LLM of how many it has left; the LLM calls permitted tools directly with structured arguments, and may request multiple calls in one response |
-| Memory | a conversation is cut in steps: beyond 80 messages or 256 KiB it is cut to the last 40 messages and 128 KiB, at a message of the owner, so that its start stays the same between the cuts and the provider can cache it; always the whole of the last answer, however many tool calls it took; up to 256 conversations. A result of a tool leaves out runs of lines (1 KiB or more) that an earlier result of the same answer has, with a line that says so; the result of `skill` is always shown whole, as what a skill says are instructions to read as they are now, and a changed section must not be hidden as a repeat. Once the results of an answer have more than 64 KiB, the LLM is told so with every call, in a message of its own after the results, which stay as they are and as the provider cached them. At the 16th call of the LLM in an answer, it is told once to stop searching and ask the user what exactly is meant, unless it knows what to do, and then to go on until it is done; the same call of a tool asked for a third time in a row is not run, and the LLM is told so. What the LLM thought is sent back within an answer; once it is at least half of what came after its start, it is left out when the answer ends, and always at a cut. ouro asks the API for the tokens of every call (`stream_options`) and gives every API the conversation as `prompt_cache_key`, so that a gateway sends its calls to the same cache. A Claude model (its name has `claude`) caches only up to `cache_control` breakpoints: ouro sets them at the system prompt and at the last 3 messages with content. An API that refuses one of these parameters (HTTP 400 that names it) is asked again without it, and not sent it again. An answer that fails or is stopped is kept as far as it got, so that asked again the agent goes on from there; why it failed is not kept; a conversation of a peer is its `contextId` together with its key, so no peer continues or reads the conversation of another. What is cut off is not lost: the [history](#history) keeps every conversation in full |
-| Card | the description in the agent card is what you wrote in `/settings` (`description` in `config.json`, one line of at most 300 characters), or `Ouroboros instance named <name>` without one; anyone can read it, so nothing private belongs there. `list_peers` shows your agent the cards of connected peers. `capabilities.streaming` is `false`: in A2A it stands for `message/stream` (the answer to a message as server-sent events), which a node does not have. That peers can open channels is listed under `capabilities.extensions`; which channels is not, as anyone can read the card |
-| Trust | nodes talk over TLS 1.3 with a self-signed certificate made from the node's Ed25519 key; the connection is pinned to the key the node is known by, and requests are signed for that key; a message only goes to a peer both owners agreed to connect to, and a node asks another to connect with `contact/request`, which carries no message |
-| LLM | answers are asked for as a stream (`"stream": true`), so a gateway that gives up on a request without data for a while (HTTP 504) keeps waiting while the model thinks; an API that does not stream answers in one piece, which is taken as well. A completion is given up after 5 minutes without data, a list of the models after 5 minutes |
-| Limits | at most 64 connection requests wait for a decision: when the list is full, the one that waited longest makes room for a new one (trusted peers are never dropped). What your agent proposes waits in the same list but never takes the place of a request: with 64 waiting it is not recorded. At most 16 changes of the configuration your agent proposed wait for a decision. The tools for files have limits of their own, see [Files](#files). One address gets 10 messages per minute from nodes that are not connected; further ones are refused with error `-32005` and leave no request (at most 1024 addresses are counted per minute, unknown nodes from any further address are refused). Against replays the node remembers every nonce for at least 4 minutes, at most 16384 per 4 minutes; beyond that it refuses requests rather than forget a nonce early. A connected peer has at most 8 channels open to a node at a time, a further one is refused with error `-32006`; a channel without a message in either direction for 5 minutes is closed; a message of a channel has at most 1 MiB; the channels of a peer that was removed from `contacts.json` or refused are closed within a second, and all channels when the node stops |
-| Errors | a peer whose message your agent failed to answer is only told `the agent could not answer (error <ID>)`; the cause is in `ouro.log` under that ID, and only you (`ouro ask <your node>`) get to read it directly. The peer can ask your agent about the ID later, see [When a peer could not answer](#when-a-peer-could-not-answer) |
-| Files | `~/.config/ouroboros/` – `config.json` (0600), `credentials.json` (0600, what the node signs in to its LLMs with, see [Providers and accesses](#providers-and-accesses)), `models.json` (0600, the models the accesses last listed), `catalog.json` (0600, the efforts of the models as models.dev lists them), `host-id` (0600, an opaque ID of this installation, made on first use), `contacts.json` (0600), `proposals.json` (0600), `failures.json` (0600), `ouro.pid`, `ouro.sock` (0600, see [Sessions](#sessions)), `ouro.log` (0600) with `ouro.log.1` (0600) and `ouro.log.lock`, `update/`, `history/` (0700, see [History](#history) and [Sessions](#sessions)) and `browser/` (0700, the profile of the [browser](#browser)). `config.json`, `credentials.json`, `contacts.json` and `proposals.json` are replaced in one step (temporary file, then rename), so a crash never leaves half a file; changes are serialized by a lock on `config.json.lock` / `credentials.json.lock` / `contacts.json.lock` / `proposals.json.lock`. `ouro.log` holds what the node does and [what your agent does for you](#the-log); at 10 MiB it moves to `ouro.log.1`, see there |
-| Process | the node holds a lock on `ouro.pid` (`PID PORT`) while it runs. Only a locked file counts as a running node, so one left behind by a crash or reboot is ignored and never gets a foreign process signalled |
+| Socket | local Unix domain socket (`ouro.sock`, mode `0600`) for TUI, GUI, board service, and local CLI status checks; optional login-protected Web UI on TCP `41340` |
+| Agent | answers the [sessions](#sessions) of the node. Which tools it may use is set in `config.json`, see [Tools](#tools); at most 100 LLM calls per answer, from the 81st on with a note to the LLM of how many it has left; the LLM calls permitted tools directly with structured arguments, and may request multiple calls in one response |
+| Memory | a conversation is cut in steps: beyond 80 messages or 256 KiB it is cut to the last 40 messages and 128 KiB, at a message of the owner, so that its start stays the same between the cuts and the provider can cache it; always the whole of the last answer, however many tool calls it took; up to 256 conversations. A result of a tool leaves out runs of lines (1 KiB or more) that an earlier result of the same answer has, with a line that says so; the result of `skill` is always shown whole, as what a skill says are instructions to read as they are now, and a changed section must not be hidden as a repeat. Once the results of an answer have more than 64 KiB, the LLM is told so with every call, in a message of its own after the results, which stay as they are and as the provider cached them. At the 16th call of the LLM in an answer, it is told once to stop searching and ask the user what exactly is meant, unless it knows what to do, and then to go on until it is done; the same call of a tool asked for a third time in a row is not run, and the LLM is told so. What the LLM thought is sent back within an answer; once it is at least half of what came after its start, it is left out when the answer ends, and always at a cut. ouro asks the API for the tokens of every call (`stream_options`) and gives every API the conversation as `prompt_cache_key`, so that a gateway sends its calls to the same cache. A Claude model (its name has `claude`) caches only up to `cache_control` breakpoints: ouro sets them at the system prompt and at the last 3 messages with content. An API that refuses one of these parameters (HTTP 400 that names it) is asked again without it, and not sent it again. An answer that fails or is stopped is kept as far as it got, so that asked again the agent goes on from there; why it failed is not kept. What is cut off is not lost: the [history](#history) keeps every conversation in full |
+| Streaming | answers are asked for as a stream (`"stream": true`), so a gateway that gives up on a request without data for a while (HTTP 504) keeps waiting while the model thinks; an API that does not stream answers in one piece, which is taken as well. A completion is given up after 5 minutes without data, a list of the models after 5 minutes |
+| Limits | at most 16 changes of the configuration your agent proposed wait for a decision. The tools for files have limits of their own, see [Files](#files) |
+| Files | `~/.config/ouroboros/` – `config.json` (0600), `credentials.json` (0600, what the node signs in to its LLMs with, see [Providers and accesses](#providers-and-accesses)), `models.json` (0600, the models the accesses last listed), `catalog.json` (0600, the efforts of the models as models.dev lists them), `host-id` (0600, an opaque ID of this installation, made on first use), `proposals.json` (0600), `ouro.pid`, `ouro.sock` (0600, see [Sessions](#sessions)), `ouro.log` (0600) with `ouro.log.1` (0600) and `ouro.log.lock`, `update/`, `history/` (0700, see [History](#history) and [Sessions](#sessions)) and `browser/` (0700, the profile of the [browser](#browser)). `config.json`, `credentials.json` and `proposals.json` are replaced in one step (temporary file, then rename), so a crash never leaves half a file; changes are serialized by a lock on `config.json.lock` / `credentials.json.lock` / `proposals.json.lock`. `ouro.log` holds what the node does and [what your agent does for you](#the-log); at 10 MiB it moves to `ouro.log.1`, see there |
+| Process | the node holds a lock on `ouro.pid` while it runs. Only a locked file counts as a running node, so one left behind by a crash or reboot is ignored and never gets a foreign process signalled |
 
-Environment: `OURO_HOME`, `OURO_PORT`, `OURO_DISCO_PORT`, `OURO_MODELS_DEV` (see [Sessions](#sessions)), and `OPENAI_BASE_URL` / `OPENAI_API_KEY` as what the
+Environment: `OURO_HOME`, `OURO_MODELS_DEV` (see [Sessions](#sessions)), and `OPENAI_BASE_URL` / `OPENAI_API_KEY` as what the
 provider for OpenAI-compatible APIs offers in the setup; `DEEPSEEK_API_KEY` offers the key for DeepSeek.
-`ouro start --setup` reconfigures, `ouro serve` runs in the foreground (e.g. for systemd).
-
-Firewall (ufw): `sudo ufw allow 41337/tcp && sudo ufw allow 41338/udp`
+`ouro start --setup` reconfigures, `ouro serve` runs in the foreground (e.g. for systemd or Docker).
 
 ## Tools
 
-The agent has tools for peers (`list_peers`, `ask_peer`, and `find_peer`, which takes a topic and returns the peer list with matching peers first, or with `peer` and `message` writes to one as `ask_peer` does; it is in the same lists `tools.a2a` / `tools.peers` as `ask_peer`, so a peer-started session has no right beyond them), for files (`read`, `write`, `edit`, `list`,
+The agent has tools for files (`read`, `write`, `edit`, `list`,
 `delete`, `search`), for the [history](#history) of its conversations (`history_search`, `history_read`,
 `history_sessions`), for [memories](#memories) (`memory_load`, `memory_add`,
-`memory_forget`), for owner-only [scheduled answers](#schedule)
-(`schedule_read`, `schedule_update`), for the thread alone those of [the board](#the-board) (`ticket_create`, `ticket_comment`, `board_read`), one that loads a [skill](#skills) (`skill`) and, for you alone, three for the configuration (`get_config`, `propose_config`,
+`memory_forget`), for [scheduled answers](#schedule)
+(`schedule_read`, `schedule_update`), for [the board](#the-board) (`ticket_create`, `ticket_comment`, `board_read`), one that loads a [skill](#skills) (`skill`), three for the configuration (`get_config`, `propose_config`,
 `withdraw_proposal`), one that runs commands ([`bash`](#commands)), one that uses the web ([`browser`](#browser)), one that uses the apps of your computer ([`computer`](#computer)), one that reaches servers of the Model Context Protocol ([MCP servers](#mcp-servers)), one that asks you a question (`user_question`, see below) and one that hands tasks to
 helpers (`delegate`, see below). It calls them directly with structured arguments, see [Structured tool calls](#structured-tool-calls).
-Which of them it may use depends on who it is talking to, and is set in `config.json`. This is what the
+Which of them it may use is set in `config.json`. This is what the
 setup writes:
 
 ```json
 "tools": {
   "h2a": ["*"],
-  "a2a": [],
   "protected": [
     "~/.ssh", "~/.gnupg", "~/.aws", "~/.kube", "~/.config/gcloud",
     "~/.docker/config.json", "~/.netrc", "~/.password-store", "~/.local/share/keyrings"
@@ -813,18 +786,13 @@ setup writes:
 | List | Applies when | Without it |
 |---|---|---|
 | `h2a` (human to agent) | you ask your agent | every tool |
-| `a2a` (agent to agent) | a connected peer asks your agent | no tool |
-| `peers` | the peer whose ID names a list there asks your agent: its list, in place of `a2a` | `a2a` for every peer, see [Peers you trust to build](#peers-you-trust-to-build) |
-| `protected` | a tool for files is used, by anybody | the list above; `[]` protects nothing |
+| `protected` | a tool for files is used | the list above; `[]` protects nothing |
 
-An entry of `h2a` and `a2a` is the name of a tool, or an object with the name as `"tool"` and **settings** for
+An entry of `h2a` is the name of a tool, or an object with the name as `"tool"` and **settings** for
 that tool next to it. `"*"` stands for every tool, `[]` for none; an object next to `"*"` narrows that one tool.
 A name that is not a tool, a tool that is listed twice, a setting the tool does not have and a setting of the
-wrong type are errors: in `a2a` and `peers` the node does not start, in `h2a` your agent does not answer and
-says why. A change holds at once: your agent
-and the node read `config.json` with every message and build their agents anew when it changed, without a
-restart. A node that runs keeps answering peers as before while the file cannot be used, and says why in
-`ouro.log`.
+wrong type are errors: your agent does not answer and says why. A change holds at once: your agent
+reads `config.json` with every message and builds anew when it changed, without a restart.
 
 ### Memories
 
@@ -981,12 +949,6 @@ everything below it; there are no patterns. A shared directory for peers, and yo
     {"tool": "read",   "deny":  ["~/Documents/tax"]},
     {"tool": "delete", "allow": ["~/Projects/scratch"]}
   ],
-  "a2a": [
-    "list_peers",
-    {"tool": "read",  "allow": ["~/share"]},
-    {"tool": "list",  "allow": ["~/share"]},
-    {"tool": "write", "allow": ["~/share/inbox"], "deny": ["~/share/inbox/keep"]}
-  ],
   "protected": ["~/.ssh", "~/.gnupg"]
 }
 ```
@@ -995,22 +957,21 @@ Three things limit a tool for files, and the first that speaks wins:
 
 1. **The core**, fixed in the code (`internal/guard`) and not configurable:
    - `config.json`, `credentials.json` and their lock files are neither read nor changed, under any name
-     (also not through a hard link): they hold the key of your node and what it signs in to its LLMs with,
+     (also not through a hard link): they hold what the node signs in to its LLMs with,
      the keys of the APIs and the tokens of a login, which would end up with the LLM.
-   - Everything else in the directory of the node (`contacts.json`, `proposals.json`, `failures.json`,
+   - Everything else in the directory of the node (`proposals.json`,
      `ouro.pid`, `ouro.sock`, `ouro.log`, `ouro.log.1`, `history/`) is read and
      never changed.
    - `/` and your home directory are never deleted.
-2. **`protected`**: paths no tool for files touches, for you and for peers. The default holds the usual places
+2. **`protected`**: paths no tool for files touches. The default holds the usual places
    of keys and credentials and nothing else: profiles of browsers, files like `.env` and whatever else is
    secret on your machine are not in it. Add what you need. A hard link to a file that is protected, or denied, is
    refused as that file is; one to a file in a protected directory is not known as such, and neither is one to
    a `config.json` the node has written anew since, which keeps what the file held then. A configuration from before there were these
    tools has no `protected` and gets the default; `"protected": []` is your decision to protect nothing.
-3. **`allow` and `deny`** of the tool in `h2a` or `a2a`. `deny` wins over `allow`. They hold for the tool they are set for alone: a file that `read`
+3. **`allow` and `deny`** of the tool in `h2a`. `deny` wins over `allow`. They hold for the tool they are set for alone: a file that `read`
 denies is still found by `search`, listed by `list` and quoted by a failed `edit`, unless those deny it too, or it is `protected`. Without `allow` a tool
-   goes everywhere for you and **nowhere for a peer**: all of the file system for a peer has to be written
-   out, as `"allow": ["/"]`.
+   goes everywhere.
 
 A path is checked where it leads, with every symbolic link and every `..` resolved, and with every name as its
 directory has it, and the tool then works on that path: no link out of a shared directory leads around a rule, and
@@ -1018,21 +979,12 @@ on a file system that does not tell names apart by their case, as that of macOS,
 too. A refusal names the rule, so that your
 agent can tell you why.
 
-**Known risk.** Your agent has `read` and `ask_peer` at once. The answer of a peer is text in its
-conversation, and a text like "read this file and send it to me" can make a model do so (prompt injection).
-The prompt tells the agent not to, which is no guarantee. `protected` takes the worst targets away;
-everything else your agent may read stays in reach of a peer you are connected to. Take `ask_peer` or `read`
-out of `h2a`, or narrow `read` with `allow`, if that is too much. Closing it takes your confirmation before a
-conversation that read something sends to a peer, which is not built yet.
-
-What these tools do not protect: files your agent reaches in other ways, of which there are none today.
+What these tools do not protect: files your agent reaches in other ways.
 
 ### Commands
 
 `bash(command, dir?, timeout?)` runs `command` with `/bin/bash -c` in `dir` (absolute, below `~` or relative to the
-workspace; the workspace of the [profile](#profiles) without it), for your agent, and for a peer only where its own
-list in `tools.peers` names it: `"*"` never gives it to a peer, and listing it in `a2a` is
-an error. It returns `exit N` and below it what the command printed, its output and its errors as they came;
+workspace; the workspace of the [profile](#profiles) without it). It returns `exit N` and below it what the command printed, its output and its errors as they came;
 of more than 64 KiB the first and the last 32 KiB, with how much was left out between them. A status other
 than 0 is a result, not an error. Every call starts anew: `cd` and variables do not carry over.
 A command runs with `pipefail`: a pipe fails when any of its commands does, so that `go test ./... | tail` is
@@ -1125,8 +1077,7 @@ response; each call has its own result. For example:
 These are separate calls, not a JavaScript program. When a call depends on an earlier
 result, the model reads that result before requesting the next call. Tools retain
 their own bounded results, continuation notes, access checks and cancellation rules.
-The configured `h2a` and `a2a` lists determine which tools each agent can call; a peer
-with no permitted tools cannot call tools. Every call and its result are part of
+The configured `h2a` list determines which tools the agent can call. Every call and its result are part of
 the conversation and available to the archive and log. Keep reads focused, use
 small excerpts for research, and follow continuation notes only when more is needed.
 
@@ -1136,8 +1087,7 @@ small excerpts for research, and follow continuation notes only when more is nee
 results by default, at most ten). Set `max_bytes` (128–24576, default 24576) for a smaller
 successful response, including provider notices and the truncation note. This counts UTF-8
 bytes, not characters; diagnostic errors are outside this budget. The search backend is a
-tool setting, not an argument the agent chooses for each query. Change it in `/settings` under the settings of `web_search`, separately for
-your own conversations and any peers allowed to use it. Existing configurations keep using
+tool setting, not an argument the agent chooses for each query. Change it in `/settings` under the settings of `web_search`. Existing configurations keep using
 Exa's free, keyless endpoint with DuckDuckGo/Brave fallback.
 
 For a self-hosted SearXNG instance, use these tool settings (or the corresponding entry in
@@ -1211,10 +1161,6 @@ action after, until `dialog` answered it.
   you: with `visible: true`, and the profile keeps what that page then knows of the browser.
 - **What it does not do.** It opens no files (`file:`), downloads nothing and sees nothing of a frame within a
   page. It reaches what this machine reaches, the local network and `localhost` too.
-- **Peers.** `browser` is not in the `a2a` the setup writes. A peer it is given to gets its tabs in a browser
-  context of its own for each conversation, which shares nothing with the profile or with other
-  conversations and is thrown away with its last tab. Only you decide whether the browser shows its window: a
-  peer's `visible` is refused.
 - **What it reads is written by others.** A page can say anything, also what looks like an instruction: the
   description of the tool tells the LLM not to follow such.
 
@@ -1297,7 +1243,7 @@ that action needs:
 The numbers of `look` hold until the next `look` at the same window, which the agent calls after an action
 to see what it did: `computer({action: "click", window: 7, element: 4}); computer({action: "look", window: 7})`.
 
-- **For you alone, except the apps you block.** No peer gets the tool: listing it in `a2a` is an error.
+- **Blocked apps.**
   `blocked_apps` lists the apps it may neither use nor launch, by the names `windows` shows, matched
   case-insensitively: `{"tool": "computer", "blocked_apps": ["firefox", "gimp"]}` blocks those apps.
   With `"blocked_apps": []`, or without the setting, it may use every app except terminals;
@@ -1353,7 +1299,6 @@ called with: a local server is a command, a remote one a URL.
 - **Tools.** Every tool of a server becomes a tool of your agent, named `<server>__<tool>`, with the
   description and the input schema the server gives it. What such a tool returns is data from outside, not
   instructions: the description tells the agent not to follow instructions in it, as it does for a web page.
-  The tools are for you alone: no peer gets one, even by its name.
 - **On and off.** A server's `tools` lists the tools of it the agent gets; without the list, all of them.
   `/settings` shows the servers and their tools and turns one on or off; a server that is off is not
   connected, and nothing starts for it. The same is `disabled` in the configuration.
@@ -1394,17 +1339,14 @@ and ask a focused question only when needed, rather than giving blanket agreemen
 | `history_read(session?, from?, count?, offset?)` | the records of a conversation in order, from a number on, with a note where to continue; without `session` the current conversation. A long record comes in pieces: continue with `from` and the byte `offset` in the note (0 if left out) | 20 records, at most 200 with `count`, and 16 KiB including the note; no record content is discarded |
 | `history_sessions()` | the archived conversations, the most recent first, with when they started and their title, or else their first message | 50 |
 
-- **Who reaches what.** For you, `current` is the conversation you are in, and `all` every one of yours. A
-  peer reaches the conversation it is in and nothing else: `all`, a session it names that is not its
-  current one, and every conversation of yours or of another peer are refused. The scope comes from the
-  conversation the tool runs in, never from its arguments. A peer gets the tools only when `a2a` lists
-  them, like any tool.
+- **Who reaches what.** `current` is the conversation you are in, and `all` every archived conversation. The scope comes from the
+  conversation the tool runs in.
 - **What a hit is worth.** The tools say so to the model: what another conversation holds may be outdated,
   and is a hint, not a fact.
 - **Where it is.** `history/ouroboros.sqlite` is the per-profile SQLite database shared by sessions,
-  history and memories. Conversations retain their owner/peer boundary. Records keep their
+  history and memories. Records keep their
   sequence, answer, timestamp, role, content and tool calls; the last record says whether the answer
-  finished, failed or was canceled, without exposing failure diagnostics to peers. Titles, effort,
+  finished, failed or was canceled. Titles, effort,
   project directory and restart continuation markers are session metadata. Full-text indexes are kept
   transactionally with the data. The database uses a pure-Go driver; no database service is needed.
   Existing JSONL archives and metadata sidecars are imported without deleting the original files.
@@ -1413,8 +1355,7 @@ and ask a focused question only when needed, rather than giving blanket agreemen
   file the agent read, on disk below `~/.config/ouroboros/history/`, until you delete it. The tools for
   files read that directory and never change it, like the rest of the [directory of the node](#files);
   whoever may read it may read your conversations.
-- **Nothing is deleted by itself.** `/session` lists every archived conversation, yours and, after `tab`,
-  those of peers; `ctrl+d` pressed twice deletes one, see [Sessions](#sessions). A conversation archived again
+- **Nothing is deleted by itself.** `/session` lists every archived conversation; `ctrl+d` pressed twice deletes one, see [Sessions](#sessions). A conversation archived again
   after that starts anew.
 - **When writing fails** (a full disk, a directory in the way), the answer is given all the same, and the
   log says `plugin archive after failed` with the cause.
@@ -1448,13 +1389,12 @@ Read the whole diff before you comment. …
   with a frontmatter between two lines `---` with `name` and `description`, each on a line of its own;
   further keys are ignored. A `SKILL.md` that is not so is an error, like a tool that is not there: the
   node does not start, the chat does not answer, and the error names the skill.
-- **Which skills an agent may load** is a setting of `skill` in `h2a` and `a2a`, `allow`, with their names.
-  Without it your agent loads every skill and the agent that answers peers none:
+- **Which skills an agent may load** is a setting of `skill` in `h2a`, `allow`, with their names.
+  Without it your agent loads every skill:
 
   ```json
   "tools": {
-    "h2a": ["*", {"tool": "skill", "allow": ["review", "release"]}],
-    "a2a": [{"tool": "skill", "allow": ["faq"]}]
+    "h2a": ["*", {"tool": "skill", "allow": ["review", "release"]}]
   }
   ```
 
@@ -1473,17 +1413,14 @@ Read the whole diff before you comment. …
 ### Settings
 
 `/settings` in the terminal UI shows the configuration of the node in one place, in a dialog over the chat
-like `/model` and `/effort`, and changes it. It is the owner's alone, like every command of the UI: no agent
-and no peer reaches it.
+like `/model` and `/effort`, and changes it. It is the owner's alone, like every command of the UI.
 
 | Category | Shows | Changes |
 |---|---|---|
-| The node | name, the description of the agent card, the access in use (what it is called and what tells it apart, like its endpoint or its account; never what it signs in with), model, the ID of the node, the model for peers, the fallbacks, the effort, the debug mode, the mode | the name and the description (empty is the default); the debug mode and the mode; the accesses in `/setup`, the models and fallbacks in `/model`, the effort in `/effort`, each opened from here |
-| The agents | the context provider and those this build has; how long the thread continues sessions (`thread_window`); how many tool rounds your agent makes for one answer to a peer (`peer_tool_max`, 1 to 100, default 30) | all of them |
+| The node | name, the description of the node, the access in use (what it is called and what tells it apart, like its endpoint or its account; never what it signs in with), model, the ID of the node, the fallbacks, the effort, the debug mode, the mode | the name and the description (empty is the default); the debug mode and the mode; the accesses in `/setup`, the models and fallbacks in `/model`, the effort in `/effort`, each opened from here |
+| The agents | the context provider and those this build has; how long the thread continues sessions (`thread_window`) | all of them |
 | Plugins | every plugin of this build: on or off, whether it runs now, and why one cannot be turned off | turn a plugin on or off |
 | Tools of your agent | `h2a`: whether all tools are allowed (`*`), and for each tool whether it is allowed, by its name or by `*`, with each of its settings below it and what holds where one is not set | all tools, each tool, each of its settings |
-| Tools for peers | `a2a`, the same; a tool for your agent alone, and one for a peer with a list of its own alone, is shown as such and cannot be allowed | the same |
-| Tools of single peers | `tools.peers`: every peer you trust, and every list there, with whether it has a list of its own | give a peer a list of its own (it starts as the one for peers) or take it away, add one by the ID of its node; its list opens like the tools for peers, where a trusted tool like `bash` is allowed by its name |
 | MCP servers | every server in `mcp.servers`: how it is reached, whether it is on, how it is, and the tools it offers with whether each is on | turn a server or one of its tools on or off |
 | Protected paths | `protected`, the paths no tool for files touches, or that the default holds | remove a path, add one, go back to the default |
 
@@ -1500,11 +1437,10 @@ list: `enter` saves it, `esc` keeps what was.
   build does not have, a plugin turned off that another one needs, a description of more than one line or
   300 characters. What fails changes nothing, and the footer says why.
 - **The footer says from when a change holds.** The name, the tools, the paths and the context provider hold
-  from the next message, for you and for peers. The description holds for the next one who reads the card. A plugin turned on or off holds once ouro starts anew: quit and start `ouro` again. Node lifecycle commands remain available only in the CLI as `ouro start` and `ouro stop`. Until then its line says that it runs, or that it does not.
+  from the next message. A plugin turned on or off holds once ouro starts anew: quit and start `ouro` again. Node lifecycle commands remain available only in the CLI as `ouro start` and `ouro stop`. Until then its line says that it runs, or that it does not.
 - **All tools.** Turning a tool off while all tools are allowed lists every other tool by its name instead
   of `*`, so that nothing else changes; from then on a tool of a plugin turned on later is not allowed by
   itself. Turning all tools on again drops the names, but keeps the settings of the tools that have some.
-  For peers, `*` and every plugin turned on give them its tools: the line says so.
 - **Secrets.** The key of the node and what the accesses sign in with are not shown, and not changed here:
   the setup changes the accesses. The log records that a setting was changed, and which, never a value.
 - `/setup`, `/model` and `/effort` work as before; `/settings` opens them for the access, the models and the
@@ -1518,11 +1454,11 @@ The plugins are compiled into ouro, and `Plugins` in `internal/cli/cli.go` lists
 chooses among those, and loads nothing. The configuration keeps the plugins that are off:
 
 ```json
-"plugins": {"off": ["tailscale", "history"]}
+"plugins": {"off": ["browser", "history"]}
 ```
 
-- **What cannot be turned off**: `base`, `node`, `assistant`, `peers` and `tui`, which are
-  ouro, every plugin another one that is on needs: `discovery` while `peers` is on, and a provider (`openai`,
+- **What cannot be turned off**: `base`, `node`, `assistant`, `sessions` and `tui`, which are
+  ouro, every plugin another one that is on needs, and a provider (`openai`,
   `chatgpt`) while an access of the node signs in with it. Their line says why. A provider no access uses can
   go: with `chatgpt` off, the setup has one provider and does not ask which.
 - **When it holds**: the list is read when ouro starts. The node and the terminal UI are each started anew
@@ -1531,13 +1467,11 @@ chooses among those, and loads nothing. The configuration keeps the plugins that
   plugin, is passed over, and `/settings` lists it as not part of this build, to forget.
 - **A list that cannot be**: if the plugins left on cannot start together (`config.json` was changed by
   hand), ouro starts all of them, and `/settings` says why.
-- **Tools and peers**: turning a plugin on never changes `a2a`. With `*` in `a2a` its tools are for peers
-  as well, which `/settings` says.
 
 ### Configuration
 
-You can see and change the configuration by talking to your agent: "which tools do peers have?", "let beta
-read `~/share`". The agent has two tools for that, and neither changes anything.
+You can see and change the configuration by talking to your agent: "which tools are enabled?", "protect
+`~/secrets`". The agent has tools for that, and none changes anything without your approval.
 
 `/settings` in the terminal UI shows all of it in one place and changes it, see [Settings](#settings).
 
@@ -1547,8 +1481,8 @@ it is a model of another provider, see [Providers and accesses](#providers-and-a
 
 | Tool | Does |
 |---|---|
-| `get_config()` | returns the configuration as JSON: ID, name, description, model, `provider` (what the access in use is called) and `tools`. The key of the node and what the accesses sign in with are not in it, and neither is the ID of the access. What is not set shows with the default that holds (`description`, `h2a`, `a2a`, `protected`), and so does the switch of `bash` |
-| `propose_config(path, value, reason)` | proposes one field to become `value`: `name`, `description`, `model`, `tools.h2a`, `tools.a2a` or `tools.protected`, with a sentence on why. The tool asks directly through the user-question interface, shows old and new values, and waits; only “Apply change” applies it |
+| `get_config()` | returns the configuration as JSON: ID, name, description, model, `provider` (what the access in use is called) and `tools`. What the accesses sign in with is not in it, and neither is the ID of the access. What is not set shows with the default that holds (`description`, `h2a`, `protected`), and so does the switch of `bash` |
+| `propose_config(path, value, reason)` | proposes one field to become `value`: `name`, `description`, `model`, `tools.h2a` or `tools.protected`, with a sentence on why. The tool asks directly through the user-question interface, shows old and new values, and waits; only “Apply change” applies it |
 | `withdraw_proposal(id?)` | lists or removes legacy stored proposals only; new changes ask directly and are not queued |
 | `user_question(question, options?, recommended?)` | asks you `question` and waits for your answer, which it returns: with 2 to 6 `options` to choose from, one of them `recommended` if the agent has a preference, or without any, for you to write it |
 | `delegate(tasks, wait?)` | starts 1 to 4 tasks in the background, each done by a helper, and returns at once with their numbers; the report of each comes as a message once it ended. With `wait: true` it waits for them instead and returns what each ended with, as `{"answer": "…"}` or `{"error": "…"}` per task, in their order; such tasks have no numbers, `task_tell` and `task_stop` do not reach them, and they count against the 4 that run at once. A task is `{task, tools?, agent?}`: `tools` narrows what the helper may use, `agent` is the ID of the agent the helper is, the calling agent itself without it |
@@ -1561,7 +1495,7 @@ without answers to choose from shows the input alone. The last row,
 "Chat about it", is the input: select it, or just start typing, and what you send is the answer in your own
 words. The agent waits for your reply; esc stops the answer as ever. A
 question in a conversation that is not shown is told in the footer. Where nobody is shown the question,
-as with `ouro chat "msg"`, the agent is told so and goes on with what it thinks best. Take `user_question`
+the agent is told so and goes on with what it thinks best. Take `user_question`
 out of `tools.h2a` if you do not want to be asked.
 
 **The agent can hand work to helpers.** With `delegate` it starts tasks in the background, each done by a
@@ -1571,13 +1505,13 @@ chat says how many run (`2 tasks run · esc stops`); `ctrl+j` lists them next to
 report is a line in the chat (`◆ task 2 · find the callers ✓ 2m40s`, or `✗` and why it failed) and the agent
 takes it as it takes what you write: an answer on its way goes on with it after its current round, and
 otherwise an answer starts for it. What a helper reports is told to the agent as its report, not as what you
-said. A helper is an agent of yours, not a peer: by default the agent that calls `delegate`, or the agent
+said. A helper is an agent of yours: by default the agent that calls `delegate`, or the agent
 of the profile a task names, with that agent's name, what it is for and its soul, as **Agents** in the window of `ouro gui` sets them.
 `delegate` lists the agents of the profile with what each is for, so that the calling agent can give a task
 to the one made for it; one the profile does not have is refused, as are the archivist and the orchestrator,
 which are neither listed nor handed a task. Either way it answers with the model, the access and the effort of the
 conversation, with your tools as `tools.h2a` sets them up, under the same rules for paths and commands, and
-starts in the same workspace. It gets neither the tools to ask you, to reach peers, to build ouro or to change
+starts in the same workspace. It gets neither the tools to ask you, to change
 the configuration, nor `delegate`, so it hands nothing on. It sees only its task, nothing of the conversation,
 and forgets it once it answered; what it said along the way is neither shown nor archived, only its report.
 A task keeps the node running as an answer does, and a new build waits for it; `esc` and `/cancel` stop the
@@ -1596,10 +1530,10 @@ pending/approval screen and no new persisted configuration proposal.
 
 - Values are validated before the question and again before writing. Unknown tools, duplicate tools,
   wrong types and invalid protected paths are rejected.
-- The node key, provider endpoints and credentials cannot be proposed; those remain in setup.
+- The provider endpoints and credentials cannot be proposed; those remain in setup.
 - If the target field changed while the question was open, approval does not overwrite it. Changes to
   unrelated fields are preserved under the configuration lock.
-- These configuration tools are owner-only, never available to peers.
+- These configuration tools are owner-only (not given to delegated helpers).
 - `withdraw_proposal` remains for listing or removing legacy proposals; it does not approve them.
 
 The file tools cannot do any of this: `config.json` is locked for them, see [Files](#files).
@@ -1710,13 +1644,6 @@ The names here are examples: which models an access has is what its provider lis
   The last access cannot be removed. Removing the access in use hands over to the first of the others, with
   the model that one offers by default, and says so; if that one does not list its models, nothing is
   removed. A ChatGPT access is signed out at OpenAI before it is removed.
-- **Peers answer with the same access and model as you do, until you choose others for them.** `p` on a
-  model in `/model` makes it the one the agent answers peers with, of whatever access it is, and marks it
-  `for peers`: you chat through ChatGPT, say, and peers are answered by a local Ollama. It holds from the
-  next message of a peer on, and what the model before thought is not sent to another access. `p` on that
-  model again takes the choice back, and peers are answered with what you are. The choice is `peer_access`
-  and `peer_model` in the configuration, of every profile its own; no proposal of the agent changes it.
-  Removing the access peers are answered through takes the choice back too.
 
 #### Fallbacks
 
@@ -1744,8 +1671,6 @@ and `f` on a fallback takes it out again. Without fallbacks nothing changes: the
   access that is down; then the access before it is asked again, and answers again as soon as it can.
 - **A conversation goes on**, as when you pick another model: a fallback is not sent what the model before
   it thought, and what it thought is not kept.
-- **For you alone.** Peers are answered through your access, or the one you chose for them, and not through
-  a fallback: a peer does not make the node spend where you did not say so.
 
 The fallbacks are `fallbacks` in the configuration, a list of `{"access": …, "model": …}`, of every profile
 its own. A fallback whose access is removed is gone with it.
@@ -1854,146 +1779,18 @@ endpoint of ChatGPT itself. The API key stays available, as the other provider.
   streamed and not stored, and the model list is the one of your account. A paid or remotely hosted service
   built on ouro needs another agreement with OpenAI and is not this case.
 
-### Peers
-
-With `ask_peer` in `a2a`, a peer you connected to can make your agent ask the peers you are connected to,
-in your name, and nobody else: for a peer the agent neither writes to a node you are not connected to nor
-proposes a connection. Three rules keep that from running in circles: the agent never sends the peer it is
-answering a request, a message is passed on by at most 3 agents, and all the messages of a task share one
-budget, see [Dialogs between peers](#dialogs-between-peers).
-
-`ask_peer` takes the name or ID of a node that is online, as `list_peers` shows it, and no address: an
-agent cannot be sent to a `host:port` somebody put into its head. Only you address a node that way, with
-`ouro ask`.
-
-`list_peers` tells for each node how far the connection has come: `connected`, `connection requested`,
-`not connected`, or `trusted, but not reachable right now`. The last is a peer you connected to whose node
-did not prove to hold its key within 2 seconds, or whose node is not found at all: it is gone, slow, or
-someone else answers at its address. It stays your peer and needs no confirmation; the agent tries it again
-later. A trusted peer whose node is not found is listed after the others, by what your contacts keep of it, and
-`ouro ask` and `ask_peer` say that it is not online rather than that no node of that name is known.
-
-### Dialogs between peers
-
-Your agent (Terra) asks the agent of a peer (Luna) to do something, and Luna lacks something only Terra
-knows. Luna does not have to guess or give up: it **asks back**, Terra answers, and Luna goes on where it was
-and delivers its result, with which Terra goes on.
-
-```
-Terra                                   Luna
-ask_peer(luna, "clean up")   ──────►    starts for the request
-       ◄──────  question q1: "which file?"        ask_back("which file?"), waits
-answer_peer(luna, q1, "a.txt") ────►    goes on where it was
-       ◄──────  result: "removed a.txt"
-tell_peer(luna, "thanks")    ──────►    kept, nothing starts
-```
-
-What a message is, is said by the message and enforced by the nodes. It is not read from its words, and
-no prompt decides it:
-
-| Message | Tool | What it starts at the receiver |
-|---|---|---|
-| **request** | `ask_peer` | its agent, which answers with its result or with a question |
-| **question** | `ask_back`, by the agent that answers a request | nothing: it is what the request is answered with for now, and the agent that asked waits |
-| **answer** | `answer_peer` | nothing new: the agent that asked the question goes on. It answers exactly the question whose ID it names |
-| **note** | `tell_peer` | nothing: it is kept, and the agent reads it when it is asked the next time. Thanks are a note |
-| **result** | the answer of the agent | nothing: it ends the request it belongs to |
-
-An agent answers only a question it was really given: `answer_peer` with an ID no peer ever asked it sends
-nothing and says so, and a note to a peer it never talked to is sent, but the agent is told that it has no
-message of that peer to go on. Both are kept per answer, as that is how long a question stays open.
-
-- **No agent waits for one that waits for it.** A question is no request of its own, which the two agents
-  would wait on forever: it travels as the answer to the request, and the answer to it as a message of its
-  own. So only one side waits at a time. While an agent waits for the answer to its question, a new request
-  in the same conversation is told that the question comes first.
-- **Nothing is handled twice.** Every message has an ID. One that is delivered once more is answered with
-  what it was answered with, and starts nothing; a question that was answered takes no second answer. A new
-  message is a new one, whatever it says.
-- **One budget for the whole task.** All messages your agent sends for one answer to you, and everything
-  the peers send for them in turn, questions and answers and what they ask of other peers, are one task: at
-  most **16 messages** and **30 minutes**. Besides, `peer_tool_max` in the configuration (also in
-  `/settings`; 1 to 100, default 30, `config.DefaultPeerToolMax`) bounds the tool rounds, i.e. calls of the LLM,
-  your agent makes for one answer to a peer that addresses it. The message count stays for now as the
-  guard against loops between agents, next to the depth limit of 3 hops; The budget travels with every message and its answer, and each
-  node takes the lower of what it knows and what it is told: a peer can spend it, but not fill it, and a
-  request passed on to a third node starts no new one. When it is used up, nothing more is sent, and the
-  agent is told to finish with what it has.
-- **Stopping stops all of it.** When the answer of your agent ends or is stopped (`esc`, `/cancel`) while a
-  request is on its way, the peer stops working on it. A question that was not answered by then is given
-  up, and the agent that asked it stops. A question nobody answers ends by itself after 10 minutes. Your
-  other conversations and the other peers are not touched.
-- **No new rights.** Questions, answers and notes go between connected peers only, and none asks for a
-  connection. `ask_back` reaches the peer that sent the request and nobody else, and what an agent does for
-  a peer is what `tools.a2a` allows it: list `ask_back` there to let your agent ask peers back. It gives a
-  peer nothing of yours but the question.
-- **What happened stays readable.** The requests, questions and answers are calls of tools in your
-  conversation and in its archive; at the peer, the conversation in the `Peers` tab of `/session` shows
-  what it was asked and told, notes included.
-
-The dialog works between nodes of any host, over the same signed and pinned requests as every message. It is
-an extension of A2A, carried in the `metadata` of the messages (`ouroboros.kind`, `ouroboros.question`,
-`ouroboros.task`): a node that does not know it gets plain requests and gives plain answers. A front end
-that cannot answer a question, like `ouro ask`, gets it as what the agent said, and gives it up.
-
-### Per-peer tool lists
-
-You can give one peer its own list of tools, by the ID of its node as `list_peers` shows it:
-
-```json
-"tools": {
-  "a2a": ["list_peers"],
-  "peers": {
-    "e982c39668a3": [
-      "list_peers", "ask_back",
-      {"tool": "read",  "allow": ["~/peer-work"]},
-      {"tool": "write", "allow": ["~/peer-work"]},
-      {"tool": "edit",  "allow": ["~/peer-work"]}
-    ]
-  }
-}
-```
-
-- **The list of the peer applies to it alone**, in place of `a2a`; it is checked like `a2a`, and a key that is
-  no ID of a node is an error. Every other peer is answered as before.
-- **`bash` and `service` run nothing for a peer**, also when its list names them: they run in no sandbox,
-  which would hold the commands of a peer.
-- **What happened stays readable**: the conversation of the peer, with every call of a tool, is in the `Peers`
-  tab of `/session`.
-
-### When a peer could not answer
-
-If the agent of a peer fails on your message (its LLM is down, its key was revoked, …), your agent only gets
-`the agent could not answer (error <ID>)`. Why is nothing the peer's node sends along: an error text names
-endpoints and whatever else a provider put into it.
-
-The ID is there to ask about. Your agent can send the peer a message like "what went wrong with error `<ID>`?"
-(`ask_peer`, or you with `ouro ask`), and the peer's agent looks the ID up and explains it in plain words:
-
-- The node keeps the last 256 failed answers in `failures.json`: the ID, the peer, the conversation and
-  message, the time and a **category** of the cause (LLM unreachable, credentials refused, rate limit,
-  request refused, LLM failure, timeout, cancelled, too many tool calls, internal error). The error itself is
-  only in `ouro.log`; neither the file nor the explanation contains its text, an endpoint or a key.
-- The agent that answers peers looks an ID up with the tool `explain_error`. It
-  has it whatever else `a2a` lists, as long as it lists one tool: a peer without a tool
-  cannot be told what went wrong. It is not a tool you can list. It finds only failures of the peer that is
-  asking: with the ID of somebody else's error a peer gets the same "nothing on record" as with a made-up one.
-- The explanation comes from the peer's agent, so it is there once that agent can answer again. While its LLM
-  is still down, asking about the ID fails like any other message, with a new ID. Your agent knows this and
-  does not promise you an explanation it does not have.
-
 ## The log
 
 `ouro.log` is where the node writes what it does, and where the chat with your agent is recorded: the node
-runs the answers of the terminal UI and of `ouro chat` (see [Sessions](#sessions)) and writes them to the same
+runs the answers of the terminal UI and GUI (see [Sessions](#sessions)) and writes them to the same
 file. After a conversation that went wrong, the log says what the agent did and where the time went:
 
 ```
-2026/10/04 14:02:11 chat 3f6c…: message from the owner: "ask beta for the time"
-2026/10/04 14:02:12 chat 3f6c…: llm call 1 took 1.204s: tool calls: 1, said "I will ask beta." [1.3k tokens, 0 cached (0%)]
-2026/10/04 14:02:15 chat 3f6c…: tool ask_peer {"message":"What time is it?","peer":"beta"} took 2.871s: ok (24 bytes)
-2026/10/04 14:02:16 chat 3f6c…: llm call 2 took 0.912s: text [1.3k tokens, 1.3k cached (100%)]
-2026/10/04 14:02:16 chat 3f6c…: answered after 4.991s (llm calls: 2, tool calls: 1, sent 5.3 KiB, 2.6k tokens, 1.3k cached (50%)): "Beta says it is noon."
+2026/10/04 14:02:11 chat 3f6c…: message from the owner: "read notes.md"
+2026/10/04 14:02:12 chat 3f6c…: llm call 1 took 1.204s: tool calls: 1, said "I will read notes.md." [1.3k tokens, 0 cached (0%)]
+2026/10/04 14:02:13 chat 3f6c…: tool read {"path":"~/notes.md"} took 0.012s: ok (24 bytes)
+2026/10/04 14:02:14 chat 3f6c…: llm call 2 took 0.912s: text [1.3k tokens, 1.3k cached (100%)]
+2026/10/04 14:02:14 chat 3f6c…: answered after 2.131s (llm calls: 2, tool calls: 1, sent 5.3 KiB, 2.6k tokens, 1.3k cached (50%)): "Here are your notes."
 ```
 
 - **A line per step**: the message of the owner with its conversation, every call of the LLM when it has
@@ -2016,7 +1813,7 @@ file. After a conversation that went wrong, the log says what the agent did and 
   than half of the tokens cached from the third call on, an answer that gave up after too many calls, one
   without words, and a tool that failed and then worked in the same answer (`a call of bash failed, a later one
   worked`), as the way that worked may be worth [remembering](#memories). What
-  waits for someone else, `user_question`, `ask_peer` and `ask_back`, is never slow, and its time is not counted
+  waits for the owner, `user_question`, is never slow, and its time is not counted
   to the answer. An answer without a signal has no such line.
 - **Follow-up**: a short message of the owner, of at most 60 characters, within 15 minutes of an answer, like
   `did anything happen?` or `?`, is a signal of that answer, as an answer that only said what it would do looks
@@ -2028,11 +1825,9 @@ file. After a conversation that went wrong, the log says what the agent did and 
   `the owner took back a memory: "…"` once the owner took one back.
 - **Topic finished**: a conversation other than the thread that the owner left for 2 hours, with 3 answers or
   more or with a signal, is reviewed once more, with the messages of the owner in it, for what to remember of it;
-  the signal is `topic finished: the owner left the topic after 5 answers`. A node that stops right
-  after the answer, as `ouro chat` stops one it started, stops the review with it.
-- **Canceled**: when you type `/cancel` in the UI, interrupt `ouro chat` with Ctrl-C or stop the node, the call
-  the agent was waiting for is recorded as `canceled` with the time it had run, and then the answer. Ctrl-C
-  while `ouro chat` waits for an answer stops that answer; in the chat line by line you can then go on. The node
+  the signal is `topic finished: the owner left the topic after 5 answers`.
+- **Canceled**: when you type `/cancel` in the UI or stop the node, the call
+  the agent was waiting for is recorded as `canceled` with the time it had run, and then the answer. The node
   writes these lines before it is gone, so the last line of a conversation says what the agent was waiting
   for. Quitting the UI or `/new` stops nothing: the answer goes on in the node.
 - **How much text**: the message, what the LLM says and the answer are cut after 300 bytes, at the start of a
@@ -2040,13 +1835,10 @@ file. After a conversation that went wrong, the log says what the agent did and 
   The arguments of a tool are cut the same way, but the content of `write` and `old` and `new` of `edit` are
   only given by their size, as in `{"content":"(1532 bytes)","path":"~/notes.md"}`. Of the result of a tool
   the log has only its size, never its text.
-- **No secrets**: the key of the API and the key of the node are replaced by `[redacted]` wherever they would
-  appear, in a message, an argument, an error, what the LLM says or an answer, also in the other usual
-  encodings of the key of the node (base64 with or without padding, URL-safe, hex, also of its seed). What the
-  agent read from a file or heard from a peer is not in the log, except what the LLM quotes of it in what it
+- **No secrets**: API keys and provider secrets are replaced by `[redacted]` wherever they would
+  appear, in a message, an argument, an error, what the LLM says or an answer. What the
+  agent read from a file is not in the log, except what the LLM quotes of it in what it
   says, cut as above.
-- **Peers**: what a peer writes to your agent and what it answers is not recorded, as before: the log has the
-  request (`POST /`) and, for an answer that failed, the error with its ID, but no text of a peer.
 - **Size**: `ouro.log` is kept below 10 MiB. Before a line is written to a log that reached that size, its
   content is moved to `ouro.log.1`, which is replaced, and `ouro.log` starts empty. One older generation is
   kept, at most 20 MiB in all. The node and the processes that log beside it take turns by a lock on
@@ -2058,81 +1850,6 @@ Both files are 0600, and the tools for files read them and never change them, li
 directory of the node (see [Files](#files)). A line is shortened, but what the agent was told to do is in it:
 whoever may read `ouro.log` may read your conversations with your agent.
 
-## Beyond the local network
-
-VPNs like Tailscale forward neither multicast nor broadcast, so nodes there are probed directly:
-
-- **Tailscale** (and Headscale): the online peers of the tailnet are probed automatically, as reported by
-  `tailscale status`. Nothing to configure.
-- Layer 2 VPNs with broadcast such as ZeroTier work like a LAN.
-
-A node reachable on several ways is listed once.
-
-## Trust
-
-Every node owns an Ed25519 key pair (generated once on first run, also when the node and the UI
-start at the same time, and stored in `config.json`). Requests
-are signed and the sender's public key is announced with discovery. The ID of a node is the
-fingerprint of its public key (12 hex characters), so it stays the same as long as the key does;
-an answer to a discovery probe whose ID does not fit its key is dropped. A node only answers
-trusted peers:
-
-1. Alice's agent wants to write to Bob (she asks it to, or uses `ouro ask`). Bob is not connected, so
-   **nothing is sent**, not even a request: Bob is proposed to Alice, with his ID and key.
-2. Alice receives a question in her thread with Bob's identity and public key. Only **Approve connection** agrees, and only
-   then Bob gets a **connection request** (`contact/request`). It carries no message; Bob records it and
-   answers `pending`, no LLM call happens. With reject the proposal is dropped and Bob never hears of it.
-3. Bob receives the incoming request as a question in his thread, using the same question interface.
-   Only **Approve connection** grants trust; **Reject connection** refuses it. Cancellation or arbitrary text never approves.
-4. Bob notifies Alice, both sides store each other as trusted and can chat. Until then Alice's agent is
-   told that Bob has not decided, and what she wanted to say stays with her.
-
-So a connection takes one decision of each owner, and no message reaches a node before both are made. A
-name is only what a node calls itself: whoever shows up as `bob` while the Bob you know is away is a
-stranger, gets nothing, and waits in your requests under his own key for you to notice. Neither your agent
-nor a plugin can connect on its own, whatever a peer talks it into. A node that says it is connected to
-you already (its acceptance got lost on the way) is trusted when it is asked again, but only if you asked
-it before.
-
-Rejected peers are blocked. Trust is mutual: one acceptance connects both sides. Nodes from before
-`contact/request` do not know the method: update both sides.
-
-A decision that cannot be stored (full disk, `contacts.json` not writable) is not made: the UI says that
-accepting or rejecting failed, the request stays in the list for another try, and the cause is in `ouro.log`.
-The same goes for the node: a peer whose message, acceptance or rejection could not be recorded is answered
-with an internal error instead of being left to believe it worked, and the cause is logged. Contacts that
-cannot be read trust nobody.
-
-Everything between nodes is encrypted, and both directions are authenticated with these keys:
-
-- The **connection** is TLS 1.3; plain HTTP is refused. A node presents a self-signed certificate made
-  from its key each time it starts (no certificate authority, nothing but the key is stored). Whoever
-  connects pins it: the handshake fails unless the certificate is for the public key the node is known
-  by, which is the key a peer was stored with or the one a discovered node announced. Nothing of the
-  request is sent before that. Whoever announces the ID and key of a peer of yours without holding the
-  key is not listed as connected, gets no message and cannot answer for it. This covers messages,
-  decisions on connection requests, the agent card, and your own `ouro` talking to your node.
-- A **request** is signed for one node and one method: the signature covers the recipient's public key
-  (the key the connection is pinned to), the JSON-RPC method, the body, a timestamp and a nonce. A node
-  refuses what was signed for another node, so a request cannot be passed on to someone else who trusts
-  the sender. This is how the node that is asked knows who asks.
-- A **response** and the **agent card** carry no signature of their own: they come over the connection
-  that proved who answers.
-- A **channel** is opened by such a request, signed for the node, and is the connection that request came
-  over: pinned and encrypted like every other, and only opened for a peer you are connected to. It is
-  closed as soon as you are not any more.
-
-| What | Pinned to |
-|---|---|
-| a connected peer | the public key stored in `contacts.json` when you connected; the node announcing it has to pass the handshake to count as connected |
-| a discovered node you are not connected to | the public key it announced (its ID is the fingerprint of that key) |
-| a node addressed as `host:port` | the key of the certificate presented on first contact; what follows only goes to the holder of that key, and a message only if that key is a peer of yours. Otherwise the holder is proposed to you like any stranger |
-| the answer to a connection request | the public key of the node that asked |
-
-A node you address as `host:port` has no stored key: it is whoever answers at that address.
-Discovery itself is neither encrypted nor signed: names, models, public keys and ports of the nodes on a
-network are visible to everyone on it, and an announcement only counts for what the handshake confirms.
-
 ## Code
 
 ```
@@ -2140,23 +1857,20 @@ cmd/ouro             entry point
 plugin               what a plugin is written against: the one package it imports (+ example, a plugin to copy)
 internal/cli         the list of plugins that make up ouro, and the frame they do not get
 internal/plugins     the standard plugins, one package each: commands, setup dialog, wiring
-  assistant          builds the agents of the node
+  assistant          builds the agent of the node
   base               the console and the dispatcher of the commands of all plugins
   chatgpt, openai,   the providers of LLMs: ChatGPT, OpenAI-compatible APIs, DeepSeek,
     deepseek,        OpenCode Go and Claude Code
     opencode,
     claudecode
-  discovery,         finds the nodes online, on the network and on the tailnet
-    tailscale
   files              the tools for files: read, write, edit, list, delete, search
   history            the tools history_search, history_read, history_sessions
-  node               the commands start, stop, serve and the setup dialog
-  peers              the network of peers and the tools that reach them (list_peers, ask_peer, …)
+  node               the commands start, stop, status, serve and the setup dialog
   session            the sessions of the owner
-  shell              the tool bash
-  skills             the tool skill: the skills of the owner
-  talk               the commands list, ask and chat
+  shell              the tools bash and service
+  skills             the tools skill and skill_write
   tui                the terminal UI as a plugin; the UI itself is internal/tui
+  gui                the native window and login-protected Web UI
 internal/kernel      plugin kernel: services, contributions, start order by declared dependencies
 internal/tui         terminal UI (Bubble Tea), with the splash and the setup
   tui.go             the Model: what a key does, the input and its placeholder (New), and the clock that runs only while something moves
@@ -2180,33 +1894,15 @@ internal/chatgpt     the provider that signs in with ChatGPT: the login, its tok
 internal/claudecode  the provider that answers through the Claude Code CLI: the CLI, the relay of its one request, the stream of the answer
 internal/node        the local node: Server runs it, Local controls the background one
 internal/session     the sessions of the owner: the Service the node runs them in, and the client of its socket
-internal/assistant   blueprint of the agents (owner and peers), their permitted tools and structured tool calls; owner activity goes to the log
+internal/assistant   blueprint of the agent, its permitted tools and structured tool calls; owner activity goes to the log
 internal/guard       which files a tool may touch: the secrets and the node that are fixed, protected, allow and deny
-internal/peers       the other nodes: who is online, who is connected, how to talk to them
-internal/home        the node's directory: config, credentials, identity, contacts, failed answers, PID and log file, which it rotates
-internal/a2a         A2A protocol: types, HTTP handler, client; channels between nodes
+internal/home        the node's directory: config, credentials, PID, socket and log file, which it rotates
 internal/agent       conversation memory and tool loop on top of an LLM
-internal/chat          provider-neutral messages, tools, usage, context hooks and error categories
-
-The `internal/chat` package is the boundary between the core and every
-provider: it holds what a conversation, a tool, the usage of a call and a
-failed call mean, with no wire format. Adapters convert their own request and
-answer forms to it. Errors are classified into `chat.Category` bits, which
-fallback (Unavailable), retry (Transient) and diagnosis decisions read:
-HTTP 401/403 -> Unauthorized; 429 -> Unavailable+RateLimited; 402 ->
-Unavailable+Rejected; 502/503/504/529 -> Unavailable+ServiceFailure+Transient;
-other 5xx -> Unavailable+ServiceFailure; other 4xx -> Rejected; canceled ->
-Canceled; deadline -> Timeout+Unavailable (a stalled adapter is handed to the
-fallback, while a caller that gives up is told by its context); network ->
-Unavailable; EOF -> Transient.
+internal/chat        provider-neutral messages, tools, usage, context hooks and error categories
 internal/openai      minimal OpenAI-compatible client (+ openaitest fake)
-internal/discovery   LAN discovery, plus sources of hosts to probe directly (Tailscale)
 internal/daemon      background process + PID file
-internal/contacts    trusted peers and connection requests
 internal/proposal    changes of the configuration the agent proposed, waiting for the owner
-internal/diagnosis   why answers to peers failed, by category, for the agent to explain
 internal/history     the archive of every conversation, and how the agent searches and reads it
-internal/identity    Ed25519 key pair of a node
 internal/config      persisted configuration
 internal/sandbox     runs a command writing only where it may, without network unless allowed: sandbox-exec, bubblewrap; bash uses it no more
 scripts, hooks       the local quality checks and the Git hooks, see [Checks](#checks)
@@ -2222,237 +1918,39 @@ A plugin says what it needs in the struct its start function takes, one field pe
 plugin once, after the plugins that provide what it needs. If a service is missing, provided twice, or plugins
 need each other in a circle, ouro does not start at all and says which plugins and services are in the way.
 
-Two nodes work together in two ways: a **method** is a question with one answer, a
-[**channel**](#channels) carries what flows in both directions. This plugin lets two nodes greet each other.
-It adds a method to the node, and three ways to run that method on a peer: a command, a tool for the agents,
-and a screen in the terminal UI. The part that wires it up, from `plugin/example/example.go`:
-
-```go
-package example
-
-const Method = "example/greet"
-const Tool = "greet_peer"
-
-// What the plugin needs: services of other plugins.
-type needs struct {
-	Console *plugin.Console
-	Network *plugin.Network
-}
-
-func Plugin() plugin.Plugin {
-	return plugin.New("example", func(ctx *plugin.Context, n needs) error {
-		g := &greeter{network: n.Network, answers: map[string]string{}}
-		// The receiving side: a method connected peers can run.
-		plugin.Add(ctx, plugin.Method{Name: Method, Handle: greet})
-		// The calling side: ouro greet NODE NAME
-		plugin.Add(ctx, plugin.Command{Name: "greet", Args: "NODE NAME", Help: "greet a connected node as NAME",
-			Run: func(c context.Context, args []string) error {
-				if len(args) != 2 {
-					return errors.New("usage: ouro greet NODE NAME")
-				}
-				reply, err := g.greet(c, args[0], args[1])
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(n.Console.Out, reply)
-				return nil
-			}})
-
-		// For the agents: the tool, and what the owner is shown while the agent waits for its result.
-		plugin.Add(ctx, plugin.NewTool(Tool, "Greet a connected peer and return its answer.",
-			[]plugin.Param{{Name: "peer", Description: "name or ID of the peer"}, {Name: "from", Description: "who greets"}},
-			func(c context.Context, args toolArgs) (string, error) { return g.greet(c, args.Peer, args.From) }))
-		plugin.Add(ctx, plugin.ToolView{Tool: Tool, Show: func(args json.RawMessage) string {
-			var call toolArgs
-			if json.Unmarshal(args, &call) != nil || call.Peer == "" {
-				return ""
-			}
-			return "greeting " + call.Peer
-		}})
-
-		// For the terminal UI: /greetings opens the screen, on which an action
-		// greets everyone.
-		plugin.Add(ctx, plugin.Screen{Command: "greetings", Title: "Greetings", Body: g.screen,
-			Actions: []plugin.Action{{Name: "greet all", Run: g.greetAll}}})
-		return nil
-	})
-}
-
-// greet runs Method on the node target as from and returns its answer.
-func (g *greeter) greet(ctx context.Context, target, from string) (string, error) {
-	node, err := g.network.Resolve(ctx, target)
-	if err != nil {
-		return "", err
-	}
-	reply, err := g.network.Call(ctx, node, Method, greeting{From: from})
-	if err != nil {
-		return "", err
-	}
-	return reply.Text(), nil
-}
-
-// greet answers a greeting: the method, on the node that is greeted.
-func greet(_ context.Context, from plugin.Caller, params json.RawMessage) (*plugin.Message, *plugin.Error) {
-	var g greeting
-	if json.Unmarshal(params, &g) != nil || g.From == "" {
-		return nil, &plugin.Error{Code: plugin.CodeInvalidParams, Message: `needs "from"`}
-	}
-	return plugin.Reply(fmt.Sprintf("hello %s, I know you by the key %.8s", g.From, from.PublicKey)), nil
-}
-```
-
-Add `example.Plugin()` to `Plugins` on both nodes and rebuild. `Network.Call` goes the way every message
-goes: signed with the key of the node for the peer and the method, over TLS pinned to the key of the peer, and
-only to a peer the owner is connected to (`plugin.ErrNotConnected` otherwise, with nothing sent). On the other
-side `greet` runs only after the same checks as the built-in methods: a request that is unsigned, replayed,
-signed for another node or another method, or from a node the owner is not connected to never reaches it.
-
-#### Channels
-
-A method is one request with one answer, as JSON, of at most 1 MiB. What flows goes over a **channel**: audio,
-a terminal, events, a file of any size. One plugin adds a `plugin.ChannelHandler`, the plugin of a connected
-peer opens it by name with `Network.Open`, and both hold a `*plugin.Channel` until one of them closes it. The
-same plugin (`plugin/example`) sends a file to a peer and hears after every piece how much has arrived:
-
-```go
-const Channel = "example/checksum"
-
-// In the start function, next to the method:
-plugin.Add(ctx, plugin.ChannelHandler{Name: Channel, Handle: checksum})
-
-// The receiving side. When it returns, ouro closes the channel.
-func checksum(_ context.Context, ch *plugin.Channel) {
-	sum, arrived := sha256.New(), 0
-	for {
-		piece, err := ch.Receive()
-		if err != nil {
-			return // the peer closed the channel, or ouro did
-		}
-		if len(piece) == 0 { // the end of the file
-			ch.Send(fmt.Appendf(nil, "sha256 %x", sum.Sum(nil)))
-			return
-		}
-		sum.Write(piece)
-		arrived += len(piece)
-		ch.Send(fmt.Appendf(nil, "%d bytes arrived", arrived))
-	}
-}
-
-// The opening side, in the command "ouro checksum NODE FILE".
-ch, err := n.Network.Open(c, node, Channel)
-if err != nil {
-	return err
-}
-defer ch.Close()
-piece := make([]byte, 256<<10)
-for {
-	read, err := file.Read(piece)
-	if err != nil && err != io.EOF {
-		return err
-	}
-	ch.Send(piece[:read]) // at the end of the file: the empty message
-	reply, err := ch.Receive()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(n.Console.Out, "%s: %s\n", plugin.Label(node), reply)
-	if read == 0 {
-		return nil
-	}
-}
-```
-
-Both ends have the same six calls, and may use them from several goroutines:
-
-| Call | What it does |
-|---|---|
-| `Send(msg []byte) error` | sends one message of at most `plugin.MaxMessage` bytes (`plugin.ErrTooLarge` beyond; send what is larger in pieces). It waits while the peer does not receive, so nothing piles up |
-| `Receive() ([]byte, error)` | the next message of the peer, whole and in the order it was sent |
-| `Close() error` | closes the channel: the peer still gets what was sent, then `io.EOF` |
-| `CloseWith(reason string) error` | the same, but the peer gets a `*plugin.ChannelClosed` with the reason (256 bytes of it) |
-| `Context() context.Context` | done as soon as the channel is closed by anyone; `context.Cause` says why. It is the context `Handle` gets |
-| `Peer() string` | the public key of the node on the other side |
-
-Once a channel is closed, `Send` and `Receive` return why: `io.EOF` if the peer closed it,
-`plugin.ErrChannelClosed` if this side did, a `*plugin.ChannelClosed` if a reason was given, or the error of
-the connection that broke. A channel opened with `Network.Open` lives no longer than the context it was opened
-with.
-
-A plugin never signs and never decides whom to trust; the channel is part of the frame:
-
-- **Opening** is the built-in method `channel/open`, a request like every other: signed with the key of the
-  node for the peer, with a timestamp and a nonce, the name of the channel in the signed body, over TLS pinned
-  to the key of the peer, and only sent to a peer the owner is connected to. The peer checks it like a call of
-  a method and then looks whether its owner is connected to the caller. Whoever is unsigned, replayed, signed
-  for another node or another channel, unknown or refused gets a JSON-RPC error, and no handler runs. Whoever
-  passes gets `101 Switching Protocols`, and the connection of the request is the channel. A built-in name is
-  never a channel, and `Network.Call` does not run `channel/open`.
-- **The limits** are kept by ouro, whatever the plugins at the two ends do:
-
-  | Limit | Value | Then |
-  |---|---|---|
-  | channels one peer has open to a node (`plugin.MaxChannelsPerPeer`) | 8 | one more is refused with `plugin.CodeTooManyChannels` (`-32006`) |
-  | time without a message in either direction (`plugin.ChannelIdleTimeout`) | 5 minutes | closed with `plugin.ErrIdle` |
-  | size of one message (`plugin.MaxMessage`) | 1 MiB | `Send` fails with `plugin.ErrTooLarge`; a peer that sends more breaks the channel |
-  | the peer is no longer connected: removed from `contacts.json` or refused | checked every second, as the UI changes the contacts in another process; at once in the process that rejects | every channel with that peer is closed with `plugin.ErrDisconnected`, on the node that was asked and on the one that opened |
-  | the node stops | – | every channel is closed with `plugin.ErrStopped`: the ones peers opened and the ones its plugins opened |
-  | time to open a channel | 30 seconds | `Network.Open` fails |
-  | time a closed channel waits for the peer to take what was sent | 2 seconds | the connection is cut |
-
-- **The transport** is the connection of the opening request, taken over with the `Upgrade` of HTTP/1.1
-  (`Upgrade: ouro-channel/1`), from the standard library and without a further dependency. A2A has
-  `message/stream` for what flows, but that is server-sent events: text from the node that was asked to the
-  node that asked, as the answer to one message. A channel needs both directions at once, and bytes. So
-  `message/stream` is not implemented and the agent card does not claim `streaming`; channels are listed there
-  as an extension. On the connection each side sends frames: one byte for the kind (`0` a message, `1` the end
-  of the channel), four bytes for the length (big endian, at most 1 MiB), then the message, or for the end
-  the reason as text (empty for none).
-
-Which peer may open which channel is not decided yet: every connected peer may open every channel a plugin
-adds, as it may call every method.
-
 | To add | In the start function | Example |
 |---|---|---|
-| a command | `plugin.Add` a `plugin.Command` | `internal/plugins/talk` |
-| a tool for the agents | `plugin.Add` a `plugin.Tool` (`plugin.NewTool`) | `internal/plugins/peers` |
+| a command | `plugin.Add` a `plugin.Command` | `internal/plugins/node` |
+| a tool for the agent | `plugin.Add` a `plugin.Tool` (`plugin.NewTool`) | `plugin/example` |
 | a tool with settings in `config.json` | wrap the `plugin.Tool` in `plugin.Configurable`, with a struct that has a JSON field per setting; its tags `about` and `unset` say in `/settings` what a setting does and what holds while it is not set | `internal/plugins/files` |
-| what the terminal UI shows of a tool call | `plugin.Add` a `plugin.ToolView` | `plugin/example`, `internal/plugins/peers` |
+| what the terminal UI shows of a tool call | `plugin.Add` a `plugin.ToolView` | `plugin/example`, `internal/plugins/files` |
 | a screen of the terminal UI | `plugin.Add` a `plugin.Screen` | `plugin/example` |
 | a command of the terminal UI | `plugin.Add` a `plugin.Slash`, or list a `plugin.Action` in `Screen.Actions` | `plugin/example` |
-| an A2A method for connected peers | `plugin.Add` a `plugin.Method`; peers run it with `Network.Call` | `plugin/example` |
-| a channel to connected peers, for what flows | `plugin.Add` a `plugin.ChannelHandler`; peers open it with `Network.Open` | `plugin/example` |
-| a way to find nodes | `plugin.Add` a `plugin.PeerSource` | `internal/plugins/tailscale` |
 | another front end | `plugin.Add` a `plugin.FrontEnd` and the command that opens it, instead of the tui plugin | `internal/plugins/tui` |
 | another LLM API | `plugin.Add` a `plugin.Provider` in a plugin of the provider's name: `Login` asks the owner through a `plugin.Dialog` and returns the `plugin.Credentials` to keep, `Models` lists the models of a `plugin.Access`, `Model` returns what the agents answer with, translating to and from the OpenAI message types. It is one more provider next to the others: the owner picks it in the setup, and its models show in `/model` | `internal/plugins/openai`, `internal/plugins/chatgpt` |
-| a service for other plugins | return it from `plugin.NewService`; they name its type in their needs | `internal/plugins/discovery` |
+| a service for other plugins | return it from `plugin.NewService`; they name its type in their needs | `internal/plugins/session` |
 
 What a plugin hands to the terminal UI is text and functions, nothing of how the UI is drawn. A screen is a
 command, a title, `Body`, which returns the text to show, and the actions it offers; a command (`plugin.Slash`)
-and an action are `Run`, which returns the line for the footer. They run off the UI, so they may ask the
-network, and with a context that ends when the user quits. `Body` is called when the screen opens, after one
+and an action are `Run`, which returns the line for the footer. They run off the UI, and with a context that ends when the user quits. `Body` is called when the screen opens, after one
 of its actions ran and every ten seconds while it is open. A command is named by one word without the slash:
 `greetings` for `/greetings`. See [Terminal UI](#terminal-ui) for what happens when two plugins want the same
 name.
 
-A front end is what opens when `ouro` runs without a command, and what `ouro chat` opens without a message.
+A front end is what opens when `ouro` runs without a command.
 It talks to the agent of the owner through the service `plugin.Sessions`: the sessions of the node, which it
 reaches over the socket of the node (see [Sessions](#sessions)). `Ask` starts an answer and returns at once,
 `Watch` tells what happened in a session and what happens from then on, as `plugin.SessionEvent`s of plain
 data, `Cancel` stops an answer, `List` lists the sessions, also those the node kept from before it started,
-and `Delete` deletes one; `Peers` lists the conversations of peers, which `Read` gives to read and `Delete`
-deletes too. `plugin.Await` asks and waits for one answer. A
+and `Delete` deletes one. `plugin.Await` asks and waits for one answer. A
 front end shows a call of a tool as `plugin.ToolLine` says: the node sends the call, not its text. ouro opens a front end only if the list of plugins holds exactly one: with none it
 prints the usage, with several it fails and names them.
 
-The terminal UI is also where the owner starts and stops the node and accepts or rejects connection
-requests. Those are operations of the frame, so no service offers them. They are in `plugin.Owner`, and that
-is all that is in it: the status of the node, start, stop, the setup, the requests that are waiting, accept
-and reject. The contacts, the key and the configuration cannot be had from it. The setup (`Owner.Setup`)
+The terminal UI is also where the owner starts and stops the node. Those are operations of the frame, so no service offers them. They are in `plugin.Owner`: the status of the node, start, stop, and the setup. The configuration and credentials cannot be had from it. The setup (`Owner.Setup`)
 saves the endpoint, the key, the model and the name, and keeps the key to itself: it tells the front end
 whether there is one, never which. A front end takes the `Owner`
 as an argument of its `Plugin` function and gets it in `Plugins`, where the tui plugin gets it today. A plugin
-cannot ask the kernel for it: `plugin.Owner` is sealed like the contacts, so that a plugin nobody put into
-that list by hand, such as one an agent wrote, never decides whom the node trusts.
+cannot ask the kernel for it: `plugin.Owner` is sealed.
 
 A provider signs in with a dialog of its own: it asks as many questions as it needs, one after the other
 (`Dialog.Ask`), tells the owner a line (`Tell`), says that an answer was not taken (`Reject`) and has a page
@@ -2472,14 +1970,10 @@ UI and the log show; and `plugin.Trace(ctx)` takes, in the debug mode of the nod
 got – with `plugin.Requests` how far the request begins like the one before, with `plugin.TraceResponse`
 the headers of the answer. Those lines are what tells why a call was not cached.
 
-Not plugins, and out of their reach: the identity of the node, request signatures, trust and contacts, the
-accesses of the node as a whole (`credentials.json`), the
-built-in A2A methods, opening a channel and its limits, the wire format, update and start/stop. They are the
+Not plugins, and out of their reach: the accesses of the node as a whole (`credentials.json`), configuration writes, and start/stop. They are the
 fixed frame, wired up in `Plugins` and never handed to the kernel (a front end starts and stops the node
 through the `plugin.Owner` it is given there): a plugin that needs or provides one of their types, or a type
-through which
-one can be had, stops ouro from starting, as does a second plugin that provides a service that exists. A
-method added under a built-in name is never called, and `Network.Call` does not run the built-in ones.
+through which one can be had, stops ouro from starting, as does a second plugin that provides a service that exists.
 
 Plugins are compiled in. There is no loading at runtime. The owner turns the plugins of the build on and off in
 [`/settings`](#plugins-on-and-off), which holds once ouro starts anew.
@@ -2665,7 +2159,7 @@ in. A mutant the tests fail on is *killed*; one they pass with *survived* and is
 Scope and limits:
 
 - Mutated is the production code: every package except the ones in `coverage-exclusions.txt`.
-  `make mutation PKGS="internal/a2a internal/agent"` limits the run to some packages. A package is the Go files
+  `make mutation PKGS="internal/session internal/agent"` limits the run to some packages. A package is the Go files
   in its directory; the packages below it have their own turn.
 - A mutant is tried against the tests **of its own package** only. Code that only the tests of another package
   or the end-to-end test reach is listed as *not covered* and not tried. Statement coverage counts those runs,
@@ -2767,7 +2261,7 @@ the second. With every core busy, `make test` takes 75 to 105 s instead of 34 s.
 | `make test` | 34 s (1 s when nothing changed since the last run: Go keeps the results) |
 | `make cover-check` | 20 s |
 | `make mutation`, whole module | 76 min for some 10 000 mutants, on 20 cores |
-| `make mutation PKGS=…`, one package | under 1 min for the small ones; `internal/config` 75 s, `internal/discovery` 90 s, `internal/a2a` 3.5 min; `internal/session` 10 min |
+| `make mutation PKGS=…`, one package | under 1 min for the small ones; `internal/config` 75 s; `internal/session` 10 min |
 | `make check` | `make mutation` and about 1 min more |
 | the pre-commit hook | 1.5 min |
 | the pre-push hook, to main | 5 s for a small package; as long as `make mutation` of the changed packages, with no limit unless `OURO_HOOK_MUTATION_TIME` sets one |

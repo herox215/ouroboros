@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"ouroboros/internal/a2a"
 	"ouroboros/internal/cli"
 	claudesessionsplugin "ouroboros/internal/plugins/claudesessions"
 	"ouroboros/plugin"
@@ -139,9 +138,8 @@ func TestToolsSayWhatTheyDo(t *testing.T) {
 	}
 }
 
-// The transcripts are the owner's own work: a peer reads none of them, and
-// what it was refused is logged.
-func TestToolsRefuseAPeer(t *testing.T) {
+// Failed reads are logged.
+func TestFailedReadIsLogged(t *testing.T) {
 	var logged []string
 	dir := t.TempDir()
 	var ctx *plugin.Context
@@ -152,15 +150,6 @@ func TestToolsRefuseAPeer(t *testing.T) {
 	log := func(format string, args ...any) { logged = append(logged, format) }
 	if _, err := cli.NewWith(claudesessionsplugin.Plugin(claudesessionsplugin.Options{Dir: dir, Log: log}), spy); err != nil {
 		t.Fatal(err)
-	}
-	peer := a2a.WithOrigin(context.Background(), a2a.Origin{PublicKey: "k"})
-	for _, name := range []string{claudesessionsplugin.Sessions, claudesessionsplugin.Search, claudesessionsplugin.Read, claudesessionsplugin.Calls} {
-		if _, err := tool(t, ctx, name).Run(peer, []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "owner") {
-			t.Errorf("%s answers a peer: %v", name, err)
-		}
-	}
-	if len(logged) != 0 {
-		t.Errorf("a refusal reads nothing to log: %v", logged)
 	}
 	if _, err := tool(t, ctx, claudesessionsplugin.Read).Run(context.Background(), []byte(`{"session":"x"}`)); err == nil || len(logged) != 1 {
 		t.Errorf("a read that failed is logged: %v, %v", err, logged)

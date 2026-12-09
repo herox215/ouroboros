@@ -30,8 +30,8 @@ func TestProfileCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lunaID, _ := luna.Identity()
-	if got := out.String(); got != "+ profile "+lunaID.ID()+" (Luna), with the access and the model of the first one\n" {
+	lunaID, _ := luna.ID()
+	if got := out.String(); got != "+ profile "+lunaID+" (Luna), with the access and the model of the first one\n" {
 		t.Fatalf("added: %q", got)
 	}
 	out.Reset()
@@ -43,8 +43,8 @@ func TestProfileCommand(t *testing.T) {
 	if err := lister.profile(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	terraID, _ := dir.Identity()
-	if got := lister.term.Out.(*bytes.Buffer).String(); got != terraID.ID()+"  Terra  model=gpt\n"+lunaID.ID()+"  Selene  model=gpt\n" {
+	terraID, _ := dir.ID()
+	if got := lister.term.Out.(*bytes.Buffer).String(); got != terraID+"  Terra  model=gpt\n"+lunaID+"  Selene  model=gpt\n" {
 		t.Fatalf("listed %q", got)
 	}
 
@@ -72,13 +72,13 @@ func TestProfileCommandReportsErrors(t *testing.T) {
 		t.Error("profiles that cannot be listed should fail")
 	}
 	os.Remove(filepath.Join(string(dir), "profiles"))
-	os.WriteFile(filepath.Join(string(dir), "config.json"), []byte(`{"private_key":"nonsense"}`), 0o600)
-	if err := commands(dir, nil).profile(context.Background(), nil); err == nil {
-		t.Error("a profile without a key should fail")
-	}
 	os.WriteFile(filepath.Join(string(dir), "config.json"), []byte("{"), 0o600)
 	if err := commands(dir, nil).profile(context.Background(), nil); err == nil {
 		t.Error("a profile that cannot be read should fail")
+	}
+	os.WriteFile(filepath.Join(string(dir), "config.json"), []byte(`{"base_url":"http://localhost:1","model":"gpt","name":"Terra","id":"bad"}`), 0o600)
+	if err := commands(dir, nil).profile(context.Background(), nil); err == nil {
+		t.Error("a profile with an invalid ID should fail")
 	}
 }
 
