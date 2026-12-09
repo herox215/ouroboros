@@ -82,6 +82,10 @@ type Tool struct {
 	// in, so it is not left out as lines an earlier result of the same
 	// answer has. See unrepeated.
 	Verbatim bool
+	// Concurrent says that the tool is read-only and safe to run in parallel
+	// with other concurrent tools requested in the same round. Defaults to
+	// false, which runs the tool strictly sequentially.
+	Concurrent bool
 }
 
 // RunFunc is what runs a tool.

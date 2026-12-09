@@ -335,3 +335,18 @@ func TestExaToolErrorEmptyOutputAndLimitedReader(t *testing.T) {
 		t.Fatalf("limited stall = %d, %v", n, err)
 	}
 }
+
+func TestWebSearchToolIsConcurrent(t *testing.T) {
+	s := &search{endpoint: endpoint}
+	tool := s.tool()
+	if !tool.Concurrent {
+		t.Fatal("web_search tool should be Concurrent")
+	}
+	configured, err := tool.Configure(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	if !configured.Concurrent {
+		t.Fatal("configured web_search tool should preserve Concurrent")
+	}
+}

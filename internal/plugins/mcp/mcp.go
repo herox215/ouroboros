@@ -428,7 +428,8 @@ func (m *manager) tool(st *server, name string, t *mcpsdk.Tool) plugin.Tool {
 		Schema:      schema,
 		// A tool of a server reaches accounts and data outside this node: only
 		// the owner's agent uses it.
-		OwnerOnly: true,
+		OwnerOnly:  true,
+		Concurrent: t.Annotations != nil && t.Annotations.ReadOnlyHint,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			return m.call(ctx, st, t.Name, raw)
 		},

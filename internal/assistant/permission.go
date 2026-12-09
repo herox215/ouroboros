@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
@@ -46,13 +47,14 @@ func (b Builder) permitted(cfg config.Config, tools []agent.Tool, yolo bool) []a
 		current = b.node.config
 	}
 	guarded := slices.Clone(tools)
+	var askMu sync.Mutex
 	for i, t := range guarded {
 		if t.Name == ToolUserQuestion {
 			continue // asks the owner itself
 		}
 		run := t.Run
 		guarded[i].Run = func(ctx context.Context, args json.RawMessage) (string, error) {
-			talk, err := b.permit(ctx, current, t.Name, args)
+			talk, err := b.permit(ctx, current, &askMu, t.Name, args)
 			if err != nil {
 				return "", err // says what the owner answered last
 			}
@@ -76,9 +78,9 @@ func (b Builder) permitted(cfg config.Config, tools []agent.Tool, yolo bool) []a
 // otherwise: it asks the owner if a rule wants it. With it comes what was
 // said then, see exchange: "" where nobody was asked; a refusal says what
 // the owner answered last, and with a question of theirs before, all of it.
-func (b Builder) permit(ctx context.Context, current func() (config.Config, error), tool string, args json.RawMessage) (string, error) {
+func (b Builder) permit(ctx context.Context, current func() (config.Config, error), askMu *sync.Mutex, tool string, args json.RawMessage) (string, error) {
 	talk := exchange{tool: tool}
-	err := b.permitting(ctx, current, tool, args, &talk)
+	err := b.permitting(ctx, current, askMu, tool, args, &talk)
 	return talk.String(), err
 }
 
@@ -105,7 +107,7 @@ func (e exchange) String() string {
 }
 
 // permitting is permit, keeping what is said in talk.
-func (b Builder) permitting(ctx context.Context, current func() (config.Config, error), tool string, args json.RawMessage, talk *exchange) error {
+func (b Builder) permitting(ctx context.Context, current func() (config.Config, error), askMu *sync.Mutex, tool string, args json.RawMessage, talk *exchange) error {
 	cfg, err := current()
 	if err != nil {
 		return fmt.Errorf("%s did not run: the rules for what to ask the owner cannot be read: %w", tool, err)
@@ -118,6 +120,10 @@ func (b Builder) permitting(ctx context.Context, current func() (config.Config, 
 	if rule == nil || slices.Contains(cfg.AllowedCalls(), call) {
 		return nil
 	}
+	// Serialize interactive permission prompts so concurrent read-only calls
+	// that match a tools.ask rule never ask the owner simultaneously.
+	askMu.Lock()
+	defer askMu.Unlock()
 	if !agent.CanAskOwner(ctx) {
 		return fmt.Errorf("%s did not run: it needs the leave of the owner, who cannot be asked here (it matches the rule %q of tools.ask)", tool, rule.Match)
 	}

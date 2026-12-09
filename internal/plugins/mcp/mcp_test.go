@@ -305,3 +305,26 @@ func TestCallTwiceAfterALostSession(t *testing.T) {
 		t.Fatalf("the server ran the tool %d times, want 1: the failed call was repeated", got)
 	}
 }
+
+func TestMCPReadOnlyHintSetsConcurrent(t *testing.T) {
+	m := &manager{}
+	st := &server{name: "srv"}
+	ro := m.tool(st, "srv__read", &mcpsdk.Tool{
+		Name:        "read",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
+	})
+	if !ro.Concurrent {
+		t.Fatal("MCP tool with ReadOnlyHint=true should be Concurrent")
+	}
+	rw := m.tool(st, "srv__write", &mcpsdk.Tool{
+		Name:        "write",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: false},
+	})
+	if rw.Concurrent {
+		t.Fatal("MCP tool with ReadOnlyHint=false should not be Concurrent")
+	}
+	plain := m.tool(st, "srv__plain", &mcpsdk.Tool{Name: "plain"})
+	if plain.Concurrent {
+		t.Fatal("MCP tool without Annotations should not be Concurrent")
+	}
+}
