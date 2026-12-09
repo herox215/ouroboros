@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -819,13 +820,21 @@ func (w *webFront) stop(rw http.ResponseWriter, r *http.Request) {
 }
 
 // sameOrigin refuses a change that no page of this one made: the header is
-// what a form of another site cannot set.
+// what a form of another site cannot set, and when an Origin header is present
+// its host must match the request host.
 func (w *webFront) sameOrigin(rw http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get(webHeader) == "1" {
-		return true
+	if r.Header.Get(webHeader) != "1" {
+		http.Error(rw, "no page of the thread sent this", http.StatusForbidden)
+		return false
 	}
-	http.Error(rw, "no page of the thread sent this", http.StatusForbidden)
-	return false
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && r.Host != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			http.Error(rw, "cross-origin request refused", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
 }
 
 // events streams what the thread tells, one event of the page at a time, for

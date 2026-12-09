@@ -309,8 +309,10 @@ func inThread(ctx context.Context, bot *agent.Agent, cfg config.Config) *agent.A
 	tools := threadTools(window)
 	own, board := false, false
 	for _, t := range bot.Tools() {
-		if t.Name == ToolUserQuestion {
-			// The thread is the one agent that asks the owner.
+		if t.Name == ToolUserQuestion ||
+			t.Name == "memory_load" || t.Name == "memory_add" || t.Name == "memory_forget" ||
+			t.Name == "schedule_read" || t.Name == "schedule_update" {
+			// The thread asks the owner directly and handles explicit memory and schedule requests directly.
 			tools = append(tools, t)
 			continue
 		}

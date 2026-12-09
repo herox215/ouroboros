@@ -25,7 +25,7 @@ const emptyNote = "[Your last message was empty, which is no answer: go on with 
 // DraftHead begins what the agent remembers of an answer the model wrote
 // while more came for it, which did not reach the user: the draft follows
 // it, and what came follows the draft.
-const DraftHead = "[Not from the owner: you wrote the answer below, but more came meanwhile, which follows it, and it did not reach the owner. Answer once, taking in both: only that answer reaches them.]\n\n"
+const DraftHead = "[Not from the owner: you wrote the draft answer below, but more arrived meanwhile (following this message), so the draft did not reach the owner. Write ONE updated answer that addresses ALL topics and EVERY newly arrived message or completed background result below; update or remove any stale status from the draft (such as saying a task is still running once its result has arrived). Only your new answer reaches the owner.]\n\n"
 
 const (
 	maxContexts = 256 // conversations kept in memory

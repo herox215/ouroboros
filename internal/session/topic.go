@@ -143,13 +143,14 @@ func (t threading) checkConcern(ctx context.Context, id, text string, pictures [
 	}
 }
 
-// concernRevision ignores streaming tokens and tool progress: these must not
-// prevent a checked follow-up from steering ongoing work.
+// concernRevision ignores streaming tokens, intermediate narration (Say), and
+// tool progress: these must not prevent a checked follow-up from steering
+// ongoing work.
 func concernRevision(events []Event) int {
 	var revision int
 	for _, e := range events {
 		switch e.Kind {
-		case Message, Queued, Answer, Say, Asked:
+		case Message, Queued, Answer, Asked:
 			revision++
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -210,6 +211,9 @@ func (s *Service) SaveBoard(cfg BoardConfig) (BoardConfig, error) {
 	if err := cfg.Validate(); err != nil {
 		return BoardConfig{}, err
 	}
+	if err := s.validateLocalPaths(cfg); err != nil {
+		return BoardConfig{}, err
+	}
 	if !s.registry.Has(cfg.Source) {
 		return BoardConfig{}, fmt.Errorf("%w: %q", ErrUnknownSource, cfg.Source)
 	}
@@ -230,6 +234,53 @@ func (s *Service) SaveBoard(cfg BoardConfig) (BoardConfig, error) {
 	delete(s.backends, cfg.ID)
 	s.mu.Unlock()
 	return cfg.Clone(), nil
+}
+
+func (s *Service) validateLocalPaths(cfg BoardConfig) error {
+	if s.dataDir == "" {
+		return nil
+	}
+	dataRoot := resolveBoardPath(s.dataDir)
+	managedBoards := filepath.Join(dataRoot, "boards")
+	for _, field := range []struct {
+		name, val string
+	}{
+		{"path", strings.TrimSpace(cfg.Path)},
+		{"workspace", strings.TrimSpace(cfg.Workspace)},
+	} {
+		if field.val == "" {
+			continue
+		}
+		target := resolveBoardPath(field.val)
+		if pathWithin(target, dataRoot) && !pathWithin(target, managedBoards) {
+			return fmt.Errorf("%w: %s %q must not point into node data directory", ErrInvalidConfig, field.name, field.val)
+		}
+	}
+	return nil
+}
+
+func resolveBoardPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real)
+	}
+	// If the leaf does not exist yet, resolve its parent directory.
+	dir := filepath.Dir(abs)
+	if realDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(filepath.Join(realDir, filepath.Base(abs)))
+	}
+	return filepath.Clean(abs)
+}
+
+func pathWithin(target, root string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func (s *Service) validateReadAccount(cfg BoardConfig) error {
