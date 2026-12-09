@@ -998,10 +998,19 @@ command a pipe ended early, as `yes | head` does, and, for `exit 0` with output 
 | input | none | it reads nothing, as from `/dev/null` |
 | environment | `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `TZ`, those of the desktop (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`) and the variables of Go (`GOPATH`, `GOROOT`, `GOCACHE`, `GOMODCACHE`, `GOPROXY`, `GOPRIVATE`, `GOFLAGS`, `GOTOOLCHAIN`), and those named in `env` | the rest of the environment of the node, its keys among it, is not passed on |
 
-**A command runs as you, in no sandbox**: with network, every file you reach, the secrets of the node and the
+**By default, a command runs as you, in no sandbox** (`"sandbox": "none"` or unset): with network, every file you reach, the secrets of the node and the
 source of the core among them, and your desktop, so that a program with windows, like a game started with
-`godot --path .`, opens on the screen. The guard of the [tools for files](#files) checks only the directory a
-command starts in. `bash` and `service` run nothing for a peer: there is no sandbox to hold its commands.
+`godot --path .`, opens on the screen. The guard of the [tools for files](#files) then checks only the directory a
+command starts in.
+
+**Opt-in `Guard.Box` sandbox (`"sandbox": "box"`):** Setting `"sandbox": "box"` on `bash` (or `service`) in `tools.h2a` runs every command and its child processes through `Guard.Box` and `internal/sandbox` (`bubblewrap` + seccomp on Linux, `sandbox-exec` on macOS):
+
+- `protected` paths, node `secrets`, and tool `deny` paths are hidden (neither readable nor writable, even via `cat`, `rm`, or redirects).
+- The node directory, socket directory, and managed Git base checkouts (`protectedBases`) are mounted read-only.
+- When `allow` is set, writes are restricted to those paths plus the workspace and temporary directory; without `allow`, writes follow the rest of the filesystem outside read-only and hidden paths.
+- Unix domain sockets (such as the Docker socket) and `io_uring` are blocked by seccomp, and outbound network access is disabled (loopback only) unless `"network": true` is also set.
+- **Fail-closed:** If `"sandbox": "box"` is configured while `bubblewrap`/`sandbox-exec` is unavailable, blocked by container permissions, nested (`OURO_SANDBOX=1`), or `OURO_SANDBOX=container` is active, the call fails closed with a clear error instead of falling back to unsandboxed execution.
+- **Transparency:** The tool description, UI tool-call remark (`sandbox: box (no network)` / `sandbox: box (network)`), and `ouro serve` startup log explicitly show when `bash` runs sandboxed. Leave `sandbox` unset or set `"sandbox": "none"` for profiles that intentionally need unfiltered host, Docker socket, or desktop access.
 
 **What a command leaves running is not stopped.** A server started with `&` or `nohup` runs on once the command
 ended, unseen and with nobody to stop it; when its time is up or it is stopped, its group of processes is
@@ -1056,12 +1065,26 @@ On macOS a program that turns itself into a daemon, forking twice within a few m
 group, escapes that: it is not seen in time, and macOS shows the environment of no other process.
 
 ```json
-"h2a": ["*", {"tool": "bash", "env": ["GITHUB_TOKEN"]}]
+"h2a": [
+  "*",
+  {
+    "tool": "bash",
+    "env": ["GITHUB_TOKEN"],
+    "sandbox": "box",
+    "network": true,
+    "allow": ["~/Projects"],
+    "deny": ["~/Projects/.env"]
+  }
+]
 ```
 
 | Setting | Means | Without it |
 |---|---|---|
 | `env` | the names of further variables of the environment it gets | none |
+| `sandbox` | command isolation: `"none"` (unsandboxed host/container) or `"box"` (`Guard.Box` via `bubblewrap`/seccomp on Linux, `sandbox-exec` on macOS; fails closed if unavailable) | `"none"` |
+| `network` | allow outbound network access when `sandbox` is `"box"` (`true` or `false`; loopback always works) | `false` |
+| `allow` | paths a sandboxed command may write (in addition to the workspace and temp dir) and start in | everything not protected or denied |
+| `deny` | paths a sandboxed command may neither read nor write | none |
 
 ### Structured tool calls
 
@@ -1904,7 +1927,7 @@ internal/daemon      background process + PID file
 internal/proposal    changes of the configuration the agent proposed, waiting for the owner
 internal/history     the archive of every conversation, and how the agent searches and reads it
 internal/config      persisted configuration
-internal/sandbox     runs a command writing only where it may, without network unless allowed: sandbox-exec, bubblewrap; bash uses it no more
+internal/sandbox     runs a command writing only where it may, without network unless allowed: sandbox-exec, bubblewrap; used by bash/service when sandbox is "box"
 scripts, hooks       the local quality checks and the Git hooks, see [Checks](#checks)
 ```
 

@@ -215,11 +215,11 @@ func TestServiceEnds(t *testing.T) {
 	if took := time.Since(start); took >= readyTime {
 		t.Errorf("the start waited %s for the port of one that ended", took)
 	}
-	dir, err := prepare(ctx, ToolService, w.guard, "")
+	dir, _, err := prepare(ctx, ToolService, w.guard, settings{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := sv.launch("brief", "sleep 30", dir, 0, 300*time.Millisecond, settings{})
+	s, err := sv.launch("brief", "sleep 30", dir, 0, 300*time.Millisecond, settings{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,11 +494,11 @@ func TestServiceNotNoted(t *testing.T) {
 		logged = append(logged, fmt.Sprintf(format, args...))
 	}}
 	t.Cleanup(sv.stopAll)
-	dir, err := prepare(context.Background(), ToolService, w.guard, "")
+	dir, _, err := prepare(context.Background(), ToolService, w.guard, settings{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := sv.launch("quiet", "sleep 30", dir, 0, time.Hour, settings{})
+	s, err := sv.launch("quiet", "sleep 30", dir, 0, time.Hour, settings{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

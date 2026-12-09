@@ -178,12 +178,17 @@ func TestRunRefuses(t *testing.T) {
 func TestSettings(t *testing.T) {
 	w := newWorld(t)
 	for settings, want := range map[string]string{
-		`{"env": [""]}`:          `"" in env is no name of a variable`,
-		`{"env": ["A=B"]}`:       `"A=B" in env is no name of a variable`,
-		`{"env": ["A B"]}`:       `"A B" in env is no name of a variable`,
-		`{"allow": ["~"]}`:       `unknown field "allow"`,
-		`{"timeout": 10}`:        `unknown field "timeout"`,
-		`{"env": ["GOPRIVATE"]}`: "",
+		`{"env": [""]}`:                                     `"" in env is no name of a variable`,
+		`{"env": ["A=B"]}`:                                  `"A=B" in env is no name of a variable`,
+		`{"env": ["A B"]}`:                                  `"A B" in env is no name of a variable`,
+		`{"sandbox": "bogus"}`:                              `sandbox is "none" or "box", not "bogus"`,
+		`{"allow": ["relative"]}`:                           `the path "relative" has to be absolute or start with ~`,
+		`{"deny": ["relative"]}`:                            `the path "relative" has to be absolute or start with ~`,
+		`{"timeout": 10}`:                                   `unknown field "timeout"`,
+		`{"env": ["GOPRIVATE"]}`:                            "",
+		`{"sandbox": "none"}`:                               "",
+		`{"sandbox": "box", "network": true}`:               "",
+		`{"sandbox": "box", "allow": ["~"], "deny": ["~"]}`: "",
 	} {
 		_, err := Tool(w.guard).Configure(json.RawMessage(settings))
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

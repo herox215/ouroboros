@@ -148,6 +148,42 @@ func TestRunWebSetupModeAndContainerSandboxLog(t *testing.T) {
 	}
 }
 
+func TestRunLogsBashSandboxMode(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings string
+		want     string
+	}{
+		{"no network", `{"sandbox":"box"}`, "bash sandbox: box (no network) (node mode: host)"},
+		{"network", `{"sandbox":"box","network":true}`, "bash sandbox: box (network) (node mode: host)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := configured(t)
+			if err := config.Update(string(dir), func(c *config.Config) error {
+				c.Tools = &config.Tools{
+					H2A: []config.Entry{
+						{Tool: config.AllTools},
+						{Tool: "bash", Settings: []byte(tc.settings)},
+					},
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var logBuf bytes.Buffer
+			s := testServer(dir)
+			s.Log = &logBuf
+			_, stop := run(t, s)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(logBuf.String(), tc.want) {
+				t.Fatalf("log lacks %q:\n%s", tc.want, logBuf.String())
+			}
+		})
+	}
+}
+
 func TestRunNeedsSetup(t *testing.T) {
 	dir := configured(t)
 	cfg, _ := dir.Config()
