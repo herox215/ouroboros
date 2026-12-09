@@ -21,6 +21,7 @@ type Processing struct {
 	Model        LLM
 	ModelName    string
 	Conversation Conversation
+	Budgets      Budgets
 }
 
 // Preparation contains a bounded source snapshot and ephemeral hook context.
@@ -60,6 +61,17 @@ type AnswerHook struct {
 type Diagnostic struct {
 	Plugin, Phase string
 	Err           error
+}
+
+type diagnosticKey struct{}
+
+// ReportDiagnostic records d on the active answer (for Inspection.Diagnostics
+// and Observer.Diagnostic) without aborting the answer. Outside an answer it
+// is a no-op.
+func ReportDiagnostic(ctx context.Context, d Diagnostic) {
+	if report, ok := ctx.Value(diagnosticKey{}).(func(Diagnostic)); ok && report != nil {
+		report(d)
+	}
 }
 
 // Inspection is the last attempted preparation, not a side-effecting preview.

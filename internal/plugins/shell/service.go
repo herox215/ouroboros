@@ -39,6 +39,7 @@ import (
 
 	"ouroboros/internal/guard"
 	"ouroboros/internal/safefile"
+	"ouroboros/internal/sandbox"
 	"ouroboros/plugin"
 )
 
@@ -198,7 +199,7 @@ func (sv *supervisor) note() {
 
 // launch starts the service name with command in dir, as start prepared it,
 // and waits for its port.
-func (sv *supervisor) launch(name, command, dir string, port int, d time.Duration, s settings) (*service, error) {
+func (sv *supervisor) launch(name, command, dir string, port int, d time.Duration, s settings, policy *sandbox.Policy) (*service, error) {
 	r, w, err := pipe()
 	if err != nil {
 		return nil, err
@@ -207,7 +208,7 @@ func (sv *supervisor) launch(name, command, dir string, port int, d time.Duratio
 	tag := newTag()
 	start := &serviceStart{tag: tag, watch: r, log: &ring{}}
 	ctx, cancel := context.WithCancel(context.Background())
-	p, err := launch(ctx, cancel, dir, s, command, start)
+	p, err := launch(ctx, cancel, dir, s, command, start, policy)
 	if err != nil {
 		w.Close()
 		cancel()
@@ -377,22 +378,25 @@ type serviceArgs struct {
 	Lines   int     `json:"lines"`
 }
 
+func serviceDescription(s settings) string {
+	return "Keep a command running past this answer, as a service: a server, a watcher, a mock API the user or you use later. " +
+		"Not for builds, tests or what is needed only while you answer: bash runs those, with \"background\": true for a server you test against now. " +
+		s.sandboxClause("service") +
+		"It ends when its command ends, when it is stopped, when its time is up, or when the node stops or is rebuilt: never longer. " +
+		"Nothing it starts outlives it, also with &, nohup or setsid: do not try to keep anything running another way. " +
+		"Tell the user so, and when it ends, and do not say it runs without looking with \"status\". " +
+		`{"action": "start", "name": "web", "command": "npm run dev", "port": 5173} starts one and returns once its port answers, with what it printed; ` +
+		`{"action": "status", "name": "web"} says whether it runs, with its last lines; {"action": "logs", "name": "web", "lines": 100} shows more of them; ` +
+		`{"action": "stop", "name": "web"} stops it with everything it started; {"action": "list"} lists the services of this conversation's owner. ` +
+		fmt.Sprintf("Services run %s if not told otherwise, at most %s, and at most %d at once.",
+			hours(ServiceTime), hours(MaxServiceTime), MaxServices)
+}
+
 // ServiceTool returns the tool for the services of sv, which asks g where
 // one may start.
 func ServiceTool(sv *supervisor, g *guard.Guard) plugin.Tool {
 	t := plugin.Tool{
 		Name: ToolService,
-		Description: "Keep a command running past this answer, as a service: a server, a watcher, a mock API the user or you use later. " +
-			"Not for builds, tests or what is needed only while you answer: bash runs those, with \"background\": true for a server you test against now. " +
-			"A service runs as bash does, in no sandbox: a program with windows opens on the screen. " +
-			"It ends when its command ends, when it is stopped, when its time is up, or when the node stops or is rebuilt: never longer. " +
-			"Nothing it starts outlives it, also with &, nohup or setsid: do not try to keep anything running another way. " +
-			"Tell the user so, and when it ends, and do not say it runs without looking with \"status\". " +
-			`{"action": "start", "name": "web", "command": "npm run dev", "port": 5173} starts one and returns once its port answers, with what it printed; ` +
-			`{"action": "status", "name": "web"} says whether it runs, with its last lines; {"action": "logs", "name": "web", "lines": 100} shows more of them; ` +
-			`{"action": "stop", "name": "web"} stops it with everything it started; {"action": "list"} lists the services of this conversation's owner. ` +
-			fmt.Sprintf("Services run %s if not told otherwise, at most %s, and at most %d at once.",
-				hours(ServiceTime), hours(MaxServiceTime), MaxServices),
 		Schema: `{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["start","status","logs","stop","list"],"description":"what to do"},` +
 			`"name":{"type":"string","description":"the name of the service: small letters, digits and -, starting with a letter; needed but with list"},` +
@@ -403,19 +407,14 @@ func ServiceTool(sv *supervisor, g *guard.Guard) plugin.Tool {
 			`"lines":{"type":"integer","description":"with logs: how many of its last lines, 40 if missing"}` +
 			`},"required":["action"]}`,
 	}
-	return plugin.Configurable(t, func(s settings) (plugin.RunFunc, error) {
-		for _, name := range s.Env {
-			if name == "" || strings.ContainsAny(name, "= ") {
-				return nil, fmt.Errorf("%q in env is no name of a variable", name)
-			}
-		}
+	return configureTool(t, serviceDescription, func(s settings) plugin.RunFunc {
 		return func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var a serviceArgs
 			if err := plugin.Decode(ToolService, raw, &a); err != nil {
 				return "", err
 			}
 			return sv.run(ctx, g, s, a)
-		}, nil
+		}
 	})
 }
 
@@ -486,9 +485,12 @@ func (sv *supervisor) startFor(ctx context.Context, g *guard.Guard, s settings, 
 	if d > most {
 		return "", fmt.Errorf("a service runs %s at most", hours(most))
 	}
-	dir, err := prepare(ctx, ToolService, g, a.Dir)
+	dir, policy, err := prepare(ctx, ToolService, g, s, a.Dir)
 	if err != nil {
 		return "", err
+	}
+	if policy != nil {
+		plugin.Remark(ctx, s.sandboxLabel())
 	}
 	sv.mu.Lock()
 	sv.forget()
@@ -500,7 +502,7 @@ func (sv *supervisor) startFor(ctx context.Context, g *guard.Guard, s settings, 
 	if a.Port > 0 && answers(a.Port) {
 		return "", fmt.Errorf("something listens on port %d already: choose another port, or ask the user about what listens there", a.Port)
 	}
-	svc, err := sv.launch(a.Name, a.Command, dir, a.Port, d, s)
+	svc, err := sv.launch(a.Name, a.Command, dir, a.Port, d, s, policy)
 	if err != nil {
 		return "", err
 	}

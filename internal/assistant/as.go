@@ -86,7 +86,7 @@ func (a *Assistant) withModel(bot *agent.Agent, who agents.Agent, cfg config.Con
 	if !ok {
 		return bot
 	}
-	return bot.WithLLM(llm, model)
+	return bot.WithLLM(llm, model).WithContextWindow(a.builder.contextWindow(who.Access, model))
 }
 
 // llmOf is the LLM and the model who answers with where the owner gave it a

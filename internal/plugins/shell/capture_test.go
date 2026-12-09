@@ -105,7 +105,7 @@ func TestCommandLog(t *testing.T) {
 			if stopped {
 				command = "printf 'start\\n'; head -c 100000 /dev/zero; printf 'end\\n' >&2; sleep 30"
 			}
-			p, err := launch(ctx, cancel, t.TempDir(), settings{}, command, nil)
+			p, err := launch(ctx, cancel, t.TempDir(), settings{}, command, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

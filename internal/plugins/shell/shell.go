@@ -1,6 +1,7 @@
 // Package shell is the plugin that contributes the tool bash, which runs a
-// command of the shell for the owner, as the owner: in no sandbox, so that
-// it reaches what the owner's shell reaches, the desktop too.
+// command of the shell for the owner, either unsandboxed (the default, so that
+// it reaches the host, Docker socket and desktop) or inside Guard.Box
+// (bubblewrap/seccomp on Linux, sandbox-exec on macOS) when configured.
 package shell
 
 import (
@@ -25,6 +26,7 @@ import (
 	"ouroboros/internal/gitauth"
 	"ouroboros/internal/guard"
 	"ouroboros/internal/home"
+	"ouroboros/internal/sandbox"
 	"ouroboros/internal/workdir"
 	"ouroboros/plugin"
 )
@@ -107,11 +109,120 @@ func firstLine(command string) string {
 	return line
 }
 
-// settings are what the owner can say about bash in the configuration.
+// Sandbox modes for bash and service tool settings.
+const (
+	// SandboxNone runs commands directly as the user without a per-command
+	// sandbox (explicit opt-out, and the default when unset).
+	SandboxNone = "none"
+	// SandboxBox runs commands inside Guard.Box (bubblewrap + seccomp on
+	// Linux, sandbox-exec on macOS), failing closed if unavailable.
+	SandboxBox = "box"
+)
+
+// settings are what the owner can say about bash and service in the configuration.
 type settings struct {
 	// Env are the variables of the environment a command gets besides
 	// passed.
 	Env []string `json:"env" about:"the variables of the environment a command gets besides the usual ones, by name" unset:"none"`
+	// Sandbox chooses command isolation: "" or "none" runs unsandboxed,
+	// "box" enforces Guard.Box (protected, secrets, allow/deny, protectedBases).
+	Sandbox string `json:"sandbox" about:"command sandbox: none or box (enforces protected, secrets, allow/deny)" unset:"none"`
+	// Network allows outbound network access when Sandbox is "box".
+	Network bool `json:"network" about:"allow outbound network access when sandbox is box" unset:"false"`
+	// Allow are the paths a sandboxed command may write (besides the workspace and temp dir).
+	Allow *[]string `json:"allow" about:"paths a sandboxed command may write and start in" unset:"everything not protected or denied"`
+	// Deny are paths a sandboxed command may neither read nor write.
+	Deny []string `json:"deny" about:"paths a sandboxed command may neither read nor write" unset:"none"`
+}
+
+func (s settings) validate() error {
+	for _, name := range s.Env {
+		if name == "" || strings.ContainsAny(name, "= ") {
+			return fmt.Errorf("%q in env is no name of a variable", name)
+		}
+	}
+	if s.Sandbox != "" && s.Sandbox != SandboxNone && s.Sandbox != SandboxBox {
+		return fmt.Errorf("sandbox is %q or %q, not %q", SandboxNone, SandboxBox, s.Sandbox)
+	}
+	if s.Allow != nil {
+		if err := guard.Valid(*s.Allow); err != nil {
+			return err
+		}
+	}
+	return guard.Valid(s.Deny)
+}
+
+func (s settings) sandboxed() bool { return s.Sandbox == SandboxBox }
+
+func (s settings) access(ctx context.Context, tool string) guard.Access {
+	return guard.Access{Tool: tool, Allow: s.Allow, Deny: s.Deny, Directory: workdir.Of(ctx)}
+}
+
+func (s settings) sandboxLabel() string {
+	if s.Network {
+		return "sandbox: box (network)"
+	}
+	return "sandbox: box (no network)"
+}
+
+func (s settings) sandboxClause(subject string) string {
+	if !s.sandboxed() {
+		if subject == "service" {
+			return "A service runs as bash does, in no sandbox: a program with windows opens on the screen. "
+		}
+		return "It runs as the user, in no sandbox: it reaches every file, the network and the desktop, so a program with windows opens on the screen. "
+	}
+	net := "outbound network access is disabled (loopback only)"
+	if s.Network {
+		net = "outbound network access is enabled"
+	}
+	prefix := "It runs"
+	if subject == "service" {
+		prefix = "A service runs"
+	}
+	return prefix + " in a sandbox (Guard.Box): writes are limited to allowed paths, protected paths and node secrets are hidden, Unix domain sockets are blocked, and " + net + ". "
+}
+
+// configureTool wires settings decoding, validation, options metadata, and
+// dynamic description updates for a shell tool.
+func configureTool(t plugin.Tool, desc func(settings) string, build func(settings) plugin.RunFunc) plugin.Tool {
+	t.Description = desc(settings{})
+	t.Run = build(settings{})
+	t.Options = plugin.OptionsOf[settings]()
+	t.Configure = func(raw json.RawMessage) (plugin.Tool, error) {
+		var s settings
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&s); err != nil {
+			return plugin.Tool{}, fmt.Errorf("settings of the tool %s: %w", t.Name, err)
+		}
+		if err := s.validate(); err != nil {
+			return plugin.Tool{}, fmt.Errorf("settings of the tool %s: %w", t.Name, err)
+		}
+		configured := t
+		configured.Description = desc(s)
+		configured.Run = build(s)
+		return configured, nil
+	}
+	return t
+}
+
+func bashDescription(s settings) string {
+	return "Run a command with bash -c. Returns its exit status, like \"exit 0\", and below it what it printed, " +
+		fmt.Sprintf("its output and its errors as they came; of more than %d KiB a size summary, the full log path, and the start and the end. ", MaxOutput>>10) +
+		"Large outputs are saved in full to private temporary log files, retained until the system cleans its temporary directory; use read or search on the path for details. " +
+		"Recognized large rustfmt and unified diffs include a bounded affected-file summary and a compact excerpt. " +
+		"Every call starts anew in dir: cd and variables do not carry over. " +
+		s.sandboxClause("bash") +
+		"Use the tools for files to read, search and change files, and bash for builds, tests, git and other programs. " +
+		"What it starts with & or nohup runs on once it ended, unseen: do not. " +
+		"It runs with pipefail: a pipe fails when any command of it fails, so that | tail does not hide a test that failed. " +
+		"What has to keep running while you go on, like a server you test against, runs with \"background\": true, as a job of this answer: " +
+		"the call returns its number at once. Completion is reported automatically between tool rounds, with its exit status and output. " +
+		"Go on with other work; if you need its result next, {\"job\": n} waits for completion without polling. " +
+		"With a timeout it waits at most that many seconds; do not poll in short intervals. {\"job\": n, \"stop\": true} stops it. " +
+		"It ends with the answer at the latest. " +
+		"A build, a race test or a git hook can take many minutes: give a git commit a generous \"timeout\", like 600, rather than skipping its hooks with --no-verify."
 }
 
 type args struct {
@@ -123,25 +234,11 @@ type args struct {
 	Stop       bool   `json:"stop"`
 }
 
-// Tool returns bash, which asks g where a command may start.
+// Tool returns bash, which asks g where a command may start and, when
+// configured with sandbox "box", isolates commands via Guard.Box.
 func Tool(g *guard.Guard) plugin.Tool {
 	t := plugin.Tool{
 		Name: assistant.ToolBash,
-		Description: "Run a command with bash -c. Returns its exit status, like \"exit 0\", and below it what it printed, " +
-			fmt.Sprintf("its output and its errors as they came; of more than %d KiB a size summary, the full log path, and the start and the end. ", MaxOutput>>10) +
-			"Large outputs are saved in full to private temporary log files, retained until the system cleans its temporary directory; use read or search on the path for details. " +
-			"Recognized large rustfmt and unified diffs include a bounded affected-file summary and a compact excerpt. " +
-			"Every call starts anew in dir: cd and variables do not carry over. " +
-			"It runs as the user, in no sandbox: it reaches every file, the network and the desktop, so a program with windows opens on the screen. " +
-			"Use the tools for files to read, search and change files, and bash for builds, tests, git and other programs. " +
-			"What it starts with & or nohup runs on once it ended, unseen: do not. " +
-			"It runs with pipefail: a pipe fails when any command of it fails, so that | tail does not hide a test that failed. " +
-			"What has to keep running while you go on, like a server you test against, runs with \"background\": true, as a job of this answer: " +
-			"the call returns its number at once. Completion is reported automatically between tool rounds, with its exit status and output. " +
-			"Go on with other work; if you need its result next, {\"job\": n} waits for completion without polling. " +
-			"With a timeout it waits at most that many seconds; do not poll in short intervals. {\"job\": n, \"stop\": true} stops it. " +
-			"It ends with the answer at the latest. " +
-			"A build, a race test or a git hook can take many minutes: give a git commit a generous \"timeout\", like 600, rather than skipping its hooks with --no-verify.",
 		Schema: `{"type":"object","properties":{` +
 			`"command":{"type":"string","description":"the command, as bash -c takes it; needed but with \"job\""},` +
 			`"dir":{"type":"string","description":"the directory it runs in: absolute, starting with \"~\", the home directory, or relative to the directory commands start in, where it runs if missing"},` +
@@ -151,19 +248,14 @@ func Tool(g *guard.Guard) plugin.Tool {
 			`"stop":{"type":"boolean","description":"with \"job\": stop the job"}` +
 			`}}`,
 	}
-	return plugin.Configurable(t, func(s settings) (plugin.RunFunc, error) {
-		for _, name := range s.Env {
-			if name == "" || strings.ContainsAny(name, "= ") {
-				return nil, fmt.Errorf("%q in env is no name of a variable", name)
-			}
-		}
+	return configureTool(t, bashDescription, func(s settings) plugin.RunFunc {
 		return func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var a args
 			if err := plugin.Decode(assistant.ToolBash, raw, &a); err != nil {
 				return "", err
 			}
 			return run(ctx, g, s, a)
-		}, nil
+		}
 	})
 }
 
@@ -188,9 +280,12 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 			return "", errors.New(assistant.ToolBash + " runs a command in the background within an answer alone")
 		}
 	}
-	dir, err := prepare(ctx, assistant.ToolBash, g, a.Dir)
+	dir, policy, err := prepare(ctx, assistant.ToolBash, g, s, a.Dir)
 	if err != nil {
 		return "", err
+	}
+	if policy != nil {
+		plugin.Remark(ctx, s.sandboxLabel())
 	}
 
 	var cancel context.CancelFunc
@@ -214,7 +309,7 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 		}
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	p, err := launch(ctx, cancel, dir, s, a.Command, nil)
+	p, err := launch(ctx, cancel, dir, s, a.Command, nil, policy)
 	if err != nil {
 		cancel()
 		return "", err
@@ -244,15 +339,36 @@ func run(ctx context.Context, g *guard.Guard, s settings, a args) (string, error
 
 // prepare is the directory a command of the tool for the conversation of
 // ctx runs in: dir as g allows reading it, the home directory or the
-// workspace if it is "".
-func prepare(ctx context.Context, tool string, g *guard.Guard, dir string) (string, error) {
-	return workDir(g, guard.Access{Tool: tool, Directory: workdir.Of(ctx)}, dir)
+// workspace if it is "". When s enables the sandbox, it also builds the
+// Guard.Box policy.
+func prepare(ctx context.Context, tool string, g *guard.Guard, s settings, dir string) (string, *sandbox.Policy, error) {
+	access := s.access(ctx, tool)
+	real, err := workDir(g, access, dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if !s.sandboxed() {
+		return real, nil, nil
+	}
+	p, err := g.Box(access, s.Network)
+	if err != nil {
+		return "", nil, err
+	}
+	return real, &p, nil
+}
+
+// closeFiles closes every file in files.
+func closeFiles(files []*os.File) {
+	for _, f := range files {
+		f.Close()
+	}
 }
 
 // launch starts command in dir with the settings s, until ctx ends; cancel
 // is called once it ended. A service runs command as such, see
-// serviceScript.
-func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settings, command string, svc *serviceStart) (*process, error) {
+// serviceScript. When policy is non-nil, the command runs inside
+// sandbox.Command and fails closed if the sandbox is unavailable.
+func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settings, command string, svc *serviceStart, policy *sandbox.Policy) (*process, error) {
 	env := environment(os.Environ(), s.Env)
 	var redact *secretRedactor
 	if auth := gitauth.Of(ctx); auth != nil {
@@ -265,12 +381,25 @@ func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settin
 	if svc != nil {
 		args = []string{"-c", serviceScript, "ouro-service", command}
 	}
-	cmd := exec.CommandContext(ctx, shell, args...)
+	var cmd *exec.Cmd
+	var sandboxExtras []*os.File
+	if policy != nil {
+		var err error
+		cmd, err = sandbox.Command(ctx, *policy, shell, args...)
+		if err != nil {
+			return nil, fmt.Errorf("bash sandbox unavailable (fail-closed): %w", err)
+		}
+		sandboxExtras = slices.Clone(cmd.ExtraFiles)
+		env = append(env, sandbox.Env+"=1")
+	} else {
+		cmd = exec.CommandContext(ctx, shell, args...)
+	}
 	// What it prints goes through a pipe of its own, not one exec copies
 	// from: the command has ended once its process did, also when what it
 	// started keeps the pipe open.
 	r, w, err := pipe()
 	if err != nil {
+		closeFiles(sandboxExtras)
 		return nil, err
 	}
 	if svc != nil {
@@ -291,6 +420,7 @@ func launch(ctx context.Context, cancel context.CancelFunc, dir string, s settin
 	}
 	err = cmd.Start()
 	w.Close()
+	closeFiles(sandboxExtras)
 	if err != nil {
 		r.Close()
 		return nil, err
