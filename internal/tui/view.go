@@ -714,10 +714,13 @@ func (m *Model) chatTitle() string {
 			parts = append(parts, mutedStyle.Render(metrics))
 		}
 		if c.context > 0 {
-			parts = append(parts, mutedStyle.Render("context "+contextSize(c.context)))
+			parts = append(parts, mutedStyle.Render("context "+contextDisplay(c.context, c.cache)))
 		}
 		if c.cache.Tokens > 0 {
 			parts = append(parts, mutedStyle.Render("cached "+cacheRate(c.cache)))
+		}
+		if comp := compactionText(c.cache); comp != "" {
+			parts = append(parts, mutedStyle.Render(comp))
 		}
 	}
 	if len(parts) == 0 {
@@ -774,6 +777,40 @@ func contextSize(n int) string {
 		tokens = fmt.Sprintf("%.1fk", float64(n)/4000)
 	}
 	return fmt.Sprintf("%.1f KiB ≈ %s tokens", float64(n)/1024, tokens)
+}
+
+// contextDisplay adds model context window utilization when known.
+func contextDisplay(n int, c plugin.SessionCache) string {
+	s := contextSize(n)
+	if c.ContextWindow <= 0 {
+		return s
+	}
+	used := c.Tokens
+	if used == 0 {
+		used = n / 4
+	}
+	return fmt.Sprintf("%s (%d%% of %s)", s, used*100/c.ContextWindow, formatTokens(c.ContextWindow))
+}
+
+func formatTokens(n int) string {
+	if n >= 1000 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+func compactionText(c plugin.SessionCache) string {
+	st := c.Compaction
+	switch {
+	case !st.Active && st.Compactions == 0 && st.Fallbacks == 0:
+		return ""
+	case st.LastError != "":
+		return fmt.Sprintf("compaction fallback (%dx)", st.Fallbacks)
+	case st.Compactions > 0:
+		return fmt.Sprintf("compacted %dx", st.Compactions)
+	default:
+		return "compaction on"
+	}
 }
 
 // cacheRate is how much of what the LLM was sent the provider had cached, as
