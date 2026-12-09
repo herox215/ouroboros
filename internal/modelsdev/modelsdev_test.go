@@ -17,13 +17,13 @@ import (
 // listing is a catalog as models.dev answers it.
 const listing = `{
 	"opencode-go": {"api": "https://opencode.ai/zen/go/v1/", "models": {
-		"deepseek-v4.1-flash": {"reasoning": true, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]},
-		"qwen3.7-max": {"reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "budget_tokens", "max": 262144}]},
-		"unsaid": {"reasoning": true},
+		"deepseek-v4.1-flash": {"reasoning": true, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}], "limit": {"context": 128000}},
+		"qwen3.7-max": {"reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "budget_tokens", "max": 262144}], "limit": {"context": 262144}},
+		"unsaid": {"reasoning": true, "limit": {"context": 32768}},
 		"plain": {"reasoning": false}
 	}},
 	"openai": {"models": {
-		"gpt-5.5": {"reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["none", "low", "xhigh"]}]}
+		"gpt-5.5": {"reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["none", "low", "xhigh"]}], "limit": {"context": 400000}}
 	}}
 }`
 
@@ -251,5 +251,30 @@ func TestEnv(t *testing.T) {
 	c.Wait()
 	if _, err := os.Stat(c.file); !os.IsNotExist(err) {
 		t.Fatalf("fetched: %v", err)
+	}
+}
+
+func TestContextWindow(t *testing.T) {
+	c, _, _, _ := served(t, func(w http.ResponseWriter) { w.Write([]byte(listing)) })
+	if n, ok := c.ContextWindow("openai", "gpt-5.5"); ok || n != 0 {
+		t.Fatalf("before fetch: %d, %v", n, ok)
+	}
+	c.Wait()
+	for _, tt := range []struct {
+		provider, model string
+		want            int
+		ok              bool
+	}{
+		{"opencode-go", "deepseek-v4.1-flash", 128000, true},
+		{"https://opencode.ai/zen/go/v1", "qwen3.7-max", 262144, true},
+		{"https://opencode.ai/zen/go/v1/", "unsaid", 32768, true},
+		{"opencode-go", "plain", 0, false},
+		{"openai", "gpt-5.5", 400000, true},
+		{"unknown", "gpt-5.5", 0, false},
+	} {
+		got, ok := c.ContextWindow(tt.provider, tt.model)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("%s %s: got (%d, %v), want (%d, %v)", tt.provider, tt.model, got, ok, tt.want, tt.ok)
+		}
 	}
 }

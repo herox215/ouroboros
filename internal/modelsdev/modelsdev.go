@@ -59,6 +59,9 @@ type kept struct {
 	// Providers are the models of every provider, by its ID at models.dev
 	// and by where its API is reached, without "/" at the end.
 	Providers map[string]map[string]model `json:"providers"`
+	// Contexts are the context window sizes (in tokens) of models by provider
+	// ID and API URL.
+	Contexts map[string]map[string]int `json:"contexts,omitempty"`
 }
 
 // model is what the catalog keeps of a model.
@@ -98,6 +101,23 @@ func (c *Catalog) Efforts(provider, model string) ([]string, bool) {
 	}
 	m, ok := c.kept.Providers[strings.TrimRight(provider, "/")][model]
 	return slices.Clone(m.Efforts), ok
+}
+
+// ContextWindow returns the context window size (in tokens) of model of the
+// provider as models.dev lists it, and whether the catalog knows it.
+//
+// It answers from what is kept, and fetches the catalog anew in the
+// background once it is older than a day.
+func (c *Catalog) ContextWindow(provider, model string) (int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	c.refresh()
+	if c.kept == nil {
+		return 0, false
+	}
+	n := c.kept.Contexts[strings.TrimRight(provider, "/")][model]
+	return n, n > 0
 }
 
 // Wait returns once the fetch on its way, if there is one, ended: for tests
@@ -192,6 +212,9 @@ type listed struct {
 	Models map[string]struct {
 		Reasoning bool     `json:"reasoning"`
 		Options   []option `json:"reasoning_options"`
+		Limit     struct {
+			Context int `json:"context"`
+		} `json:"limit"`
 	} `json:"models"`
 }
 
@@ -220,17 +243,27 @@ func parse(b []byte, at time.Time) (*kept, error) {
 	if err := json.Unmarshal(b, &all); err != nil {
 		return nil, fmt.Errorf("it is no catalog: %w", err)
 	}
-	k := &kept{At: at, Providers: map[string]map[string]model{}}
+	k := &kept{At: at, Providers: map[string]map[string]model{}, Contexts: map[string]map[string]int{}}
 	for id, p := range all {
 		models := map[string]model{}
+		contexts := map[string]int{}
 		for name, m := range p.Models {
 			if !m.Reasoning || m.Options != nil { // else the catalog does not say
 				models[name] = model{Efforts: effortsOf(m.Options)}
 			}
+			if m.Limit.Context > 0 {
+				contexts[name] = m.Limit.Context
+			}
 		}
 		k.Providers[id] = models
+		if len(contexts) > 0 {
+			k.Contexts[id] = contexts
+		}
 		if api := strings.TrimRight(p.API, "/"); api != "" {
 			k.Providers[api] = models
+			if len(contexts) > 0 {
+				k.Contexts[api] = contexts
+			}
 		}
 	}
 	return k, nil

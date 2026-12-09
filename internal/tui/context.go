@@ -349,10 +349,13 @@ func (x *contextScreen) view(m *Model) string {
 	w, h := m.width, m.bodyHeight()
 	title := boldStyle.Render("Context")
 	if m.chat.context > 0 {
-		title += mutedStyle.Render("  " + contextSize(m.chat.context) + " at the last call")
+		title += mutedStyle.Render("  " + contextDisplay(m.chat.context, m.chat.cache) + " at the last call")
 	}
 	if m.chat.cache.Tokens > 0 {
 		title += mutedStyle.Render(", cached " + cacheRate(m.chat.cache))
+	}
+	if comp := compactionText(m.chat.cache); comp != "" {
+		title += mutedStyle.Render("  · " + comp)
 	}
 	if metrics := callMetrics(m.chat.cache); metrics != "" {
 		title += mutedStyle.Render("  · " + metrics)

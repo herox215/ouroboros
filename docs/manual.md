@@ -1978,6 +1978,51 @@ through which one can be had, stops ouro from starting, as does a second plugin 
 Plugins are compiled in. There is no loading at runtime. The owner turns the plugins of the build on and off in
 [`/settings`](#plugins-on-and-off), which holds once ouro starts anew.
 
+#### Built-in `compaction` context provider & model-dependent budgets
+
+Ouroboros ships a built-in `compaction` `ContextProvider` that summarizes older
+turns with the active LLM instead of hard-dropping them when a conversation
+exceeds the history budget.
+
+Enable it in `config.json` (or under `/settings` → **Context provider**):
+
+```json
+{
+  "context_provider": "compaction"
+}
+```
+
+How it works:
+
+- **Structured summary**: Once the conversation exceeds the active history
+  threshold, older turns above a safe user-message boundary are summarized into
+  five sections (*Goal*, *Completed Steps*, *Relevant Files & Commands*,
+  *Decisions*, and *Open Items*) while keeping the recent suffix verbatim. Tool
+  call / tool result groups are never split or orphaned.
+- **Prompt-cache-friendly stepping**: Compaction runs in steps rather than on
+  every turn, keeping the summary prefix and uncompacted suffix identical
+  between compactions so provider prompt caches stay warm.
+- **Secret redaction**: Configured access/API secrets and common credential
+  patterns (Bearer/Basic tokens, API key prefixes, private key blocks) are
+  redacted to `[redacted]` before calling the compaction model and before
+  storing the resulting summary.
+- **Fail-safe fallback**: If the compaction LLM call fails, times out (30s
+  default), or returns an empty summary, the provider falls back to safe
+  boundary trimming and emits a `compaction` diagnostic (recorded in
+  `Inspection.Diagnostics` and the node log) so the conversation continues
+  uninterrupted.
+- **Model-dependent context & tool budgets**: History thresholds (`MaxHistory`,
+  `MaxHistoryBytes`, `KeptHistory`, `KeptHistoryBytes`) and per-answer tool
+  result budgets scale dynamically from the active model's context window as
+  listed in the cached `models.dev` catalog (for example shrinking on 32K
+  models and expanding on 200K–512K+ models), falling back to safe defaults
+  (80 messages / 256 KiB history, 128 KiB tool budget) when the model's context
+  window is unknown.
+- **Usage & UI visibility**: Current context utilization against the model's
+  context window and compaction status (active, compaction count, summary size,
+  or fallback state) are displayed in `/usage`, the TUI chat status bar,
+  session details, and `/context`.
+
 #### Context providers and answer hooks
 
 Plugins can contribute `plugin.ContextProvider` and `plugin.AnswerHook` with `plugin.Add`.

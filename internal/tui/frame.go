@@ -1033,10 +1033,13 @@ func (m *Model) sessionDetail(c *conversation, inner int) []string {
 		fact("since", fmt.Sprintf("%s · %s", clock(c.since, m.now()), since(m.now().Sub(c.since))))
 	}
 	if c.context > 0 {
-		fact("context", contextSize(c.context))
+		fact("context", contextDisplay(c.context, c.cache))
 	}
 	if c.cache.Tokens > 0 {
 		fact("cached", cacheRate(c.cache))
+	}
+	if comp := compactionText(c.cache); comp != "" {
+		fact("compact", comp)
 	}
 	if metrics := callMetrics(c.cache); metrics != "" {
 		fact("speed", metrics)
