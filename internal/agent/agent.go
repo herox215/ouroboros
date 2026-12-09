@@ -37,6 +37,9 @@ const (
 	// maxRepeats is how often in a row the LLM may ask for the same call of
 	// a tool: one more gives the same result and is not run.
 	maxRepeats = 2
+	// maxParallelTools bounds how many concurrent-safe tool calls run at the
+	// same time within one round.
+	maxParallelTools = 8
 
 	// A conversation is cut once it has more than maxHistory messages or
 	// maxHistoryBytes, and then down to keptHistory messages and
@@ -150,6 +153,8 @@ type (
 	imagesKey          struct{}
 	remarkKey          struct{}
 	roundsKey          struct{}
+	callHandedKey      struct{}
+	keptKey            struct{}
 )
 
 // WithMaxRounds returns a context under which an answer makes at most n calls
@@ -197,6 +202,13 @@ func Remark(ctx context.Context, text string) bool {
 type shownImages struct {
 	mu     sync.Mutex
 	images []chat.Image
+}
+
+// keptMessages collects messages a single tool call asks the answer to keep,
+// so concurrent calls commit them in their original ToolCalls order.
+type keptMessages struct {
+	mu   sync.Mutex
+	msgs []chat.Message
 }
 
 // Show makes the LLM see images along with the result of the call of a tool
@@ -269,6 +281,9 @@ func Handed(ctx context.Context) bool {
 		return false
 	}
 	a.handoffs.Add(1)
+	if h, ok := ctx.Value(callHandedKey{}).(*atomic.Bool); ok {
+		h.Store(true)
+	}
 	return true
 }
 
@@ -303,6 +318,9 @@ func Silent(ctx context.Context) bool {
 	}
 	a.quiet.Store(true)
 	a.handoffs.Add(1)
+	if h, ok := ctx.Value(callHandedKey{}).(*atomic.Bool); ok {
+		h.Store(true)
+	}
 	return true
 }
 
@@ -538,6 +556,15 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 	answer := &Answer{ctx: ctx}
 	ctx = context.WithValue(ctx, answerKey{}, answer)
 	ctx = chat.WithSession(context.WithValue(ctx, contextKey{}, contextID), contextID)
+	if observe.Step != nil {
+		step := observe.Step
+		var stepMu sync.Mutex
+		observe.Step = func(s Step) {
+			stepMu.Lock()
+			defer stepMu.Unlock()
+			step(s)
+		}
+	}
 	ctx = context.WithValue(ctx, observerKey{}, observe)
 	spent := &atomic.Int64{}
 	ctx = context.WithValue(ctx, spentKey{}, spent)
@@ -742,19 +769,19 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 		}
 		before := history[asked : len(history)-1]
 		toolCtx := withInputImages(ctx, history)
-		for _, call := range calls {
-			result := repeated(call, before)
-			if result.Content == "" {
-				handoffs := answer.handoffs.Load()
-				result = once(a.call(toolCtx, call), history)
+		commit := func(call chat.ToolCall, out callOutcome) error {
+			result := out.result
+			if out.ran {
+				result = once(result, history)
 				// A tool that did not hand the question on did something
 				// of the answer's own, see Handed.
-				if answer.handoffs.Load() == handoffs {
+				if !out.handed {
 					answer.mixed.Store(true)
 				}
+				answer.addKept(out.kept...)
 			}
 			if err := emit(result); err != nil {
-				return abandon(err)
+				return err
 			}
 			// Instructions are read as they are now: eliding what an
 			// earlier result of the answer has could hide the section that
@@ -764,6 +791,22 @@ func (a *Agent) Run(ctx context.Context, contextID, text string, observe Observe
 			}
 			spent.Add(int64(len(result.Content)))
 			history = append(history, result)
+			return nil
+		}
+		for i := 0; i < len(calls); {
+			end := i + 1
+			if a.tools[calls[i].Function.Name].Concurrent {
+				for end < len(calls) && a.tools[calls[end].Function.Name].Concurrent {
+					end++
+				}
+			}
+			outcomes := a.runBatch(toolCtx, calls[i:end], before)
+			for k, call := range calls[i:end] {
+				if err := commit(call, outcomes[k]); err != nil {
+					return abandon(err)
+				}
+			}
+			i = end
 		}
 		// What the tools kept follows all results: none may stand between
 		// a call and its result.
@@ -1039,6 +1082,66 @@ func unrepeated(result string, msgs []chat.Message) string {
 		i = repeated
 	}
 	return out.String()
+}
+
+// callOutcome is what one tool call produced, before it is committed to the
+// conversation history in the original order of msg.ToolCalls.
+type callOutcome struct {
+	result chat.Message
+	ran    bool
+	handed bool
+	kept   []chat.Message
+}
+
+// runBatch executes a contiguous batch of tool calls. A batch of more than one
+// call consists solely of Concurrent tools and runs in parallel up to
+// maxParallelTools at a time, returning outcomes in the exact order of batch.
+func (a *Agent) runBatch(ctx context.Context, batch []chat.ToolCall, before []chat.Message) []callOutcome {
+	outcomes := make([]callOutcome, len(batch))
+	if len(batch) == 1 {
+		outcomes[0] = a.runOne(ctx, batch[0], before)
+		return outcomes
+	}
+	sem := make(chan struct{}, maxParallelTools)
+	var wg sync.WaitGroup
+	for i, call := range batch {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			outcomes[i] = callOutcome{
+				result: chat.Message{Role: "tool", ToolCallID: call.ID, Content: "error: " + ctx.Err().Error()},
+				ran:    true,
+			}
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, c chat.ToolCall) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			outcomes[idx] = a.runOne(ctx, c, before)
+		}(i, call)
+	}
+	wg.Wait()
+	return outcomes
+}
+
+// runOne checks for a repeated call and otherwise executes call with isolated
+// per-call handoff and kept-message tracking.
+func (a *Agent) runOne(ctx context.Context, call chat.ToolCall, before []chat.Message) callOutcome {
+	if result := repeated(call, before); result.Content != "" {
+		return callOutcome{result: result}
+	}
+	var handed atomic.Bool
+	kept := &keptMessages{}
+	callCtx := context.WithValue(ctx, callHandedKey{}, &handed)
+	callCtx = context.WithValue(callCtx, keptKey{}, kept)
+	result := a.call(callCtx, call)
+	return callOutcome{
+		result: result,
+		ran:    true,
+		handed: handed.Load(),
+		kept:   kept.msgs,
+	}
 }
 
 // call runs one tool call and returns its result as a message for the LLM.

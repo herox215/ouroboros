@@ -62,14 +62,27 @@ func Keep(ctx context.Context, text string) bool {
 }
 
 func keep(ctx context.Context, m chat.Message) bool {
+	if k, ok := ctx.Value(keptKey{}).(*keptMessages); ok {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.msgs = append(k.msgs, m)
+		return true
+	}
 	a := AnswerOf(ctx)
 	if a == nil {
 		return false
 	}
+	a.addKept(m)
+	return true
+}
+
+func (a *Answer) addKept(msgs ...chat.Message) {
+	if len(msgs) == 0 {
+		return
+	}
 	a.keptMu.Lock()
 	defer a.keptMu.Unlock()
-	a.kept = append(a.kept, m)
-	return true
+	a.kept = append(a.kept, msgs...)
 }
 
 // takeKept returns what the tools of the round asked the answer to keep,

@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ouroboros/internal/agent"
 	"ouroboros/internal/config"
@@ -463,5 +466,45 @@ func TestPermittedCallThatFailsKeepsTheExchange(t *testing.T) {
 	got, err := tool.Run(answering("klar, mach", &asked), json.RawMessage(`{"command": "rm -rf build"}`))
 	if got != "partial" || !errors.Is(err, broken) || !strings.Contains(err.Error(), "owner: klar, mach\n]") {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// Concurrent read-only tools that match a tools.ask rule serialize interactive
+// owner permission prompts so two prompts never run at the same time.
+func TestConcurrentToolsSerializePermissionPrompts(t *testing.T) {
+	llm := &askingLLM{phrased: `{"question":"Allow read?","once":"Yes","always":"Always","not":"No"}`, decided: "ONCE"}
+	b := Builder{LLM: func(string) (agent.LLM, error) { return llm, nil }}
+	rules := []config.Rule{{Tool: "read", Match: "secret"}}
+	cfg := config.Config{Tools: &config.Tools{Ask: &rules}}
+	tool := b.permitted(cfg, []agent.Tool{{
+		Name:       "read",
+		Concurrent: true,
+		Run:        func(_ context.Context, raw json.RawMessage) (string, error) { return string(raw), nil },
+	}}, false)[0]
+
+	var asking atomic.Int32
+	var overlap atomic.Bool
+	ctx := agent.WithOwner(context.Background(), func(context.Context, json.RawMessage) (string, error) {
+		if asking.Add(1) > 1 {
+			overlap.Store(true)
+		}
+		time.Sleep(15 * time.Millisecond)
+		asking.Add(-1)
+		return "Yes", nil
+	})
+
+	var wg sync.WaitGroup
+	for _, arg := range []string{`{"path":"secret1"}`, `{"path":"secret2"}`} {
+		wg.Add(1)
+		go func(a string) {
+			defer wg.Done()
+			if _, err := tool.Run(ctx, json.RawMessage(a)); err != nil {
+				t.Errorf("read %s: %v", a, err)
+			}
+		}(arg)
+	}
+	wg.Wait()
+	if overlap.Load() {
+		t.Fatal("permission prompts for concurrent tools overlapped")
 	}
 }

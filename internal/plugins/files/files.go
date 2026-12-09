@@ -169,7 +169,12 @@ type param struct {
 // tool returns the tool called name, which takes params and runs run with
 // what decides about paths for the conversation the call is made in.
 func tool[T any](g *guard.Guard, name, description string, params []param, run func(ctx context.Context, c *guard.Checker, args T) (string, error)) plugin.Tool {
-	return plugin.Configurable(plugin.Tool{Name: name, Description: description, Schema: schema(params)},
+	return plugin.Configurable(plugin.Tool{
+		Name:        name,
+		Description: description,
+		Schema:      schema(params),
+		Concurrent:  name == Read || name == List || name == Search,
+	},
 		func(s settings) (plugin.RunFunc, error) {
 			if s.Allow != nil {
 				if err := guard.Valid(*s.Allow); err != nil {

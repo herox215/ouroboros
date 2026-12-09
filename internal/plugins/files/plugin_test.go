@@ -194,3 +194,41 @@ func TestToolViews(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyFileToolsAreConcurrent(t *testing.T) {
+	s := clitest.Settings(t)
+	var ctx *plugin.Context
+	clitest.NewApp(t, s, "", plugin.New("reader", func(c *plugin.Context, _ struct{}) error {
+		ctx = c
+		return nil
+	}))
+	want := map[string]bool{
+		"read":   true,
+		"list":   true,
+		"search": true,
+		"write":  false,
+		"edit":   false,
+		"delete": false,
+	}
+	seen := map[string]bool{}
+	for _, tool := range plugin.All[plugin.Tool](ctx) {
+		expected, ok := want[tool.Name]
+		if !ok {
+			continue
+		}
+		seen[tool.Name] = true
+		if tool.Concurrent != expected {
+			t.Errorf("%s: Concurrent=%v, want %v", tool.Name, tool.Concurrent, expected)
+		}
+		configured, err := tool.Configure(json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("%s configure: %v", tool.Name, err)
+		}
+		if configured.Concurrent != expected {
+			t.Errorf("%s after Configure: Concurrent=%v, want %v", tool.Name, configured.Concurrent, expected)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("expected all 6 file tools, saw %v", seen)
+	}
+}
